@@ -45,7 +45,16 @@ if ! holder="$(drafting_lock_acquire)"; then
   echo "jobs-draft: another drafter (PID ${holder}) holds the lock; deferring"
   exit 4
 fi
-trap drafting_lock_release EXIT
+# The drafting run has no rm, so the adversarial-pass diffs it saves (references/adversarial-review.md)
+# are removed here.
+draft_cleanup() {
+  local b
+  [ ! -f "$MANIFEST" ] || while IFS="	" read -r _ b _ || [ -n "${b:-}" ]; do
+    [ -z "${b:-}" ] || rm -f "${AGENT_DIR}/state/adversarial-$(basename "$b").diff"
+  done < "$MANIFEST"
+  drafting_lock_release
+}
+trap draft_cleanup EXIT
 
 # Rival guard. The collector's disposition check and its write are not atomic with a manual
 # add-ticket (model-driven, minutes between its own check and write), so both can queue one ticket.
@@ -91,6 +100,8 @@ You are the drafting step of the scheduled engineer-agent job '${JOB}'. Its coll
 MEMORY: do NOT create, update, or delete memory files, and do NOT treat any pre-existing memory as evidence about this run. If a tool appears unavailable, establish that FRESH this run.
 
 Read the manifest at ${MANIFEST} — one tab-separated row per item: action, path, type, project, source_id, needs_routing, needs_kind_check, title. For EACH row: read the item at that path, draft its '## Draft Response' section as ${PLUGIN_ROOT}/references/drafting.md says for its type (config at ${AGENT_DIR}/engineer.yaml), set status: drafted, and move it to ${AGENT_DIR}/queue/drafts/ under the SAME filename. An item left in incoming/ is invisible to every approval path, so finishing this move is not optional. When needs_routing is 1 apply ONLY Tier 3b of ${PLUGIN_ROOT}/references/routing-ladder.md, choosing from matched_projects ONLY; abstaining and leaving it _unrouted is a correct answer. When needs_kind_check is 1 apply ONLY Tier 3 Form B of ${PLUGIN_ROOT}/references/ticket-kind.md. Every other tier has ALREADY been applied.
+
+For EACH pr-review and doc-review row the adversarial pass in ${PLUGIN_ROOT}/references/adversarial-review.md is required before the draft is final; name a saved diff ${AGENT_DIR}/state/adversarial-<queue filename>.diff.
 
 For EACH item you move to drafts/, run: ${PLUGIN_ROOT}/scripts/notify.sh --title '<type>: <title>' --message '<project> — <short summary>' --priority '<priority from frontmatter>' --item-id '<the queue filename>' --source-url '<source_url from frontmatter>' --tags 'inbox_tray'
 

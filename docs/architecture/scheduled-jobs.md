@@ -476,6 +476,14 @@ Things a reader will otherwise "fix" back:
   QA still runs first: its result goes on the ticket and into that verdict, never to an approve.
   Not when a finding is from the security adapter or `critical`: QA scripts can execute PR code. A review
   that cannot complete is an error, never a pass.
+- **Adversarial pass (`crqa_adversary`).** A second read-only run, fresh context, with the charge from
+  `agents/adversarial-reviewer.md`, challenges design, assumptions, simplicity and implementation. A
+  separate bash-started run rather than a subagent, so a skipped pass cannot look like a clean one,
+  and it is denied `Agent`/`Skill` too. It can only add findings: it reads an untrusted diff, so
+  letting it dispute one would let a PR argue its own findings away. `medium`+ needs a concrete
+  failing input or state, so a design or simplicity opinion is `low` and doesn't block; the AC guard
+  sees its findings like any other. An unusable reply is a review that could not complete. It has
+  the job's `budget_usd` as its own cap.
 - **AC guard (cr-qa review and `after_pr` security).** Reviewers flag behaviour a ticket asks for
   (AIA-536: the publisher fallback without a permission recheck, per-reason error codes), and fix
   runs then undo the ticket. A read-only judge run (`ac_guard_prompt`; reads only the ticket and

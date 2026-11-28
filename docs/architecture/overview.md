@@ -18,10 +18,12 @@ This repo IS the plugin.
 ```
 .claude-plugin/plugin.json    — Plugin manifest
 commands/                      — Slash commands (/engineer-agent <command>)
+agents/                        — Subagents (adversarial-reviewer: the challenge pass in every review)
 skills/                        — Auto-invoked skills by task type
 references/                    — Shared procedural docs skills Read at runtime (routing-ladder.md,
                                  ticket-kind.md, queue-reconciliation.md,
-                                 epistemics.md, writing-style.md). These are the SPEC;
+                                 epistemics.md, writing-style.md,
+                                 adversarial-review.md). These are the SPEC;
                                  scripts/lib-routing.sh and scripts/lib-ticket-kind.sh are the
                                  executable implementation of their deterministic tiers.
 hooks/hooks.json               — Claude Code hook registrations (turn-completion pushes)
@@ -35,10 +37,11 @@ config/engineer.example.yaml   — Config template
 `references/` holds logic that several skills must apply *identically* — today `routing-ladder.md`
 (which project), `ticket-kind.md` (what the ticket delivers), `queue-reconciliation.md` (whether
 an item enters the queue), `epistemics.md` (how confidently an evidence-based answer may word
-each claim), and `writing-style.md` (what posted text must avoid). It is plain markdown read
+each claim), `writing-style.md` (what posted text must avoid), and `adversarial-review.md` (how a
+review is challenged before it is final). It is plain markdown read
 with `Read`, deliberately not a skill or subagent: the unattended drafting run (`jobs-draft.sh`,
-allowlist from `lib-poll-allowlist.sh`) has `Read` but not `Skill`/`Agent`, so anything shaped that
-way is unreachable from it — the one path with no human fallback.
+allowlist from `lib-poll-allowlist.sh`) has `Read` but not `Skill`, and of `Agent` only the
+adversarial reviewer, so anything shaped that way is unreachable from it — the one path with no human fallback.
 
 > **Reference these files via `${CLAUDE_PLUGIN_ROOT}`, never a bare relative path.** Cron runs from
 > `$HOME`, so `references/routing-ladder.md` resolves to `~/references/…` and the `Read` fails —

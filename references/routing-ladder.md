@@ -11,7 +11,8 @@ Do not re-describe the ladder in those places — delegate to this one, so the c
 apart.
 
 This is a plain reference document, not a skill. Callers reach it with `Read`. That is deliberate:
-`scripts/jobs-draft.sh` allowlists `Read` but **not** `Skill` or `Agent`, so a skill-shaped or
+`scripts/jobs-draft.sh` allowlists `Read` but **not** `Skill`, and of `Agent` only the adversarial
+reviewer, so a skill-shaped or
 subagent-shaped ladder would be unreachable from the scheduled drafting run — which is the one path
 that has no human to fall back on.
 

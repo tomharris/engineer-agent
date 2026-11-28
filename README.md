@@ -571,11 +571,11 @@ Skills are auto-invoked while drafting and processing queue items:
 
 | Skill | Trigger | What it does |
 |-------|---------|-------------|
-| `review-pr` | New PR detected | Generates structured review with severity levels |
+| `review-pr` | New PR detected | Generates structured review with severity levels, after an adversarial agent challenges design, assumptions, simplicity and implementation |
 | `answer-slack` | New question detected | Drafts answer with confidence level |
-| `implement-ticket` | Ticket approved | Implements Jira or GitHub Issue on feature branch, runs tests, self-reviews the diff before the draft PR |
+| `implement-ticket` | Ticket approved | Implements Jira or GitHub Issue on feature branch, runs tests, self-reviews the diff (with an adversarial pass) before the draft PR |
 | `investigate-ticket` | Spike/Decision/Task approved | Read-only research, then posts a cited `## Findings` document as a comment on the ticket + local archive |
-| `review-doc` | New doc detected | Reviews for accuracy, completeness, clarity |
+| `review-doc` | New doc detected | Reviews for accuracy, completeness, clarity, with the same adversarial pass |
 | `generate-standup` | On demand | Creates standup from yesterday's activity (all projects) |
 | `generate-digest` | `/engineer-agent digest` | Summarizes daily activity with metrics (all projects) |
 | `refine-spec` | `/engineer-agent refine-spec` | Analyzes spec, generates clarifying questions |
@@ -912,7 +912,8 @@ them; each run takes the oldest eligible request across all of them and replies 
 message starting with `CR/QA` (configurable) from a `trusted_slack_users` id that links one PR in the
 project's `github.repos` and one Jira ticket, claims it with 👀, then:
 
-1. reviews the PR (`/code-review high` in a read-only model run with an acceptance-criteria check,
+1. reviews the PR (`/code-review high` in a read-only model run with an acceptance-criteria check, a
+   second read-only run that challenges the change adversarially, each capped at `budget_usd`,
    plus your `security.command` adapter); any Medium+ finding blocks. A finding that
    contradicts the ticket (see the AC guard under `after_pr`) doesn't block; the comment lists it;
 2. QAs it: follows the ticket's written QA steps and runs the `.py`/`.sh` scripts attached to the
@@ -1245,7 +1246,10 @@ skills/
   audit-gaps/SKILL.md          Pipeline gap auditing
   generate-qa/SKILL.md         QA test plan generation
   execute-item/SKILL.md        Shared approve/reject action logic (terminal + remote)
+agents/
+  adversarial-reviewer.md      Read-only challenger used by every review
 references/
+  adversarial-review.md        When reviews dispatch it and how challenges are resolved
   routing-ladder.md            Shared ticket→project routing logic (collectors, jobs-draft, add-ticket)
   ticket-kind.md               Shared code-work vs investigation logic (same callers + review-queue)
   drafting.md                  How to draft each item type; ticket plan templates (jobs-draft, add-ticket)

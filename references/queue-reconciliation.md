@@ -9,7 +9,8 @@ already there, or is skipped**.
 
 Do not re-describe these rules elsewhere — delegate to this one, so the callers cannot drift
 apart. This is a plain reference document, not a skill: callers reach it with `Read`, because
-`scripts/jobs-draft.sh` allowlists `Read` but not `Skill` or `Agent`.
+`scripts/jobs-draft.sh` allowlists `Read` but not `Skill`, and of `Agent`
+only the adversarial reviewer.
 
 `scripts/queue-dedup-check.sh` is the executable check on the invariant below. `tests/queue-dedup.test.sh`
 covers it. Run with `--heal` (as `queue-hygiene.sh` does) it also *resolves* the duplicates that need no

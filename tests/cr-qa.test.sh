@@ -134,7 +134,7 @@ git -C "$TMP/seed" worktree add -q "$TMP/wt" pr
 # by the prompt's nonce) to the <name>.json its one Edit(...) grant names; no fixture writes nothing.
 cat > "$TMP/bin/claude" <<SH
 #!/bin/bash
-echo "\$*" >> "$TMP/claude.calls"
+{ printf '%s' "\$*" | tr '\n' ' '; echo; } >> "$TMP/claude.calls"
 env > "$TMP/claude.calls.env"
 target="\$(printf '%s\\n' "\$@" | sed -n 's#^Edit(/\\(/.*\\))\$#\\1#p' | head -1)"
 nonce="\$(printf '%s\\n' "\$*" | grep -oE 'NONCE: [0-9a-f]+' | head -1 | cut -d' ' -f2)"
@@ -143,6 +143,9 @@ fx="$TMP/fx.\$(basename "\$target" .json)"
 # The review run has no Edit grant: it replies with its findings on stdout.
 [ -z "\$target" ] && [ -f "$TMP/fx.code" ] && printf '%s\\n' "\$*" | grep -q 'Skill(code-review)' \\
   && { echo '\`\`\`json'; sed "s/NONCE/\$nonce/" "$TMP/fx.code"; echo '\`\`\`'; }
+# So does the adversary; with no fixture it has no challenge.
+printf '%s\n' "\$*" | grep -q 'Challenge pull request' \
+  && { if [ -f "$TMP/fx.adversary" ]; then sed "s/NONCE/\$nonce/" "$TMP/fx.adversary"; else echo "[{\"nonce\":\"\$nonce\"}]"; fi; }
 exit 0
 SH
 chmod +x "$TMP/bin/claude"
@@ -201,6 +204,38 @@ eq "comment header" "CR/QA: changes requested" "$(head -1 "$TMP/rv/comment.md")"
 has "finding line" "- [HIGH] Bad link (app/a.py) — see [link removed] now" "$(cat "$TMP/rv/comment.md")"
 has "links removed" "[link removed]" "$(cat "$TMP/rv/comment.md")"
 grep -q 'https://' "$TMP/rv/comment.md" && bad "URL survived" || ok "no URL in comment"
+
+echo "== crqa_adversary"
+adversary_fixture() { printf '%s' "$1" > "$TMP/fx.adversary"; }
+code_fixture '[{"title":"null deref","severity":"high","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]'
+adversary_fixture '[{"title":"Assumption: rows are unique","severity":"medium","file":"app/a.py","detail":"dup rows"},{"title":"Simplicity: inline it","severity":"low","file":"app/a.py","detail":"one caller"},{"nonce":"NONCE"}]'
+: > "$CLAUDE_CALLS"
+review && ok "review with challenges completes" || bad "review failed: $(cat "$TMP/rv/review.err")"
+eq "medium challenge blocks next to the code finding; low does not" "null deref|Assumption: rows are unique" \
+  "$(crqa_blocking "$TMP/rv" | jq -r 'map(.title) | join("|")')"
+adv_call="$(grep 'Challenge pull request' "$CLAUDE_CALLS")"
+has "adversary gets no shell, write, network, agent or skill tool" "--disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Agent Skill" "$adv_call"
+for area in Design Assumptions Simplicity Implementation; do has "adversary is charged with ${area}" "**${area}**" "$adv_call"; done
+adversary_fixture '[{"nonce":"NONCE"}]'
+review; eq "an adversary with no challenge leaves code findings alone" "null deref" "$(crqa_blocking "$TMP/rv" | jq -r '.[].title')"
+adversary_fixture '[{"title":"x","severity":"low","file":"a","detail":"d"}]'
+review && bad "adversary reply without the nonce accepted" || ok "adversary reply without the nonce is rc 1"
+eq "adversary failure reason" "adversarial review produced no valid findings" "$(cat "$TMP/rv/review.err")"
+adversary_fixture 'I could not finish.'
+review && bad "adversary prose accepted" || ok "adversary prose is rc 1"
+adversary_fixture '[]
+[{"title":"hidden","severity":"high","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]'
+review && bad "two-array adversary reply accepted" || ok "two-array adversary reply is rc 1"
+eq "two-array adversary reason" "adversarial review produced no valid findings" "$(cat "$TMP/rv/review.err")"
+adversary_fixture '[{"nonce":"NONCE"}]'
+code_fixture '[]
+[{"title":"hidden","severity":"high","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]'
+review && bad "two-array code review reply accepted" || ok "two-array code review reply is rc 1"
+eq "two-array code review reason" "code review produced no valid findings file" "$(cat "$TMP/rv/review.err" 2>/dev/null)"
+code_fixture '[{"nonce":"NONCE"}]'
+rm -f "$TMP/fx.adversary"
+( _CRQA_CHARGE="$TMP/none.md"; review ) && bad "missing charge accepted" || ok "missing charge is rc 1"
+eq "missing charge reason" "adversarial review charge is missing" "$(cat "$TMP/rv/review.err")"
 
 LONG="$(printf 'word %.0s' $(seq 1 120))so neither user can act END"
 code_fixture "[{\"title\":\"Long — detail\",\"severity\":\"medium\",\"file\":\"app/b.php\",\"detail\":\"$LONG\"},{\"nonce\":\"NONCE\"}]"

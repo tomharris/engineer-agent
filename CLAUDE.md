@@ -13,8 +13,10 @@ This repo IS the plugin. Dev: `claude --plugin-dir /path/to/engineer-agent`.
 .claude-plugin/plugin.json  manifest
 commands/                   slash commands
 skills/                     skills by task type
+agents/                     adversarial-reviewer (Read/Grep/Glob only)
 references/                 shared specs skills Read at runtime (routing-ladder.md, ticket-kind.md,
-                            queue-reconciliation.md, drafting.md, epistemics.md, writing-style.md);
+                            queue-reconciliation.md, drafting.md, epistemics.md, writing-style.md,
+                            adversarial-review.md);
                             scripts/lib-routing.sh and lib-ticket-kind.sh implement their
                             deterministic tiers
 hooks/hooks.json            turn-completion push hooks
@@ -73,6 +75,10 @@ docs/architecture/          detailed design rationale (read before changing that
   only when a nonce-checked judge verdict quotes one whole requirement of trust-checked ticket text
   (`ac_guard_split`), and only if `medium`/`low`; the judge sees bash-trimmed findings
   (`ac_guard_input`). No text or a failed judgment keeps every finding.
+- **Every review gets an adversarial pass** (`references/adversarial-review.md`: `review-pr`,
+  `review-doc`, `implement-ticket` self-review; `crqa_adversary` for cr-qa). The agent's own `tools`
+  list keeps it read-only: never add `Bash`. A correctness/security finding is never dropped on its
+  word, and in cr-qa it can only add findings.
 - **`after_pr` (`pr-pipeline.sh`) keeps every external write in bash**: PR from the bash-recorded
   branch, checks, logs, `gh pr ready`, the security adapter, Slite note, PR/Jira comments, Jira transition and
   Slack announce are bash, each behind its own tier (`pr-ready`, `security-review`, `qa-publish`,
@@ -94,7 +100,7 @@ docs/architecture/          detailed design rationale (read before changing that
   Edit/Write headlessly.
 - Reference plugin files via `${CLAUDE_PLUGIN_ROOT}`, never a bare relative path (scheduled jobs
   run from `$HOME`). `references/` is plain markdown, not a skill: the drafting allowlist has `Read`
-  but not `Skill`/`Agent`.
+  but not `Skill`, and of `Agent` only `engineer-agent:adversarial-reviewer`.
 - Headless `claude -p` rules (details in `headless-runs.md`): pin `--permission-mode`; pass
   `--allowedTools` including read-only preflights (`gh auth status`, `gh --version`, Slack `auth`,
   `echo:*`); don't put `--allowedTools` last; use `Edit(//abs)` not `Write(path)`; `</dev/null`;

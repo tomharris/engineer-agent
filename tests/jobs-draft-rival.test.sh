@@ -74,6 +74,13 @@ eq "rejected_reason names the surviving copy" \
   "duplicate of completed/$MANUAL (appeared while this copy was being drafted)" \
   "$(fmv "$Q/rejected/$POLL" rejected_reason 2>/dev/null)"
 
+echo "== saved adversarial-pass diffs are removed after the run, other items' are not =="
+reset
+polled 20261105-210002-pr-review-gh-9.md pr-review "o/r#9"
+during "echo d > \"$EA_AGENT_DIR/state/adversarial-20261105-210002-pr-review-gh-9.md.diff\"; echo d > \"$EA_AGENT_DIR/state/adversarial-other.diff\""
+eq "exit 0" 0 "$(run)"
+eq "only this run's diff removed" "adversarial-other.diff" "$(cd "$EA_AGENT_DIR/state" && ls adversarial-*)"
+
 echo "== a live copy that exists before drafting wins, and the model is not started =="
 reset
 item incoming "$MANUAL" ticket "$SID"

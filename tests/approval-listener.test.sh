@@ -230,7 +230,8 @@ test_ticket_confined_run() {
     || bad "build allowlist missing (args: $(cat "$CLAUDE_ARGS_LOG"))"
   local r
   for r in "Bash(git commit:*)" "Bash(${PLUGIN_ROOT}/scripts/confined-push.sh:*)" \
-           "Bash(git checkout -b:*)" "Bash(gh pr create:*)" "Bash(gh auth status:*)" "Bash(gh pr view:*)"; do
+           "Bash(git checkout -b:*)" "Bash(gh pr create:*)" "Bash(gh auth status:*)" "Bash(gh pr view:*)" \
+           "Agent(engineer-agent:adversarial-reviewer)"; do
     grep -qF -- "$r" "$CLAUDE_ARGS_LOG" && ok "coding session allows $r" || bad "coding session lacks $r"
   done
   # Broad prefixes re-grant `git -C /elsewhere`, `git -c alias.x=!cmd`, `gh api -X POST`, `gh pr merge`.

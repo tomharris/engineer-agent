@@ -248,7 +248,8 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
   one. Best-effort: a failed transition is reported but **never** un-completes the item, and the
   comment is **never** re-posted to retry it.
 
-- **doc-review** — call `mcp__slite__append-blocks` to post review comments on the document.
+- **doc-review** — call `mcp__slite__append-blocks` to post review comments on the document: the
+  `## Draft Response` content up to, not including, `### Dismissed` (approver-only; never post it).
 
 - **spec-refinement** — no external action. Report: `spec refinement complete; run
   /engineer-agent create-design-doc {source_url}`.

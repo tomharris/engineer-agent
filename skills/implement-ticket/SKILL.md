@@ -13,6 +13,7 @@ Implement the code changes described in a ticket through iterative, in-session d
 - `Bash` — git operations, run tests, build/typecheck commands, `gh pr create`
 - `Read`, `Write`, `Edit` — code changes and reading repo files
 - `Glob`, `Grep` — codebase navigation
+- `Agent` — dispatch the adversarial reviewer (Step 4)
 
 ## Input
 
@@ -218,8 +219,15 @@ Review the diff for (scoped-to-self-review version of `review-pr`'s checklist):
 - **Scope & conventions** — follows the repo's CLAUDE.md patterns; no unrelated refactors; no
   leftover debug output, dead code, or secrets in the diff
 
-Classify each finding **Critical / Important / Suggestion** (same taxonomy as `review-pr`), then
-act:
+Then run the adversarial pass, once, on the same diff. Follow
+`${CLAUDE_PLUGIN_ROOT}/references/adversarial-review.md`
+(fall back to `{this-skill-dir}/../../references/adversarial-review.md`): a fresh agent challenges the design, assumptions, simplicity and implementation. The goal
+you give it is the ticket and its acceptance criteria. A challenge that would undo or contradict an
+acceptance criterion, or widen the ticket's scope, is rejected with that reason. Do not repeat the
+pass after fixing.
+
+Classify each finding, yours or an upheld challenge, **Critical / Important / Suggestion** (same
+taxonomy as `review-pr`), then act:
 
 - **Critical / Important:** fix in place now, and re-run the test suite after the fixes — a fix
   that breaks tests is itself a finding (see edge case below).
@@ -229,8 +237,9 @@ act:
   draft PR is the human review gate, and a visibly flagged PR beats an invisible stalled item.
 
 Record **every** finding in the Findings & Disposition ledger (Step 5) with Source
-`self-review` — including a clean pass, as a single row: `| self-review | none found | n/a |
-clean pass |`. This is what makes the review auditable at the approval gate and in the PR body.
+`self-review`, or `adversary` for a challenge (rejected ones as `n/a` with the refuting evidence), plus
+one `adversary` row holding the `Adversary: …` line. A clean self-review is a single row:
+`| self-review | none found | n/a | clean pass |`. This is what makes the review auditable at the approval gate and in the PR body.
 
 ### 5. After Implementation
 
@@ -269,7 +278,7 @@ shared ledger format (omit the section entirely only if genuinely nothing was su
 
 | Source | Finding | Disposition | Note |
 |---|---|---|---|
-| {impl / test / self-review} | {what was found} | fixed / accepted-risk / deferred / n/a | {commit sha or rationale} |
+| {impl / test / self-review / adversary} | {what was found} | fixed / accepted-risk / deferred / n/a | {commit sha or rationale} |
 
 ### Remaining Work
 {if partial, what still needs to be done}
