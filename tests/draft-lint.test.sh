@@ -61,6 +61,19 @@ This is crucial to fix.
 - a.ts:1 — it is crucial — preference')"
 eq "Dismissed is approver-only and not linted" "ai-word" "$(rules "$f")"
 
+echo "== doc-review scope"
+f="$(item doc-review '## Draft Response
+
+### Overall Assessment
+
+This is crucial to fix.
+
+### Dismissed
+
+Adversary: agent, 1 raised, 0 upheld, 1 rejected.
+- Rollout — it is crucial — covered by the flag')"
+eq "doc-review Dismissed is approver-only and not linted" "ai-word" "$(rules "$f")"
+
 echo "== other types"
 f="$(item standup '## Draft Response
 

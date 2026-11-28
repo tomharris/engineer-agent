@@ -287,6 +287,7 @@ run_ticket_implementation() {
     Read Edit Write Glob Grep
     "${CONFINED_GIT_WRITE_RULES[@]}" "${build_rules[@]}"
     "${gh_rules[@]}" "Bash(gh pr create:*)" "Bash(echo:*)"
+    "Agent(engineer-agent:adversarial-reviewer)"
     "Bash(mv *)" "Bash(${PLUGIN_ROOT}/scripts/notify.sh *)"
   )
   # Dispatch goes through execute-item, exactly like every other item type. This function's job
@@ -302,7 +303,7 @@ run_ticket_implementation() {
   # notify.sh FYI on top of the listener's own outcome ack.
   local prompt="Execute the approved engineer-agent queue item '${item}' (decision: approve). \
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
-The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs and the PR). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff and fix findings BEFORE opening any PR. \
+The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs and the PR). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. \
 $(validation_prompt) \
 PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
 Read config from ${EA_CONFIG_FILE}. \

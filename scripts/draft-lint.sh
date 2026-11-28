@@ -7,7 +7,7 @@
 # Exit: 0 clean, 1 hits, 2 usage / unreadable.
 #
 # Postable text by type (mirrors execute-item): slack-question -> "### Proposed Slack Message";
-# pr-review -> "## Draft Response" above "### Dismissed"; anything else -> "## Draft Response".
+# pr-review and doc-review -> "## Draft Response" above "### Dismissed"; anything else -> "## Draft Response".
 # Fenced and inline code are skipped. Rules: see references/writing-style.md.
 set -uo pipefail
 
@@ -35,7 +35,7 @@ LC_ALL=C awk -v type="$type" '
   # End of the postable text.
   /^## / { exit }
   type == "slack-question" && /^### / { exit }
-  type == "pr-review" && $0 == "### Dismissed" { exit }
+  (type == "pr-review" || type == "doc-review") && $0 == "### Dismissed" { exit }
   /^[[:space:]]*```/ { fence = !fence; n++; next }
   fence { n++; next }
   {

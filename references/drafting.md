@@ -13,9 +13,9 @@ the user assigns a project via `/engineer-agent review-queue`.
 
 | `type` | Draft |
 |---|---|
-| `pr-review` | Follow the `review-pr` skill: `gh pr view {number} --repo {owner}/{repo} --json title,body,author,files,commits,headRefName,baseRefName,url,number` and `gh pr diff`, then a structured review. |
+| `pr-review` | Follow the `review-pr` skill: `gh pr view {number} --repo {owner}/{repo} --json title,body,author,files,commits,headRefName,baseRefName,url,number` and `gh pr diff`, the adversarial pass, then a structured review. |
 | `slack-question` | Follow the `answer-slack` skill. |
-| `doc-review` | Follow the `review-doc` skill. |
+| `doc-review` | Follow the `review-doc` skill, including its adversarial pass. |
 | `ticket` | The implementation plan below. |
 | `ticket-investigation` | The investigation plan below. |
 

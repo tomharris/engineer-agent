@@ -63,6 +63,8 @@ poll_build_allowlist() {
     # the read-only invariant.
     "Bash(echo:*)"
     Read Glob Grep
+    # Read/Grep/Glob only, by its own definition (agents/adversarial-reviewer.md).
+    "Agent(engineer-agent:adversarial-reviewer)"
     "Edit(/${AGENT_DIR}/**)"
   )
 

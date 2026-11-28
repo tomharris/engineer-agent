@@ -16,6 +16,7 @@ Generate a thorough review of a design document with brief inline comments.
 - `Read` — read queue items and source code referenced in the doc
 - `Write` — write draft review
 - `Grep`, `Glob` — search codebase for referenced code and find relevant implementations
+- `Agent` — dispatch the adversarial reviewer (Step 5)
 
 ## Input
 
@@ -68,7 +69,15 @@ Evaluate on these dimensions:
 - Are dependencies identified?
 - Are there hidden complexities?
 
-### 5. Write the Draft
+### 5. Adversarial Pass
+
+Required for every doc. Follow `${CLAUDE_PLUGIN_ROOT}/references/adversarial-review.md`
+(fall back to `{this-skill-dir}/../../references/adversarial-review.md`): one fresh agent challenges the design, its assumptions, its
+simplicity and whether it can be implemented as written, and your own comments. The artifact is the
+queue item. Upheld challenges become comments or questions below; the record goes in **Dismissed**.
+Write the overall assessment only after this step.
+
+### 6. Write the Draft
 
 Every sentence that will be posted follows `${CLAUDE_PLUGIN_ROOT}/references/writing-style.md`
 (fall back to `{this-skill-dir}/../../references/writing-style.md`): no em dashes, AI vocabulary,
@@ -98,10 +107,17 @@ Update the queue item:
 ### Missing Sections
 
 - {anything important that's not covered}
+
+### Dismissed
+
+{Approver-only; never posted. The `Adversary: …` line from Step 5, then one line per rejected
+challenge or dropped comment with the refuting evidence.}
 ```
+
+`### Dismissed` must stay the last section: `execute-item` posts everything above it.
 
 Update frontmatter `status` to `drafted` and move to `~/.local/share/engineer-agent/queue/drafts/`.
 
-### 6. Report
+### 7. Report
 
-Report: "Design doc review drafted for '{doc_title}'. {N} inline comments, {N} questions."
+Report: "Design doc review drafted for '{doc_title}'. {N} inline comments, {N} questions (adversary: {agent|inline}, {N} upheld)."

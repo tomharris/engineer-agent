@@ -31,8 +31,9 @@ text can influence code *inside* the sandbox but never the *shape* of it:
 2. **Narrow allowlist.** Build/test commands come from `projects.<slug>.exec.allowed_commands`
    in config; the listener validates each against `^[A-Za-z0-9._/-]+$` and expands it to a
    `Bash(<cmd> *)` rule, added to `Read/Edit/Write/Glob/Grep`, enumerated `git` verbs
-   (`CONFINED_GIT_WRITE_RULES`), `gh pr create` plus read-only `gh` verbs, `Bash(mv *)`, and
-   `notify.sh`. Never `Bash(git *)` / `Bash(gh *)`: those also grant `git -C /elsewhere`,
+   (`CONFINED_GIT_WRITE_RULES`), `gh pr create` plus read-only `gh` verbs, `Bash(mv *)`,
+   `notify.sh`, and `Agent(engineer-agent:adversarial-reviewer)` (Read/Grep/Glob only) for the
+   self-review's adversarial pass. Never `Bash(git *)` / `Bash(gh *)`: those also grant `git -C /elsewhere`,
    `git -c alias.x='!cmd'` (arbitrary exec), `gh api -X POST` and `gh pr merge`. **The only push
    is `scripts/confined-push.sh`**: a `Bash(git push -u origin:*)` prefix rule still admits
    `HEAD:main`, `--force` and `--delete`, so the wrapper pushes one local branch under

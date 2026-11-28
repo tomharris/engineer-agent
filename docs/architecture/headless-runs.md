@@ -44,6 +44,12 @@ from a run that failed silently):
   headless run can cause to happen — `hooks/hooks.json` is the other half. Today that grants
   nothing new (`turn-notify-hook.sh` only shells out to `notify.sh`, which the confined ticket
   allowlist already carries), but keep hooks outbound-only and fail-open so it stays that way.
+- **`Agent` is not gated by `--allowedTools`.** On CLI 2.1.332 a `-p` run with no `Agent` rule still
+  dispatched `general-purpose`; the subagent's calls are then checked against the run's own rules.
+  So what makes `agents/adversarial-reviewer.md` read-only is its `tools: Read, Grep, Glob`, not the
+  `Agent(engineer-agent:adversarial-reviewer)` rule the drafting and ticket runs carry. Don't add
+  `Bash`: with it, under `acceptEdits`, the agent could write to the cwd (`touch` needs no rule there).
+  Deny `Agent` explicitly (`--disallowedTools`) where no subagent may run.
 - **Use `Edit(path)`, never `Write(path)`.** The CLI rejects `Write(path)` rules; one `Edit` rule
   covers every file-editing tool. Path rules need `//abs` to anchor at the filesystem root — a
   single leading `/` anchors to the cwd.

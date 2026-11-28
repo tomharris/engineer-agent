@@ -14,6 +14,7 @@ Generate a thorough code review for a pull request, structured with severity lev
 - `Read` — read queue items, config, and local repo files
 - `Write` — write draft review
 - `Grep`, `Glob` — search codebase for patterns
+- `Agent` — dispatch the adversarial reviewer (Step 5)
 
 ## Input
 
@@ -97,7 +98,15 @@ Never dismiss a security or correctness finding with a concrete execution path f
 uncomfortable or single-sourced. If Critical + Important exceeds 5, filter harder: either some
 are Suggestions, or the PR needs REQUEST_CHANGES with the top few, not an exhaustive list.
 
-### 5. Structure the Review
+### 5. Adversarial Pass
+
+Required for every PR. Follow `${CLAUDE_PLUGIN_ROOT}/references/adversarial-review.md`
+(fall back to `{this-skill-dir}/../../references/adversarial-review.md`): one fresh agent challenges the PR's design, assumptions,
+simplicity and implementation, and your surviving findings. Upheld challenges join the findings
+below and get the Step 4 filters; the record goes in **Dismissed**. Set the recommendation only
+after this step.
+
+### 6. Structure the Review
 
 Organize findings by severity:
 
@@ -115,7 +124,7 @@ For each finding, include:
   (`fixed` / `accepted-risk` / `deferred` / `n/a`) with a one-line note. This closes the
   integrate loop: the completed review becomes an auditable "found X → did Y" record.
 
-### 6. Write the Draft
+### 7. Write the Draft
 
 Every sentence that will be posted follows `${CLAUDE_PLUGIN_ROOT}/references/writing-style.md`
 (fall back to `{this-skill-dir}/../../references/writing-style.md`): no em dashes, AI vocabulary,
@@ -165,13 +174,15 @@ and are filled as findings are resolved, so the completed item records how each 
 
 ### Dismissed
 
-{Approver-only; never posted to the PR. One line per dropped candidate:
-`file:line — {finding} — {rule from Step 4}`. Lets the approver restore one they disagree with.
-"None" if nothing was dropped.}
+{Approver-only; never posted to the PR. First the `Adversary: …` line from Step 5, then one line per
+dropped candidate or rejected challenge: `file:line — {finding} — {rule from Step 4, or the refuting
+evidence}`. Lets the approver restore one they disagree with.
+After the Adversary line, "None" if
+nothing was dropped.}
 ```
 
 `### Dismissed` must stay the last section: `execute-item` posts everything above it.
 
-### 7. Report
+### 8. Report
 
-Report: "PR review drafted for {source_id}. Review has {N} critical, {N} important, {N} suggestion findings ({N} dismissed)."
+Report: "PR review drafted for {source_id}. Review has {N} critical, {N} important, {N} suggestion findings ({N} dismissed; adversary: {agent|inline}, {N} upheld)."

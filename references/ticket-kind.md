@@ -16,7 +16,8 @@ reason: three prose copies of a rule drift, and the copies that drift are always
 reads.
 
 This is a plain reference document, not a skill. Callers reach it with `Read`. That is deliberate:
-`scripts/jobs-draft.sh` allowlists `Read` but **not** `Skill` or `Agent`, so a skill-shaped or
+`scripts/jobs-draft.sh` allowlists `Read` but **not** `Skill`, and of `Agent` only the adversarial
+reviewer, so a skill-shaped or
 subagent-shaped ladder would be unreachable from the scheduled drafting run — the one path with no
 human to fall back on. Reference it via `${CLAUDE_PLUGIN_ROOT}/references/ticket-kind.md`, never a
 bare relative path: scheduled runs start from `$HOME`, where `references/…` does not exist, and that failure is invisible
