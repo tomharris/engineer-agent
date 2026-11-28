@@ -92,12 +92,12 @@ _crqa_nonce() { od -An -tx1 -N8 /dev/urandom | tr -d ' \n'; }
 
 _CRQA_CHARGE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/agents/adversarial-reviewer.md"
 
-# _crqa_findings <stdout> <out.json> <nonce> — extract a review run's JSON reply; rc 1 unless it is an
-# array of objects ending with the nonce.
+# _crqa_findings <stdout> <out.json> <nonce> — extract a review run's JSON reply; rc 1 unless it is
+# exactly one JSON document, an array of objects ending with the nonce (readers take document 0).
 _crqa_findings() {
   sed -E 's/```[A-Za-z]*//g' "$1" 2>/dev/null | awk 'f || /^[[:space:]]*\[/ { f = 1; print }' > "$2"
-  jq -e --arg n "$3" 'type == "array" and length > 0 and (last | type == "object" and .nonce == $n)
-      and (.[:-1] | all(type == "object"))' "$2" >/dev/null 2>&1
+  jq -s -e --arg n "$3" 'length == 1 and (.[0] | type == "array" and length > 0
+      and (last | type == "object" and .nonce == $n) and (.[:-1] | all(type == "object")))' "$2" >/dev/null 2>&1
 }
 
 # crqa_adversary <worktree> <workdir> <owner/repo> <pr> <base> <budget> — a second, fresh read-only run
@@ -123,7 +123,7 @@ Your final reply must be only a JSON array, with no prose and no code fence, eac
   cat "$w/adversary.out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null
   _crqa_findings "$w/adversary.out" "$w/adversary.json" "$nonce" \
     || { echo "adversarial review produced no valid findings" > "$w/review.err"; return 1; }
-  jq -s '.[0][:-1] + .[1][:-1] + [.[0][-1]]' "$w/code.json" "$w/adversary.json" > "$w/code.merged" \
+  jq -n --slurpfile c "$w/code.json" --slurpfile a "$w/adversary.json" '$c[0][:-1] + $a[0][:-1] + [$c[0][-1]]' > "$w/code.merged" \
     && mv "$w/code.merged" "$w/code.json" \
     || { echo "could not merge adversarial findings" > "$w/review.err"; return 1; }
 }

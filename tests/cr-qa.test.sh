@@ -223,6 +223,16 @@ review && bad "adversary reply without the nonce accepted" || ok "adversary repl
 eq "adversary failure reason" "adversarial review produced no valid findings" "$(cat "$TMP/rv/review.err")"
 adversary_fixture 'I could not finish.'
 review && bad "adversary prose accepted" || ok "adversary prose is rc 1"
+adversary_fixture '[]
+[{"title":"hidden","severity":"high","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]'
+review && bad "two-array adversary reply accepted" || ok "two-array adversary reply is rc 1"
+eq "two-array adversary reason" "adversarial review produced no valid findings" "$(cat "$TMP/rv/review.err")"
+adversary_fixture '[{"nonce":"NONCE"}]'
+code_fixture '[]
+[{"title":"hidden","severity":"high","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]'
+review && bad "two-array code review reply accepted" || ok "two-array code review reply is rc 1"
+eq "two-array code review reason" "code review produced no valid findings file" "$(cat "$TMP/rv/review.err" 2>/dev/null)"
+code_fixture '[{"nonce":"NONCE"}]'
 rm -f "$TMP/fx.adversary"
 ( _CRQA_CHARGE="$TMP/none.md"; review ) && bad "missing charge accepted" || ok "missing charge is rc 1"
 eq "missing charge reason" "adversarial review charge is missing" "$(cat "$TMP/rv/review.err")"
