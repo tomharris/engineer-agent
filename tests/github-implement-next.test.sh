@@ -195,8 +195,8 @@ eq "no page is fetched past GR_MAX_PAGES" \
   "$(GR_PAGE_SIZE=2 GR_MAX_PAGES=1 verdicts | paste -sd'|' -)"
 
 echo "== blocked rejections"
-# rej <file> <reason> <created_at> — a rejected ticket item for acme/web#1.
-rej() { printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\ncreated_at: "%s"\nstatus: rejected\nrejected_reason: "%s"\n---\n' "$3" "$2" > "$Q/rejected/$1.md"; }
+# rej <file> <reason> <rejected_at> — a rejected ticket item for acme/web#1.
+rej() { printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\ncreated_at: "2025-10-01T10:00:00Z"\nstatus: rejected\nrejected_reason: "%s"\nrejected_at: "%s"\n---\n' "$2" "$3" > "$Q/rejected/$1.md"; }
 # blocked_case [blockers: "STATE closedAt" ...] — issue 1 alone in the search, with these blockers.
 blocked_case() {
   reset; write_config "[]" "{ project_statuses: [Ready], no_open_blockers: true }"
@@ -208,17 +208,17 @@ ABSORBED="acme/web#1 skip  already queued (rejected)"
 blocked_case "$LATER"; rej a "Blocked: needs the API" "$AT"
 eq "a blocked: rejection expires when its blocker closes" "acme/web#1 PICK" "$(verdicts)"
 blocked_case "$EARLIER" "$LATER"; rej a "blocked: needs the API" "$AT"
-eq "one blocker closed since the pick is enough" "acme/web#1 PICK" "$(verdicts)"
+eq "one blocker closed since the rejection is enough" "acme/web#1 PICK" "$(verdicts)"
 blocked_case "$LATER" "OPEN null"; rej a "blocked: needs the API" "$AT"
 eq "an open blocker keeps the rejection" "$ABSORBED" "$(verdicts)"
 blocked_case; rej a "blocked: needs the API" "$AT"
 eq "no listed blockers keeps the rejection" "$ABSORBED" "$(verdicts)"
 blocked_case "$EARLIER"; rej a "blocked: needs the API" "$AT"
-eq "blockers closed before the pick keep the rejection" "$ABSORBED" "$(verdicts)"
+eq "blockers closed before the rejection keep it" "$ABSORBED" "$(verdicts)"
 blocked_case "$LATER"; rej a "not blocked: out of scope" "$AT"
 eq "any other reason keeps the rejection" "$ABSORBED" "$(verdicts)"
 blocked_case "$LATER"; rej a "blocked: needs the API" "soon"
-eq "an unreadable created_at keeps the rejection" "$ABSORBED" "$(verdicts)"
+eq "an unreadable rejected_at keeps the rejection" "$ABSORBED" "$(verdicts)"
 blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"
 jq '.blockedBy.totalCount = 60' "$ST/issues/1.json" > "$TMP/i" && mv "$TMP/i" "$ST/issues/1.json"
 eq "a truncated blocker list keeps the rejection" "$ABSORBED" "$(verdicts)"
@@ -230,6 +230,15 @@ blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; mv "$Q/rejected/a.m
 eq "a completed item never expires" "acme/web#1 skip  already queued (completed)" "$(verdicts)"
 blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; run_job
 eq "the job queues the issue again" "1" "$(ls "$Q/drafts" | grep -c 'ticket-gh-1.md')"
+blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"
+grep -v '^rejected_at' "$Q/rejected/a.md" > "$TMP/i" && mv "$TMP/i" "$Q/rejected/a.md"
+eq "a missing rejected_at keeps the rejection" "$ABSORBED" "$(verdicts)"
+blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"
+write_config "[implement, github-claim]" "{ project_statuses: [Ready], no_open_blockers: true }"; run_job
+eq "full autonomy: a re-pick is neither claimed nor implemented" "0|0" "$(writes)|$(grep -c . "$CLAUDE_LOG")"
+eq "full autonomy: a re-pick waits in drafts/ with the reason" "1" \
+  "$(grep -lF "Unattended run not allowed: previously rejected; a re-pick needs Approve." "$Q/drafts/"*-ticket-gh-1.md 2>/dev/null | grep -c .)"
+eq "full autonomy: a re-pick is pushed for Approve" "1" "$(grep -F -- "--item-id" "$NOTIFY_LOG" | grep -cF "previously rejected; a re-pick needs Approve")"
 
 echo "== claim / release"
 reset; write_config "[]"
@@ -351,6 +360,7 @@ grep -q "did not complete; claim rolled back" "$TMP/errors" && ok "error recorde
 
 reset; write_config "[implement, github-claim]"; touch "$ST/race_on_assign"
 run_job; eq "lost race exits ok" "0" "$?"
+grep -qE '^rejected_at: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"$' "$Q/rejected/"*ticket-gh-1.md && ok "lost race: rejected_at recorded" || bad "lost race: rejected_at"
 eq "lost race: rejected, nothing implemented, other assignee kept" "1|0|other" \
   "$(ls "$Q/rejected" | grep -c ticket-gh-1)|$(grep -c . "$CLAUDE_LOG")|$(cat "$ST/1.assignees")"
 

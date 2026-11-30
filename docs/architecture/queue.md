@@ -69,6 +69,7 @@ YAML frontmatter fields:
 - `priority`: urgent | normal | low
 - `created_at`: ISO 8601 timestamp
 - `status`: incoming | drafted | completed | rejected
+- `rejected_at`: UTC time of rejection, written only by `queue_mark_rejected` (lib-queue.sh)
 - `project`: Project slug matching a key in the `projects` config map, or `_unrouted` for tickets that could not be automatically routed
 - `matched_projects`: (only for `_unrouted` items) array of project slugs that matched, or empty array if no rules matched. Applies to Jira and GitHub items alike.
 - `routing_method`: which tier of `references/routing-ladder.md` resolved the project — `single-candidate` | `prefix` | `filters` | `keyword` | `inferred` | `manual` (`manual` = a human picked it via `add-ticket` or `review-queue`)

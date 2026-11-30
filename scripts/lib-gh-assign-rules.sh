@@ -351,8 +351,9 @@ _gr_kind_skip() {
 }
 
 # _gr_rejection_expired <issue-json> <source_id> <queue-dir> — rc 0 when every queue item for the
-# issue is a "blocked:" rejection, every listed blocker is closed, and one closed after each item was
-# created. The last test stops a re-rejected issue from being picked in a loop. Unknown = absorbing.
+# issue is a "blocked:" rejection, every listed blocker is closed, and one closed after each item's
+# rejected_at. The last test stops a re-rejected issue from being picked in a loop. Unknown =
+# absorbing. Blocker links have no trust check, so the job never runs a re-pick unattended.
 _gr_rejection_expired() {
   local f since closed reason
   [ "$3" = rejected ] || return 1     # queue_lookup returns rejected/ only when no other dir matches
@@ -366,7 +367,7 @@ _gr_rejection_expired() {
     [ "$(type_family "$(fm "$f" type)")" = "$(type_family ticket)" ] || continue
     reason="$(fm "$f" rejected_reason)"
     case "$(_gr_lower "$reason")" in blocked:*) ;; *) return 1 ;; esac
-    since="$(epoch_of_iso "$(fm "$f" created_at)")"
+    since="$(epoch_of_iso "$(fm "$f" rejected_at)")"
     [[ "$since" =~ ^[0-9]+$ ]] && [ "$closed" -gt "$since" ] || return 1
   done < <(queue_items rejected)
 }
