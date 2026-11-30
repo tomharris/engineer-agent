@@ -43,7 +43,8 @@ Terminal state (`completed/`, `rejected/`) is **absorbing** for pollers. This is
 previous "re-queue anything updated since last_checked" rule was self-sustaining, because
 engineer-agent recording its own findings as a Jira comment bumps `updated`, which re-queued the
 ticket it had just completed, which produced another comment. `add-ticket` is the deliberate
-human-only override.
+human-only override. The one exception is a `blocked:` rejection, for GitHub `implement-next` only
+(`references/queue-reconciliation.md`).
 
 `incoming/` is for items that are detected but not yet drafted; a skill drafts them and moves
 them to `drafts/`. Skills that compose the full `## Draft Response` in the same run that

@@ -194,6 +194,43 @@ eq "no page is fetched past GR_MAX_PAGES" \
   "acme/web#1 skip  project_statuses: 'Todo' not in list|acme/web#2 skip  project_statuses: 'Todo' not in list" \
   "$(GR_PAGE_SIZE=2 GR_MAX_PAGES=1 verdicts | paste -sd'|' -)"
 
+echo "== blocked rejections"
+# rej <file> <reason> <created_at> — a rejected ticket item for acme/web#1.
+rej() { printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\ncreated_at: "%s"\nstatus: rejected\nrejected_reason: "%s"\n---\n' "$3" "$2" > "$Q/rejected/$1.md"; }
+# blocked_case [blockers: "STATE closedAt" ...] — issue 1 alone in the search, with these blockers.
+blocked_case() {
+  reset; write_config "[]" "{ project_statuses: [Ready], no_open_blockers: true }"
+  mkissue 1 lead "" ".blockedBy = {totalCount: $#, nodes: [$(for b in "$@"; do printf '{state: "%s", closedAt: %s},' "${b%% *}" "${b#* }"; done | sed 's/,$//')]}"
+  echo 1 > "$ST/search"
+}
+LATER='CLOSED "2025-11-06T10:00:00Z"' EARLIER='CLOSED "2025-11-01T10:00:00Z"' AT="2025-11-05T10:00:00Z"
+ABSORBED="acme/web#1 skip  already queued (rejected)"
+blocked_case "$LATER"; rej a "Blocked: needs the API" "$AT"
+eq "a blocked: rejection expires when its blocker closes" "acme/web#1 PICK" "$(verdicts)"
+blocked_case "$EARLIER" "$LATER"; rej a "blocked: needs the API" "$AT"
+eq "one blocker closed since the pick is enough" "acme/web#1 PICK" "$(verdicts)"
+blocked_case "$LATER" "OPEN null"; rej a "blocked: needs the API" "$AT"
+eq "an open blocker keeps the rejection" "$ABSORBED" "$(verdicts)"
+blocked_case; rej a "blocked: needs the API" "$AT"
+eq "no listed blockers keeps the rejection" "$ABSORBED" "$(verdicts)"
+blocked_case "$EARLIER"; rej a "blocked: needs the API" "$AT"
+eq "blockers closed before the pick keep the rejection" "$ABSORBED" "$(verdicts)"
+blocked_case "$LATER"; rej a "not blocked: out of scope" "$AT"
+eq "any other reason keeps the rejection" "$ABSORBED" "$(verdicts)"
+blocked_case "$LATER"; rej a "blocked: needs the API" "soon"
+eq "an unreadable created_at keeps the rejection" "$ABSORBED" "$(verdicts)"
+blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"
+jq '.blockedBy.totalCount = 60' "$ST/issues/1.json" > "$TMP/i" && mv "$TMP/i" "$ST/issues/1.json"
+eq "a truncated blocker list keeps the rejection" "$ABSORBED" "$(verdicts)"
+blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; rej b "blocked: still" "2025-11-07T10:00:00Z"
+eq "a second rejection after the blocker closed is absorbing" "$ABSORBED" "$(verdicts)"
+blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; rej b "out of scope" "$AT"
+eq "another, final rejection of the issue is absorbing" "$ABSORBED" "$(verdicts)"
+blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; mv "$Q/rejected/a.md" "$Q/completed/"
+eq "a completed item never expires" "acme/web#1 skip  already queued (completed)" "$(verdicts)"
+blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; run_job
+eq "the job queues the issue again" "1" "$(ls "$Q/drafts" | grep -c 'ticket-gh-1.md')"
+
 echo "== claim / release"
 reset; write_config "[]"
 ITEM="$Q/drafts/x-ticket-gh-1.md"
