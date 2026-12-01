@@ -512,6 +512,7 @@ projects:
     #         script:                    # optional, needs a server; the plan adds a bash QA script
     #           enabled: true            #   bash runs against the served branch; published in the
     #           timeout: 10m             #   Slite note and attached to the Jira ticket as qa-<KEY>.sh
+    #         instructions: "Sign in by POSTing /login, then ..."   # optional; added to the QA prompt
     #       transition: "Code Review"    # Jira jobs; tier "jira-transition"; after the PR is ready
     #       announce:                    # tier "slack-post": "CR+QA: <PR urls> <ticket url>"
     #         channel: C12345678         #   must be one of projects.<slug>.slack.channels

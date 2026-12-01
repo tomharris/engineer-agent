@@ -418,7 +418,7 @@ QA_REPL_DIR=ea_repl
 QA_REPL_MAX=10
 QA_REPL="" QA_REPL_STOP="" QA_REPL_NAMES=() QA_REPL_TEXTS=() QA_REPL_RESULTS=()
 qa_stage() {
-  local plan="$D/qa/plan.md" nonce url="" last srv n auth_names auth_rule="" unit_cmd unit_rule="" script_rule="" pin=""
+  local plan="$D/qa/plan.md" nonce url="" last srv n auth_names auth_rule="" unit_cmd unit_rule="" script_rule="" pin="" qa_instr
   local repl_cmd repl_rule=""
   local run_checks=0
   rm -rf "$D/qa"; mkdir -p "$D/qa"
@@ -449,12 +449,14 @@ qa_stage() {
     local_curl_args "$url" "$(_arc "$srv.insecure")"; pin="${LCA[*]-}"
     script_rule="'## QA Script' — one \`\`\`bash block: a self-contained bash script a reviewer can run on their own, which bash also runs now against the branch served at ${url}. It exercises every acceptance criterion the running app can reach, including behavior the diff changes behind an endpoint it does not touch (for example a request that saves, validates or publishes what the change now checks) and flows that need several requests in order, passing values from one response to the next. Send every request with curl${pin:+ ${pin}} to \"\${QA_BASE_URL:-${url}}\", written exactly so (no other spelling of that address); when a check needs a signed-in caller, the script signs in itself (read the worktree for how the local server's seed login works); set up any state it needs itself; use only bash, curl, jq and the tooling the local server is built with; write only under \$TMPDIR. Print 'PASS: <check>' or 'FAIL: <check> (expected <x>, got <y>)' per check and exit non-zero when any check fails. No other web address may appear in it, or it is refused. Acceptance criteria the script covers are not manual items; "
   fi
+  qa_instr="$(_arc "$P.qa.instructions")"
+  [ -z "$qa_instr" ] || qa_instr="Project guidance for the plan, its checks and scripts: ${qa_instr} "
   local prompt="Write a QA plan for the change on this branch. The ticket, with its acceptance criteria, is $(ticket_source); the change is the diff in ${D}/qa/change.diff, and the current directory is the branch. \
 Write the plan to ${plan} (a new file; it is the only file you may write) with exactly these sections: \
 '## Summary' — 2 to 5 sentences: what changed and how each acceptance criterion is covered, no links; \
 '## Scripted Tests' — one \`\`\`json block: an array of at most 50 HTTP checks against the running app, each {\"name\", \"method\" (GET, POST, PUT, PATCH, DELETE or HEAD), \"path\" (starting with /), optional \"body\" (JSON), \"expect_status\", optional \"expect_contains\"}.${auth_rule} Cover every endpoint the diff adds or changes, success and failure paths; an empty array when the diff changes no endpoint; \
 ${script_rule}'## Manual Checklist' — '- [ ] ' items only a person can judge. \
-${unit_rule}${repl_rule}End the plan (${plan}), and no other file, with the line 'QA-NONCE: ${nonce}'. ${NO_MEMORY_RULE} Be concise."
+${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, with the line 'QA-NONCE: ${nonce}'. ${NO_MEMORY_RULE} Be concise."
   log "QA run on ${sha:0:7} (budget ${QA_BUDGET_USD})"
   ( cd "$WT" && "$CLAUDE_BIN" -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
       --allowedTools "${tools[@]}" --max-budget-usd "$QA_BUDGET_USD" "$prompt" </dev/null ) >> "$LOG_FILE" 2>&1
