@@ -43,7 +43,8 @@ Terminal state (`completed/`, `rejected/`) is **absorbing** for pollers. This is
 previous "re-queue anything updated since last_checked" rule was self-sustaining, because
 engineer-agent recording its own findings as a Jira comment bumps `updated`, which re-queued the
 ticket it had just completed, which produced another comment. `add-ticket` is the deliberate
-human-only override.
+human-only override. The one exception is a `blocked:` rejection, for GitHub `implement-next` only
+(`references/queue-reconciliation.md`).
 
 `incoming/` is for items that are detected but not yet drafted; a skill drafts them and moves
 them to `drafts/`. Skills that compose the full `## Draft Response` in the same run that
@@ -68,6 +69,7 @@ YAML frontmatter fields:
 - `priority`: urgent | normal | low
 - `created_at`: ISO 8601 timestamp
 - `status`: incoming | drafted | completed | rejected
+- `rejected_at`: UTC time of rejection, written only by `queue_mark_rejected` (lib-queue.sh)
 - `project`: Project slug matching a key in the `projects` config map, or `_unrouted` for tickets that could not be automatically routed
 - `matched_projects`: (only for `_unrouted` items) array of project slugs that matched, or empty array if no rules matched. Applies to Jira and GitHub items alike.
 - `routing_method`: which tier of `references/routing-ladder.md` resolved the project — `single-candidate` | `prefix` | `filters` | `keyword` | `inferred` | `manual` (`manual` = a human picked it via `add-ticket` or `review-queue`)

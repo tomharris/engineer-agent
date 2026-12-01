@@ -120,6 +120,7 @@ grep -qiE '^(priority:[[:space:]]*high|urgent)$' "$TMPD/labels" && prio=urgent
 grep -qiE '^priority:[[:space:]]*low$' "$TMPD/labels" && prio=low
 URL="$(jq -r "${I}.url // \"\"" "$TMPD/issue.json")"
 case "$URL" in https://*) ;; *) URL="https://github.com/${REPO}/issues/${NUM}" ;; esac
+repick="$(queue_lookup ticket "$SID")"   # before the new item exists
 ITEM="$(queue_filename ticket "$SHORT" "$(queue_ts)")"
 DRAFT="${AGENT_DIR}/queue/drafts/${ITEM}"
 mkdir -p "$(dirname "$DRAFT")"
@@ -163,6 +164,8 @@ log "picked ${KEY} (rule ${RULE}) -> drafts/${ITEM}"
 gate=""
 if ! jobs_autonomy_allows implement || ! jobs_autonomy_allows github-claim; then
   gate="autonomy tiers implement and github-claim not both set"
+elif [ -n "$repick" ]; then
+  gate="previously rejected; a re-pick needs Approve"
 else
   gate="$(gr_untrusted_reason "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")")"
   if [ -z "$gate" ] && [ "$ACTION" = address-feedback ]; then

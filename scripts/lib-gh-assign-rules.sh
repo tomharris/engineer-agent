@@ -159,7 +159,7 @@ _gr_fields() {
   [ "$types" = 1 ] && printf '%s' ' issueType { name }'
   [ -n "$board" ] && printf '%s' ' projectItems(first: 20) { nodes { project { number owner { ... on Organization { login } ... on User { login } } } status: fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
   [ "$linked" = 1 ] && printf '%s' ' closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount } linkedBranches(first: 1) { totalCount } xrefs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) { totalCount nodes { ... on CrossReferencedEvent { source { ... on PullRequest { state } } } } }'
-  [ "$blockers" = 1 ] && printf '%s' ' blockedBy(first: 50) { totalCount nodes { state } }'
+  [ "$blockers" = 1 ] && printf '%s' ' blockedBy(first: 50) { totalCount nodes { state closedAt } }'
   [ "$reopen" = 1 ] && printf '%s' " $GR_REOPEN_FIELDS comments(last: 100) { totalCount nodes { createdAt } }"
   return 0
 }
@@ -350,6 +350,28 @@ _gr_kind_skip() {
   fi
 }
 
+# _gr_rejection_expired <issue-json> <source_id> <queue-dir> — rc 0 when every queue item for the
+# issue is a "blocked:" rejection, every listed blocker is closed, and one closed after each item's
+# rejected_at. The last test stops a re-rejected issue from being picked in a loop. Unknown =
+# absorbing. Blocker links have no trust check, so the job never runs a re-pick unattended.
+_gr_rejection_expired() {
+  local f since closed reason
+  [ "$3" = rejected ] || return 1     # queue_lookup returns rejected/ only when no other dir matches
+  closed="$(jq -r '.blockedBy | if . == null or (.totalCount // 0) > (.nodes | length)
+      or ([.nodes[] | select(.state != "CLOSED")] | length) > 0 then ""
+    else [.nodes[].closedAt // empty] | max // "" end' "$1" 2>/dev/null)"
+  closed="$(epoch_of_iso "$closed")"
+  [[ "$closed" =~ ^[0-9]+$ ]] || return 1
+  while IFS= read -r f; do
+    [ "$(fm "$f" source_id)" = "$2" ] || continue
+    [ "$(type_family "$(fm "$f" type)")" = "$(type_family ticket)" ] || continue
+    reason="$(fm "$f" rejected_reason)"
+    case "$(_gr_lower "$reason")" in blocked:*) ;; *) return 1 ;; esac
+    since="$(epoch_of_iso "$(fm "$f" rejected_at)")"
+    [[ "$since" =~ ^[0-9]+$ ]] && [ "$closed" -gt "$since" ] || return 1
+  done < <(queue_items rejected)
+}
+
 # gr_select <slug> <idx> — prints "<rule>\t<owner/repo#N>" (rc 0), nothing (rc 1) when none is
 # eligible, or a reason (rc 2) on error. A failed search aborts rather than falling through.
 # AR_TRACE=1 logs every verdict to stderr; AR_EVAL_ALL=1 keeps evaluating after the pick.
@@ -404,7 +426,7 @@ gr_select() {
         qsid="$(gr_queue_sid "$TMPD/issue.json" "$sid" "$action")"
         [ -n "$qsid" ] || { _ar_trace "  ${sid}  skip  reopened_with_feedback: never reopened"; continue; }
         hit="$(queue_lookup ticket "$qsid")"
-        if [ -n "$hit" ]; then
+        if [ -n "$hit" ] && ! { [ "$action" = implement-next ] && _gr_rejection_expired "$TMPD/issue.json" "$qsid" "${hit%%	*}"; }; then
           _ar_trace "  ${sid}  skip  already queued (${hit%%	*})"
           continue
         fi

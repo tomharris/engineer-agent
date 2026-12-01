@@ -698,8 +698,7 @@ autopilot_implement() {
   autopilot_claim "$item" "$@"; rc=$?
   case "$rc" in
     0) ;;
-    3) fm_set "$draft" rejected_reason "autopilot: ticket was claimed by someone else first"
-       fm_set "$draft" status rejected
+    3) queue_mark_rejected "$draft" "autopilot: ticket was claimed by someone else first"
        mv "$draft" "${AGENT_DIR}/queue/rejected/${item}"
        log "autopilot: ${item} lost the claim race; moved to rejected/"
        push_ack low "ℹ️ Autopilot skipped ${item}: someone else took the ticket first"

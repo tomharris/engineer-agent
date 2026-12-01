@@ -224,7 +224,7 @@ After the three QA phases complete, update the file's frontmatter `status` to `c
 1. **Inline**: Ask the user what to change. Apply their feedback to the `## Draft Response` section using Edit. Then re-display and ask for approval again.
 2. **Editor**: Tell the user the file path and ask them to edit it in their editor. When they confirm they're done, re-read the file and ask for approval.
 
-**Reject** — Ask for a brief reason, then invoke the `execute-item` skill with `item` = the selected file, `decision` = `reject`, and `reason` = the reason. It records `rejected_reason`, sets `status: rejected`, and moves the file to `~/.local/share/engineer-agent/queue/rejected/`.
+**Reject** — Ask for a brief reason, then invoke the `execute-item` skill with `item` = the selected file, `decision` = `reject`, and `reason` = the reason. It records `rejected_reason`, sets `status: rejected`, and moves the file to `~/.local/share/engineer-agent/queue/rejected/`. If the issue is only waiting on other issues, start the reason with `blocked:` and link the blockers on GitHub so autopilot can pick it again once they close.
 
 **Skip** — Leave the file in `~/.local/share/engineer-agent/queue/drafts/` unchanged. Move to the next item.
 

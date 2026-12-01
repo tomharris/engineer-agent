@@ -101,6 +101,16 @@ really does need new work after completion, the override is **explicit and human
 /engineer-agent add-ticket {TICKET-KEY}
 ```
 
+### Blocked rejections (GitHub `implement-next` only)
+
+A rejection whose reason starts with `blocked:` expires for GitHub `implement-next` once every
+blocker linked on the issue is closed and one closed after the item's `rejected_at`. The rule needs
+`require.no_open_blockers: true`. With no linked blocker, no `rejected_at`, or any other
+reason, it stays absorbing. A re-pick always waits for Approve, whatever the autonomy tiers, because
+blocker links carry no trust check. A
+new `blocked:` rejection is absorbing until a later blocker closes. Pollers, Jira jobs and
+`address-feedback` are unaffected.
+
 ### Reopened with feedback (`address-feedback` jobs)
 
 The `github-issues` / `address-feedback` scheduled job picks reopened issues on purpose. It does not

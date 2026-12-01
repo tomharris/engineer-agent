@@ -53,8 +53,10 @@ etc.) and its `## Draft Response` section.
 
 If **decision** is `reject`:
 1. Add `rejected_reason: "{reason or 'rejected via execute'}"` to the frontmatter.
-2. Set `status: rejected`.
-3. Move the file to `~/.local/share/engineer-agent/queue/rejected/`.
+2. Run `${CLAUDE_PLUGIN_ROOT}/scripts/queue-reject.sh {filename}`. It sets `status` and
+   `rejected_at` and moves the file to `queue/rejected/`. Never write `rejected_at` yourself.
+3. Only if the script cannot run: set `status: rejected` and move the file to
+   `~/.local/share/engineer-agent/queue/rejected/`, leaving `rejected_at` unset.
 4. If `type` is `slack-question`, run `${CLAUDE_PLUGIN_ROOT}/scripts/slack-event.sh rejected {filename}`
    (best-effort status reaction; it always exits 0 — ignore its output).
 5. Report: `rejected {filename}`.

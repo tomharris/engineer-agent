@@ -163,7 +163,14 @@ queue_rivals() {
   done < <(queue_items incoming drafts completed)
 }
 
-# queue_reject <path> <reason> — move one item to rejected/ with status + rejected_reason. Never
+# queue_mark_rejected <path> <reason> — rejected frontmatter in place. rejected_at is always this
+# clock's: _gr_rejection_expired compares it with blocker close times.
+queue_mark_rejected() {
+  fm_set "$1" status rejected && fm_set "$1" rejected_reason "$2" \
+    && fm_set "$1" rejected_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+
+# queue_reject <path> <reason> — move one item to rejected/ with rejected frontmatter. Never
 # clobbers a same-named rejected item (a different, earlier disposal); prints the new path.
 queue_reject() {
   local src="$1" reason="$2" base dst n=1
@@ -172,8 +179,7 @@ queue_reject() {
   mkdir -p "${EA_AGENT_DIR}/queue/rejected"
   dst="${EA_AGENT_DIR}/queue/rejected/$base"
   while [ -e "$dst" ]; do dst="${EA_AGENT_DIR}/queue/rejected/${base%.md}-dup${n}.md"; n=$((n + 1)); done
-  fm_set "$src" status rejected || return 1
-  fm_set "$src" rejected_reason "$reason" || return 1
+  queue_mark_rejected "$src" "$reason" || return 1
   mv "$src" "$dst" && printf '%s\n' "$dst"
 }
 
