@@ -72,7 +72,7 @@ jira_add_attachment() {
 # jira_get_issue <key> <out> — the fields the cr-qa job reads, with the changelog for the
 # authorship check. rc 0 on 200; JIRA_HTTP holds the status.
 jira_get_issue() {
-  JIRA_HTTP="$(jira_api "$2" GET "/issue/$1?fields=summary,description,comment,attachment,creator&expand=changelog")"
+  JIRA_HTTP="$(jira_api "$2" GET "/issue/$1?fields=summary,description,comment,attachment,creator,status&expand=changelog")"
   [ "$JIRA_HTTP" = 200 ]
 }
 

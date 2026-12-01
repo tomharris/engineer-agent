@@ -40,7 +40,9 @@ Print the output. **Do not recompute any of it.**
   every verdict (`PICK`, `eligible`, or `skip` with the first failed predicate), then the ticket that
   would be picked. It ignores the job's guards (in-flight, pending pick, daily cap).
 - `pause` / `resume`: `resume` also clears the failure streak. A job pauses itself after
-  `guards.pause_after_failures` consecutive failed runs (default 3) and pushes one alert.
+  `guards.pause_after_failures` consecutive failed runs (default 3) and pushes one alert. That
+  automatic pause expires after `guards.auto_resume_after_hours` (default 24, `0` = never); `list`
+  shows when. A manual `pause` never expires.
 
 If `list` shows no jobs, point the user at the `jobs:` example in `config/engineer.example.yaml` and
 at `scripts/install-jobs.sh`.

@@ -118,7 +118,8 @@ The `qa` subsection drives QA test plans: `base_url`, `test_command` (runs gener
 `channel` (required; one channel ID or a list, e.g. `[C0123456789, C0987654321]`), `trusted_slack_users` (required, Slack user ids allowed to request),
 `trusted_authors` (required, Jira account ids whose ticket text, comments and attachments count),
 `transition` (required, target status on approve), `trigger_prefix` (default `CR/QA`),
-`reactions: {claim, approve}` (defaults `eyes`, `approve`), `security: {command, timeout}`
+`reactions: {claim, approve}` (defaults `eyes`, `approve`), `require: {statuses}` (optional list;
+the ticket's status must be one of them, case-insensitive), `security: {command, timeout}`
 (`command` required, absolute or `~/`), `qa: {timeout}` (per script, default `30m`), plus the usual
 `every`/`hours`/`days`/`budget_usd`/`guards` (`daily_cap`, default 10). The project
 needs `tracker: jira`, `github.repos`, and `exec.allowed_commands` for the QA run.

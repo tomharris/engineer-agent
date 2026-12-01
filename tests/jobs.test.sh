@@ -142,6 +142,10 @@ has "bad thread_ttl" "thread_ttl '7 days'" "$(EA_JOBS_CFG='projects.alpha.job.0.
 has "bad id" "must match" "$(v 5m '' '' channels 'Watch!')"
 has "unsupported pair" "unsupported integration/action 'github:merge'" "$(v 5m '' '' '' auto github:merge)"
 has "bad pause_after" "positive integer" "$(v 5m '' '' channels watch slack:watch 0)"
+has "bad auto_resume_after_hours" "guards.auto_resume_after_hours '1.5' must be a non-negative integer" \
+  "$(EA_JOBS_CFG='projects.alpha.job.0.auto_resume_after_hours=1.5' v 5m '' '' channels)"
+eq "auto_resume_after_hours 0 is valid" "" \
+  "$(EA_JOBS_CFG='projects.alpha.job.0.auto_resume_after_hours=0' v 5m '' '' channels)"
 dup="alpha|0|watch|slack|watch|5m||||||1||
 alpha|1|watch|slack|watch|5m||||||1||"
 has "duplicate id" "duplicate job id 'watch'" \
@@ -248,6 +252,54 @@ echo "collector: C9 read failed" > "$TMP/h.alpha.watch.err"
 EA_NOW=$((T0 + 1800)) tick
 eq "a logged Phase A error => partial" partial "$(rfield alpha.watch status)"
 rm -f "$TMP/h.alpha.watch.err"
+
+# --------------------------------------------------------------------------------------------
+echo "== 6b. an automatic pause expires after guards.auto_resume_after_hours; a manual one does not =="
+H=3600
+reset_state; base_config "        guards:
+          pause_after_failures: 1
+          auto_resume_after_hours: 2"
+echo 1 > "$TMP/h.alpha.watch.rc"
+tick
+eq "auto pause marker records the tick time" "auto 2026-11-09T10:00:00Z" "$(cat "$STATE/alpha.watch.paused")"
+has "list says when an auto pause ends" "auto-paused; resumes 2026-11-09 12:00" "$(bash "$CTL" list)"
+EA_NOW=$((T0 + 2*H - 60)) tick
+eq "still paused just before expiry" 1 "$(calls alpha.watch)"
+EA_NOW=$((T0 + 2*H)) tick
+eq "runs once the pause expires" 2 "$(calls alpha.watch)"
+eq "a failing retry re-pauses at once" "auto 2026-11-09T12:00:00Z" "$(cat "$STATE/alpha.watch.paused")"
+eq "the re-pause pushes" 2 "$(grep -c 'job alpha.watch paused' "$PUSHES")"
+rm -f "$TMP/h.alpha.watch.rc"
+EA_NOW=$((T0 + 4*H)) tick
+eq "a passing retry after expiry is ok" ok "$(rfield alpha.watch status)"
+[ -e "$STATE/alpha.watch.failures" ] && bad "streak not cleared after auto-resume" || ok "success after auto-resume clears the streak"
+
+reset_state; base_config "        guards:
+          auto_resume_after_hours: 2"
+bash "$CTL" pause alpha.watch >/dev/null
+has "list marks a manual pause" "manually paused" "$(bash "$CTL" list)"
+EA_NOW=$((T0 + 1000*H)) tick
+eq "a manual pause never expires" 0 "$(calls alpha.watch)"
+
+reset_state; base_config
+mkdir -p "$STATE"; echo "2026-11-09T10:00:00Z" > "$STATE/alpha.watch.paused"
+EA_NOW=$((T0 + 24*H - 60)) tick
+eq "a legacy bare-timestamp pause is auto; default holds it 24h" 0 "$(calls alpha.watch)"
+EA_NOW=$((T0 + 24*H)) tick
+eq "and it expires at 24h" 1 "$(calls alpha.watch)"
+
+reset_state; base_config "        guards:
+          auto_resume_after_hours: 0"
+mkdir -p "$STATE"; echo "auto 2026-11-09T10:00:00Z" > "$STATE/alpha.watch.paused"
+EA_NOW=$((T0 + 1000*H)) tick
+eq "auto_resume_after_hours 0 never auto-resumes" 0 "$(calls alpha.watch)"
+has "list says it waits for a resume" "auto-paused; resume manually" "$(bash "$CTL" list)"
+
+reset_state; base_config "        guards:
+          auto_resume_after_hours: 2"
+mkdir -p "$STATE"; echo "auto 2026-11-09T10:00:00Z" > "$STATE/alpha.watch.paused"
+EA_NOW=$((T0 + 2*H)) bash "$CTL" run alpha.watch >/dev/null 2>&1
+eq "jobs-ctl run honors an expired auto pause" 1 "$(calls alpha.watch)"
 
 # --------------------------------------------------------------------------------------------
 echo "== 7. a hung job is killed at its timeout and still leaves a receipt =="
@@ -394,6 +446,9 @@ eq "absolute qa.script_runner is valid" "" "$(inv '^\$NONE' '        qa: { scrip
 eq "relative qa.script_runner refused" "cr-qa qa.script_runner 'bin/qa-php.sh' must be an absolute or ~/ path" \
   "$(inv '^\$NONE' '        qa: { script_runner: bin/qa-php.sh }')"
 has "unknown reactions key" "reactions" "$(inv '^\$NONE' '        reactions: { claim: eyes, aprove: approve }')"
+eq "require.statuses list is valid" "" "$(inv '^\$NONE' '        require: { statuses: [Code Review, QA] }')"
+eq "scalar require.statuses refused" "cr-qa require.statuses must be a list" "$(inv '^\$NONE' '        require: { statuses: QA }')"
+eq "unknown require key refused" "require: unknown key 'labels_any' (allowed: statuses)" "$(inv '^\$NONE' '        require: { labels_any: [x] }')"
 eq "invalid job did not run" 0 "$(calls web.crqa)"
 crqa_channel() { reset_state; crqa_config '^        channel: C0123456789$' "$1"; tick; cat "$STATE/web.crqa.invalid" 2>/dev/null; }
 eq "a list of channels is valid" "" "$(crqa_channel '        channel: [C0123456789, C0987654321]')"

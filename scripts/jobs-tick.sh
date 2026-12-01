@@ -101,9 +101,10 @@ job_body() {
   printf '%s\t%s\t%s\n' "$status" "$items" "$drafting" > "$w/result"
 }
 
-# run_job <slug> <id> <integration> <action> <budget> <pause_after> — runs detached from the tick.
+# run_job <slug> <id> <integration> <action> <budget> <pause_after> <resume_hours> — runs detached
+# from the tick.
 run_job() {
-  local slug="$1" id="$2" kind="$3:$4" budget="$5" pause_after="${6:-3}"
+  local slug="$1" id="$2" kind="$3:$4" budget="$5" pause_after="${6:-3}" resume_hours="${7:-0}" resume_note=""
   local key run_id started w bpid wpid status items drafting outcome
   key="$(job_key "$slug" "$id")"
   job_lock "$key" "$(self_pid)" || { log "${key}: previous run still in progress; skipping"; return 0; }
@@ -141,10 +142,11 @@ run_job() {
   log "${key}: finished run ${run_id} status=${status} items=${items} drafting=${drafting}"
 
   outcome="$(job_record_outcome "$key" "$status" "$pause_after")"
+  [ "$resume_hours" -gt 0 ] && resume_note=" until it retries in ${resume_hours}h"
   case "$outcome" in
     paused)
       push "engineer-agent: job ${key} paused" \
-        "Failed ${pause_after} run(s) in a row and is paused. Last error: $(head -1 "$w/errors" | cut -c1-200). Resume: /engineer-agent jobs resume ${key}" urgent ;;
+        "Failed ${pause_after} run(s) in a row and is paused${resume_note}. Last error: $(head -1 "$w/errors" | cut -c1-200). Resume: /engineer-agent jobs resume ${key}" urgent ;;
     first)
       push "engineer-agent: job ${key} failed" \
         "$(head -1 "$w/errors" | cut -c1-200). See state/jobs/${key}.receipt." high ;;
@@ -173,16 +175,20 @@ while IFS='|' read -r slug idx id integ action every hours days watch sup budget
     fi
     continue
   fi
+  resume_h="$(job_auto_resume_hours "$slug" "$idx")"
+  if job_pause_expire "$key" "$resume_h" "$NOW"; then
+    log "${key}: auto pause expired; resuming"
+  fi
   job_is_paused "$key" && continue
   if [ "$FORCE" -eq 0 ]; then
     jobs_in_window "$hours" "$days" "$NOW" || continue
     jobs_is_due "$key" "$(jobs_duration_seconds "$every")" "$NOW" || continue
   fi
   if [ "$FOREGROUND" = "1" ]; then
-    ( run_job "$slug" "$id" "$integ" "$action" "$budget" "${pause:-3}" ) &
+    ( run_job "$slug" "$id" "$integ" "$action" "$budget" "${pause:-3}" "$resume_h" ) &
     PIDS+=("$!")
   else
-    ( run_job "$slug" "$id" "$integ" "$action" "$budget" "${pause:-3}" ) </dev/null >/dev/null 2>&1 &
+    ( run_job "$slug" "$id" "$integ" "$action" "$budget" "${pause:-3}" "$resume_h" ) </dev/null >/dev/null 2>&1 &
     disown
   fi
 done <<< "$ROWS"

@@ -20,7 +20,7 @@ jobs-tick.sh (every 60s; install-jobs.sh)
                            gh-claim.sh, tier github-claim
       github-issues:address-feedback  same handler: a reopened issue, keyed per reopen,
                            feedback comments in the item and the gate, branch decided by bash
-      slack:cr-qa          job-slack-cr-qa.sh: tiers → Slack read → crqa_pick → ticket trust
+      slack:cr-qa          job-slack-cr-qa.sh: tiers → Slack read → crqa_candidates → status → ticket trust
                            → ledger + claim reaction → review → QA → comment / approve
 ```
 
@@ -98,6 +98,11 @@ Things a reader will otherwise "fix" back:
   watch has no Tier 0 route to it, so reading it only buys messages the filter discards.
 - **Failure pushes: first failure, then the pause** (`guards.pause_after_failures`, default 3) —
   not one per run, for the same reason the dedup warning is push-once.
+- **The `.paused` marker says who paused.** `manual <iso>` (`jobs-ctl pause`) holds until
+  `resume`. `auto <iso>` (circuit breaker; a bare `<iso>` is a pre-prefix auto marker) is dropped
+  by the tick once `guards.auto_resume_after_hours` (default 24, `0` = never) has passed. The
+  failure streak survives the expiry, so one failed retry re-pauses and pushes again rather than
+  waiting out another full streak.
 - `JOBS_SUPPORTED` in `ea-config.sh` is the single list of runnable `integration:action` pairs.
 
 **Slack watch sources and status reactions** — things a reader will otherwise "fix" back:
@@ -437,15 +442,15 @@ Reviews and QAs other people's PRs on request. Spec:
 every listed channel is read, the oldest eligible request across them is taken, and every reaction
 and reply goes to that request's channel; an unreadable channel is reported and skipped, and the run
 fails only when none could be read) is a request when
-it starts with `trigger_prefix` (default `CR/QA`), has no `reactions.claim` emoji (default `eyes`),
+it starts with `trigger_prefix` (default `CR/QA`), has no reaction at all,
 was posted by a `trusted_slack_users` id, holds exactly one PR URL and at most one Jira browse URL, the
 PR is in one of the project's `github.repos`, and its ts is not in the job's ledger. One request per
 run, oldest first. With no Jira URL the ticket is the one key named across the PR title and head
 branch; none or several ⇒ ledger `no-ticket` and a reply in the request's thread.
 
 Sequence: tiers (`slack-react`, `slack-post`, `pr-comment`, `jira-comment`, `jira-transition`,
-`security-review`; any missing ⇒ error before anything is claimed) → ticket fetch +
-`jira_untrusted_reason` (untrusted ⇒ ledger `untrusted`, one ticket comment, no reaction, no model
+`security-review`; any missing ⇒ error before anything is claimed) → ticket fetch → status in
+`require.statuses` (if set) → `jira_untrusted_reason` (untrusted ⇒ ledger `untrusted`, one ticket comment, no reaction, no model
 run) → ledger `claimed`, claim reaction → worktree of the PR head (`refs/pull/<n>/head`, checked
 against `headRefOid`) → review → QA → approve. Every verdict (changes requested, review could not
 complete, QA failed, approved) is posted as a PR comment and as a reply in the request's Slack
@@ -462,6 +467,12 @@ Things a reader will otherwise "fix" back:
   That message is read alone (its real header comes first) and the job acts on what that read
   says; if it is not a trusted request for this project the ts is marked `untrusted` (safe: no
   trusted request lives there), so a forged header can neither inject nor suppress a request.
+- **A ticket outside `require.statuses` gets no ledger row.** The job moves on to the next-oldest
+  request in the same run and retries this one on later runs, so a request posted before its
+  ticket reached review is picked up once it does, and never blocks newer requests. Every other
+  skip is recorded and ends the run.
+- **Any reaction excludes a request**, checked on the channel read and again on the by-ts re-read:
+  a human or another tool already acted on it.
 - **Don't also `watch` a cr-qa channel.** A `slack` / `watch` job's "detected" status reaction
   defaults to `eyes`, which would mark requests claimed before cr-qa sees them.
 - **Review.** One read-only model run runs `/code-review high origin/<base>` through the Skill

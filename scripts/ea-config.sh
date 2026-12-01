@@ -137,6 +137,7 @@ _emit_jobs() {
     printf 'projects.%s.job.%s.hours=%s\n'       "$slug" "$i" "$(_get "${p}.hours")"
     printf 'projects.%s.job.%s.budget_usd=%s\n'  "$slug" "$i" "$(_get "${p}.budget_usd")"
     printf 'projects.%s.job.%s.pause_after_failures=%s\n' "$slug" "$i" "$(_get "${p}.guards.pause_after_failures")"
+    printf 'projects.%s.job.%s.auto_resume_after_hours=%s\n' "$slug" "$i" "$(_get "${p}.guards.auto_resume_after_hours")"
     printf 'projects.%s.job.%s.max_in_flight=%s\n' "$slug" "$i" "$(_get "${p}.guards.max_in_flight")"
     printf 'projects.%s.job.%s.daily_cap=%s\n'     "$slug" "$i" "$(_get "${p}.guards.daily_cap")"
     printf 'projects.%s.job.%s.thread_ttl=%s\n'    "$slug" "$i" "$(_get "${p}.thread_ttl")"
@@ -148,6 +149,7 @@ _emit_jobs() {
     _emit_subtree "$slug" "$i" reactions
     _emit_subtree "$slug" "$i" security
     _emit_subtree "$slug" "$i" qa
+    _emit_subtree "$slug" "$i" require
     case " $JOBS_SUPPORTED " in
       *" ${integ}:${action} "*) printf 'projects.%s.job.%s.supported=1\n' "$slug" "$i" ;;
       *)                        printf 'projects.%s.job.%s.supported=0\n' "$slug" "$i" ;;
