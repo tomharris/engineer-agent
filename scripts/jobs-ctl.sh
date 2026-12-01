@@ -5,8 +5,10 @@
 #   jobs-ctl.sh list               one line per job: key, schedule, state, last receipt, next due
 #   jobs-ctl.sh run <key>          run a job now in the foreground (ignores every/hours/days;
 #                                  honors validation, pause and lock)
-#   jobs-ctl.sh pause <key>        stop a job running until resumed
-#   jobs-ctl.sh resume <key>       clear a pause (manual or circuit-breaker) and its failure streak
+#   jobs-ctl.sh pause <key>        stop a job running until resumed (never expires)
+#   jobs-ctl.sh resume <key>       clear a pause (manual or circuit-breaker) and its failure streak;
+#                                  a circuit-breaker pause also expires after
+#                                  guards.auto_resume_after_hours (default 24, 0 = never)
 #   jobs-ctl.sh preview <key>      implement-next / address-feedback only: fetch each rule's tickets and show which
 #                                  one would be picked and why each other one was skipped (read-only;
 #                                  ignores the job's guards)
@@ -23,6 +25,14 @@ die() { echo "jobs-ctl: $*" >&2; exit 2; }
 
 known_key() {
   jobs_enumerate | awk -F'|' -v k="$1" '($1 "." $3) == k { f = 1 } END { exit !f }'
+}
+
+# pause_note <key> <resume_hours>
+pause_note() {
+  local end
+  [ "$(job_pause_kind "$1")" = manual ] && { echo "manually paused; resume manually"; return; }
+  end="$(job_pause_ends_at "$1" "$2")"
+  if [ -n "$end" ]; then echo "auto-paused; resumes $(fmt_epoch "$end")"; else echo "auto-paused; resume manually"; fi
 }
 
 fmt_epoch() { [ -n "$1" ] && _jobs_local "$1" '%Y-%m-%d %H:%M' || printf -- '-'; }
@@ -55,6 +65,7 @@ cmd_list() {
     printf '%-32s %-16s %-6s %-12s %-26s %s\n' "$key" "${integ}:${action}" "$every" "$state" \
       "$(fmt_epoch "$last")${rstat:+ ($rstat)}" "$next"
     [ "$state" = invalid ] && printf '    invalid: %s\n' "$reason"
+    [ "$state" = paused ] && printf '    %s\n' "$(pause_note "$key" "$(job_auto_resume_hours "$slug" "$idx")")"
     if [ "$state" != invalid ] && [ "$action" = watch ] && ! reason="$(jobs_watch_preflight "$integ")"; then
       printf '    unavailable: %s\n' "$reason"
     fi
@@ -110,6 +121,8 @@ case "${1:-}" in
   run)
     [ -n "${2:-}" ] || die "usage: jobs-ctl.sh run <project>.<id>"
     known_key "$2" || die "no such job: $2"
+    idx="$(jobs_enumerate | awk -F'|' -v k="$2" '($1 "." $3) == k { print $2; exit }')"
+    job_pause_expire "$2" "$(job_auto_resume_hours "${2%.*}" "$idx")" "$(jobs_now)" || true
     job_is_paused "$2" && die "$2 is paused; resume it first"
     before="$(job_receipt_field "$2" run_id)"
     bash "${PLUGIN_ROOT}/scripts/jobs-tick.sh" --only "$2" --force --foreground
@@ -130,6 +143,6 @@ case "${1:-}" in
     rm -f "$(job_path "$2" paused)" "$(job_path "$2" failures)"
     echo "resumed $2"
     ;;
-  ""|-h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  ""|-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'" ;;
 esac

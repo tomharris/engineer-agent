@@ -137,6 +137,7 @@ _emit_jobs() {
     printf 'projects.%s.job.%s.hours=%s\n'       "$slug" "$i" "$(_get "${p}.hours")"
     printf 'projects.%s.job.%s.budget_usd=%s\n'  "$slug" "$i" "$(_get "${p}.budget_usd")"
     printf 'projects.%s.job.%s.pause_after_failures=%s\n' "$slug" "$i" "$(_get "${p}.guards.pause_after_failures")"
+    printf 'projects.%s.job.%s.auto_resume_after_hours=%s\n' "$slug" "$i" "$(_get "${p}.guards.auto_resume_after_hours")"
     printf 'projects.%s.job.%s.max_in_flight=%s\n' "$slug" "$i" "$(_get "${p}.guards.max_in_flight")"
     printf 'projects.%s.job.%s.daily_cap=%s\n'     "$slug" "$i" "$(_get "${p}.guards.daily_cap")"
     printf 'projects.%s.job.%s.thread_ttl=%s\n'    "$slug" "$i" "$(_get "${p}.thread_ttl")"

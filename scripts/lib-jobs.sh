@@ -22,6 +22,8 @@ _jobs_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${_jobs_script_dir}/lib-assign-rules.sh"
 # shellcheck source=lib-gh-assign-rules.sh
 . "${_jobs_script_dir}/lib-gh-assign-rules.sh"
+# shellcheck source=lib-time.sh
+. "${_jobs_script_dir}/lib-time.sh"
 
 # jobs_now — epoch; EA_NOW overrides for tests.
 jobs_now() { printf '%s' "${EA_NOW:-$(date +%s)}"; }
@@ -171,6 +173,11 @@ jobs_validate() {
   fi
   if [ -n "$pause" ] && ! [[ "$pause" =~ ^[1-9][0-9]*$ ]]; then
     echo "guards.pause_after_failures '${pause}' must be a positive integer"; return 1
+  fi
+  jobs_cfg_load
+  local resume; resume="$(_jcfg "projects.${slug}.job.${idx}.auto_resume_after_hours")"
+  if [ -n "$resume" ] && ! [[ "$resume" =~ ^[0-9]+$ ]]; then
+    echo "guards.auto_resume_after_hours '${resume}' must be a non-negative integer"; return 1
   fi
   if [ "${integ}:${action}" = "slack:watch" ]; then
     for w in ${watch//,/ }; do
@@ -367,6 +374,39 @@ jobs_is_due() {
 
 job_is_paused() { [ -e "$(job_path "$1" paused)" ]; }
 
+# The paused marker is "manual <iso>" (jobs-ctl pause) or "auto <iso>" (circuit breaker). A bare
+# "<iso>" is an auto marker written before the prefix existed.
+job_pause_kind() {
+  case "$(cat "$(job_path "$1" paused)" 2>/dev/null)" in manual*) echo manual ;; *) echo auto ;; esac
+}
+
+# job_auto_resume_hours <slug> <idx> — guards.auto_resume_after_hours, default 24; 0 = never.
+job_auto_resume_hours() {
+  jobs_cfg_load
+  local h; h="$(_jcfg "projects.$1.job.$2.auto_resume_after_hours")"
+  echo "${h:-24}"
+}
+
+# job_pause_ends_at <key> <hours> — epoch an auto pause expires; empty for a manual pause, hours 0
+# or an unparseable marker (all of which hold until resumed).
+job_pause_ends_at() {
+  local m e
+  [ "$(job_pause_kind "$1")" = auto ] && [ "${2:-0}" -gt 0 ] || return 0
+  m="$(cat "$(job_path "$1" paused)" 2>/dev/null)"
+  e="$(epoch_of_iso "${m##* }")"
+  [ -n "$e" ] && echo $(( e + $2 * 3600 ))
+}
+
+# job_pause_expire <key> <hours> <now> — drop an expired auto pause; rc 0 if it did. The failure
+# streak stays, so a retry that fails again re-pauses at once.
+job_pause_expire() {
+  local end
+  job_is_paused "$1" || return 1
+  end="$(job_pause_ends_at "$1" "$2")"
+  [ -n "$end" ] && [ "$3" -ge "$end" ] || return 1
+  rm -f "$(job_path "$1" paused)"
+}
+
 # job_lock <key> — PID lock; reclaims a stale lock from a dead PID. Returns 1 if held.
 job_lock() {
   local f pid; f="$(job_path "$1" lock)"
@@ -419,7 +459,7 @@ job_record_outcome() {
     n=$(( $(cat "$f" 2>/dev/null || echo 0) + 1 ))
     echo "$n" > "$f"
     if [ "$n" -ge "$limit" ] && ! job_is_paused "$key"; then
-      date -u +%Y-%m-%dT%H:%M:%SZ > "$(job_path "$key" paused)"
+      echo "auto $(iso_of_epoch "$(jobs_now)")" > "$(job_path "$key" paused)"
       echo paused
     elif [ "$n" -eq 1 ]; then
       echo first

@@ -1085,7 +1085,9 @@ How it behaves:
   so no two jobs share a cutoff. Anything two jobs both find is deduplicated by the queue.
 - **Failures are loud once, then pause.** The first failed run pushes one alert. After
   `guards.pause_after_failures` failures in a row (default 3) the job pauses itself and pushes once
-  more. Resume it with `/engineer-agent jobs resume <project>.<id>`. While it is paused, `status`
+  more. That pause expires after `guards.auto_resume_after_hours` (default 24, `0` = never); the
+  streak is kept, so a retry that fails pauses it again at once. Resume it sooner with
+  `/engineer-agent jobs resume <project>.<id>`. A manual `jobs pause` never expires. While it is paused, `status`
   shows its source as UNCOVERED if no other watch job covers it.
 - **One drafter at a time.** Every job's drafting run shares `state/drafting.lock`.
   If another is running, drafting is deferred (`drafting: deferred` in the receipt) and the next tick retries.

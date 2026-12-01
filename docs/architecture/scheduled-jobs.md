@@ -98,6 +98,11 @@ Things a reader will otherwise "fix" back:
   watch has no Tier 0 route to it, so reading it only buys messages the filter discards.
 - **Failure pushes: first failure, then the pause** (`guards.pause_after_failures`, default 3) —
   not one per run, for the same reason the dedup warning is push-once.
+- **The `.paused` marker says who paused.** `manual <iso>` (`jobs-ctl pause`) holds until
+  `resume`. `auto <iso>` (circuit breaker; a bare `<iso>` is a pre-prefix auto marker) is dropped
+  by the tick once `guards.auto_resume_after_hours` (default 24, `0` = never) has passed. The
+  failure streak survives the expiry, so one failed retry re-pauses and pushes again rather than
+  waiting out another full streak.
 - `JOBS_SUPPORTED` in `ea-config.sh` is the single list of runnable `integration:action` pairs.
 
 **Slack watch sources and status reactions** — things a reader will otherwise "fix" back:

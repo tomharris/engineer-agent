@@ -371,6 +371,8 @@ projects:
     #     budget_usd: 2.00               # optional; cap for the drafting run (default 2.00)
     #     guards:
     #       pause_after_failures: 3      # consecutive failed runs before the job pauses itself
+    #       auto_resume_after_hours: 24  # retry a self-paused job after this many hours (0 = never);
+    #                                    #   a manual `jobs pause` never expires
     #
     #   # Same shape for the other sources (no watch/thread_ttl): integration github (PR reviews),
     #   # github-issues, jira, slite. Each runs that source's scripted collector for this project.
