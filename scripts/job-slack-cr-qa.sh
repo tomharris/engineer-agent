@@ -79,7 +79,8 @@ trap cleanup EXIT
 jobs_kill_tree_children() { local c; for c in $(pgrep -P $$ 2>/dev/null); do jobs_kill_tree "$c"; done; }
 # One request per run: the oldest eligible one across the job's channels. A channel that can't be
 # read is reported and skipped; the run fails only when none could be read.
-CHANNEL="" pick="" read_ok=0
+read_ok=0
+: > "$TMPD/cands.tsv"
 while IFS= read -r ch; do
   [ -n "$ch" ] || continue
   if ! with_timeout "$GH_TIMEOUT" "$SLACK_BIN" read "$ch" 100 --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} > "$TMPD/msgs.json" 2>>"$LOG_FILE"; then
@@ -88,60 +89,77 @@ while IFS= read -r ch; do
   jq -e 'type == "array" and all(has("reactions"))' "$TMPD/msgs.json" >/dev/null 2>&1 \
     || { err "the Slack backend returned no reactions; cr-qa needs them to skip claimed requests"; exit 3; }
   read_ok=1
-  p="$(crqa_pick "$TMPD/msgs.json" "$PREFIX" "$CLAIM" "$(_arcl "$P.trusted_slack_users")" "$(gr_project_repos "$SLUG")" "$LEDGER")" || continue
-  if [ -z "$pick" ] || awk -v a="${p%%	*}" -v b="${pick%%	*}" 'BEGIN { exit !(a + 0 < b + 0) }'; then
-    pick="$p"; CHANNEL="$ch"
-  fi
+  crqa_candidates "$TMPD/msgs.json" "$PREFIX" "$(_arcl "$P.trusted_slack_users")" "$(gr_project_repos "$SLUG")" "$LEDGER" \
+    | awk -F'\t' -v c="$ch" 'BEGIN { OFS = "\t" } { $1 = $1 OFS c; print }' >> "$TMPD/cands.tsv"
 done <<< "$(crqa_channels "$P")"
 [ "$read_ok" = 1 ] || exit 3
-[ -n "$pick" ] || { log "nothing eligible"; exit 0; }
-IFS="	" read -r TS PR_URL REPO PR KEY _ <<< "$pick"
-log "picked ${PR_URL} (${KEY}) from ${TS} in ${CHANNEL}"
 mkdir -p "$JOBS_STATE_DIR"
+STATUSES="$(_arcl "$P.require.statuses")"
+jira_ready=0 picked=0
 
-# The channel read is parsed from a text blob, where a message body can imitate another message's
-# header. It only nominates a ts: re-read that message alone (its real header comes first) and act
-# on what that read says. If the real message is not a trusted request for this project, the ts
-# is marked untrusted — safe, since no trusted request lives at that ts.
-with_timeout "$GH_TIMEOUT" "$SLACK_BIN" thread "$CHANNEL" "$TS" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} > "$TMPD/thread.json" 2>>"$LOG_FILE" \
-  || { err "Slack read of ${TS} failed"; exit 3; }
-poster="$(jq -r --arg t "$TS" '.[0] | select(.ts == $t) | .user_id // empty' "$TMPD/thread.json" 2>/dev/null)"
-again="$(jq -r --arg t "$TS" '.[0] | select(.ts == $t) | .text // empty' "$TMPD/thread.json" 2>/dev/null)"
-verified="$(crqa_parse "$again")"
-if ! _arcl "$P.trusted_slack_users" | grep -qxF -- "$poster" \
-   || [ -z "$verified" ] || ! gr_project_repos "$SLUG" | grep -qxF -- "$(printf '%s' "$verified" | cut -f2)" \
-   || [ "$(printf '%s' "$again" | sed -E 's/^[[:space:]]+//' | head -n1 | cut -c1-${#PREFIX})" != "$PREFIX" ]; then
-  crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" untrusted
-  log "request ${TS} did not verify (poster ${poster:-unknown}); skipped"
-  exit 0
-fi
-IFS="	" read -r PR_URL REPO PR KEY _ <<< "$verified"
-if [ -z "$KEY" ]; then
-  meta="$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json title,headRefName 2>>"$LOG_FILE")" \
-    || { err "could not read ${PR_URL}"; exit 1; }
-  KEY="$(crqa_ticket_from_pr "$(printf '%s' "$meta" | jq -r '.title // empty')" "$(printf '%s' "$meta" | jq -r '.headRefName // empty')")"
-  if [ -z "$KEY" ]; then
-    crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "" no-ticket
-    printf 'CR/QA skipped: no Jira ticket. Link one in the request, or name exactly one in the PR title or branch, and post a new request.\n' > "$TMPD/c.md"
-    with_timeout "$GH_TIMEOUT" "$SLACK_BIN" send "$CHANNEL" "$(cat "$TMPD/c.md")" --thread "$TS" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >>"$LOG_FILE" 2>&1 \
-      || err "Slack reply in thread ${TS} failed"
-    log "request ${TS} names no single Jira ticket (${PR_URL}); skipped"
+# A ticket outside require.statuses is skipped without a ledger row, so it is retried once the
+# ticket moves; the next candidate is tried instead. Every other skip below ends the run.
+while IFS="	" read -r -u 3 TS CHANNEL PR_URL REPO PR KEY _; do
+  log "considering ${PR_URL} (${KEY:-no ticket yet}) from ${TS} in ${CHANNEL}"
+
+  # The channel read is parsed from a text blob, where a message body can imitate another message's
+  # header. It only nominates a ts: re-read that message alone (its real header comes first) and act
+  # on what that read says. If the real message is not a trusted request for this project, the ts
+  # is marked untrusted — safe, since no trusted request lives at that ts.
+  with_timeout "$GH_TIMEOUT" "$SLACK_BIN" thread "$CHANNEL" "$TS" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} > "$TMPD/thread.json" 2>>"$LOG_FILE" \
+    || { err "Slack read of ${TS} failed"; exit 3; }
+  poster="$(jq -r --arg t "$TS" '.[0] | select(.ts == $t) | .user_id // empty' "$TMPD/thread.json" 2>/dev/null)"
+  again="$(jq -r --arg t "$TS" '.[0] | select(.ts == $t) | .text // empty' "$TMPD/thread.json" 2>/dev/null)"
+  verified="$(crqa_parse "$again")"
+  if ! _arcl "$P.trusted_slack_users" | grep -qxF -- "$poster" \
+     || [ -z "$verified" ] || ! gr_project_repos "$SLUG" | grep -qxF -- "$(printf '%s' "$verified" | cut -f2)" \
+     || [ "$(printf '%s' "$again" | sed -E 's/^[[:space:]]+//' | head -n1 | cut -c1-${#PREFIX})" != "$PREFIX" ]; then
+    crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" untrusted
+    log "request ${TS} did not verify (poster ${poster:-unknown}); skipped"
     exit 0
   fi
-  log "ticket ${KEY} taken from ${PR_URL}"
-fi
+  if [ "$(jq -r --arg t "$TS" '.[0] | select(.ts == $t) | (.reactions // []) | length' "$TMPD/thread.json" 2>/dev/null)" != 0 ]; then
+    log "request ${TS} already has a reaction; skipped"
+    continue
+  fi
+  IFS="	" read -r PR_URL REPO PR KEY _ <<< "$verified"
+  if [ -z "$KEY" ]; then
+    meta="$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json title,headRefName 2>>"$LOG_FILE")" \
+      || { err "could not read ${PR_URL}"; exit 1; }
+    KEY="$(crqa_ticket_from_pr "$(printf '%s' "$meta" | jq -r '.title // empty')" "$(printf '%s' "$meta" | jq -r '.headRefName // empty')")"
+    if [ -z "$KEY" ]; then
+      crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "" no-ticket
+      printf 'CR/QA skipped: no Jira ticket. Link one in the request, or name exactly one in the PR title or branch, and post a new request.\n' > "$TMPD/c.md"
+      with_timeout "$GH_TIMEOUT" "$SLACK_BIN" send "$CHANNEL" "$(cat "$TMPD/c.md")" --thread "$TS" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >>"$LOG_FILE" 2>&1 \
+        || err "Slack reply in thread ${TS} failed"
+      log "request ${TS} names no single Jira ticket (${PR_URL}); skipped"
+      exit 0
+    fi
+    log "ticket ${KEY} taken from ${PR_URL}"
+  fi
 
-# --- ticket trust (before any reaction or model run) ------------------------------------------------
-ar_jira_init || { err "Jira unavailable: ${AR_ERR}"; exit 3; }
-jira_get_issue "$KEY" "$TMPD/issue.json" || { err "could not read ${KEY} (HTTP ${JIRA_HTTP})"; exit 3; }
-reason="$(jira_untrusted_reason "$TMPD/issue.json" "$TRUSTED")"
-if [ -n "$reason" ]; then
-  crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" untrusted
-  printf 'CR/QA skipped: ticket text is not from a trusted author.\n' > "$TMPD/c.md"
-  jira_add_comment "$KEY" "$TMPD/c.md" || err "Jira comment on ${KEY} failed (HTTP ${JIRA_HTTP})"
-  log "untrusted ${KEY}: ${reason}"
-  exit 0
-fi
+  # --- ticket status and trust (before any reaction or model run) ----------------------------------
+  if [ "$jira_ready" = 0 ]; then
+    ar_jira_init || { err "Jira unavailable: ${AR_ERR}"; exit 3; }
+    jira_ready=1
+  fi
+  jira_get_issue "$KEY" "$TMPD/issue.json" || { err "could not read ${KEY} (HTTP ${JIRA_HTTP})"; exit 3; }
+  if ! crqa_status_allowed "$TMPD/issue.json" "$STATUSES"; then
+    log "${KEY} status '$(jq -r '.fields.status.name // "unknown"' "$TMPD/issue.json")' not in require.statuses; skipped for now"
+    continue
+  fi
+  reason="$(jira_untrusted_reason "$TMPD/issue.json" "$TRUSTED")"
+  if [ -n "$reason" ]; then
+    crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" untrusted
+    printf 'CR/QA skipped: ticket text is not from a trusted author.\n' > "$TMPD/c.md"
+    jira_add_comment "$KEY" "$TMPD/c.md" || err "Jira comment on ${KEY} failed (HTTP ${JIRA_HTTP})"
+    log "untrusted ${KEY}: ${reason}"
+    exit 0
+  fi
+  picked=1; break
+done 3< <(sort -t "	" -k1,1n "$TMPD/cands.tsv")
+[ "$picked" = 1 ] || { log "nothing eligible"; exit 0; }
+log "picked ${PR_URL} (${KEY}) from ${TS} in ${CHANNEL}"
 
 # --- claim ----------------------------------------------------------------------------------------
 crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" claimed

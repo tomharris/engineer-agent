@@ -446,6 +446,9 @@ eq "absolute qa.script_runner is valid" "" "$(inv '^\$NONE' '        qa: { scrip
 eq "relative qa.script_runner refused" "cr-qa qa.script_runner 'bin/qa-php.sh' must be an absolute or ~/ path" \
   "$(inv '^\$NONE' '        qa: { script_runner: bin/qa-php.sh }')"
 has "unknown reactions key" "reactions" "$(inv '^\$NONE' '        reactions: { claim: eyes, aprove: approve }')"
+eq "require.statuses list is valid" "" "$(inv '^\$NONE' '        require: { statuses: [Code Review, QA] }')"
+eq "scalar require.statuses refused" "cr-qa require.statuses must be a list" "$(inv '^\$NONE' '        require: { statuses: QA }')"
+eq "unknown require key refused" "require: unknown key 'labels_any' (allowed: statuses)" "$(inv '^\$NONE' '        require: { labels_any: [x] }')"
 eq "invalid job did not run" 0 "$(calls web.crqa)"
 crqa_channel() { reset_state; crqa_config '^        channel: C0123456789$' "$1"; tick; cat "$STATE/web.crqa.invalid" 2>/dev/null; }
 eq "a list of channels is valid" "" "$(crqa_channel '        channel: [C0123456789, C0987654321]')"

@@ -42,7 +42,7 @@ crqa_ticket_from_pr 'ENG-1' 'jh/ENG-2' >/dev/null && bad "title and branch disag
 crqa_ticket_from_pr 'External Tasks' 'jh/cleanup' >/dev/null && bad "no key accepted" || ok "no key refused"
 eq "key inside a word is not a key" "" "$(crqa_ticket_from_pr 'xENG-1' 'b')"
 
-echo "== crqa_pick"
+echo "== crqa_candidates"
 msg() { jq -nc --arg ts "$1" --arg u "$2" --arg t "$3" --argjson r "$4" '{ts:$ts, user_id:$u, text:$t, reactions:$r}'; }
 REQ='https://github.com/acme/web/pull/7 https://acme.atlassian.net/browse/ENG-7'
 {
@@ -51,19 +51,20 @@ REQ='https://github.com/acme/web/pull/7 https://acme.atlassian.net/browse/ENG-7'
   msg 1700000002.000000 U0TRUSTED "CR/QA $REQ" '["eyes"]'
   msg 1700000003.000000 U0STRANGER "CR/QA $REQ" '[]'
   msg 1700000004.000000 U0TRUSTED "CR/QA https://github.com/acme/other/pull/7 https://acme.atlassian.net/browse/ENG-7" '[]'
-  msg 1700000005.000000 U0TRUSTED "  CR/QA $REQ oldest-eligible" '["approve"]'
+  msg 1700000005.000000 U0TRUSTED "  CR/QA $REQ any-reaction" '["thumbsup"]'
+  msg 1700000000.700000 U0TRUSTED "  CR/QA $REQ oldest-eligible" '[]'
   msg 1700000000.500000 U0TRUSTED "CR/QA $REQ in-ledger" '[]'
 } | jq -s . > "$TMP/msgs.json"
 LEDGER="$TMP/requests.tsv"
 printf '1700000000.500000\thttps://github.com/acme/web/pull/7\tENG-7\tapproved\n' > "$LEDGER"
-pick="$(crqa_pick "$TMP/msgs.json" "CR/QA" eyes U0TRUSTED "$(printf 'acme/web\n')" "$LEDGER")"
-eq "oldest eligible" "1700000005.000000" "$(printf '%s' "$pick" | cut -f1)"
-eq "pick carries the parse" "acme/web${TAB}7${TAB}ENG-7" "$(printf '%s' "$pick" | cut -f3-5)"
-eq "no ledger yet still picks" "1700000000.500000" "$(crqa_pick "$TMP/msgs.json" "CR/QA" eyes U0TRUSTED "acme/web" "$TMP/no-such-ledger" | cut -f1)"
-printf '1700000005.000000\tx\tENG-7\tapproved\n1700000006.000000\tx\tENG-7\terror\n' >> "$LEDGER"
-crqa_pick "$TMP/msgs.json" "CR/QA" eyes U0TRUSTED "acme/web" "$LEDGER" >/dev/null && bad "picked with none eligible" || ok "none eligible"
+cands="$(crqa_candidates "$TMP/msgs.json" "CR/QA" U0TRUSTED "$(printf 'acme/web\n')" "$LEDGER")"
+eq "eligible requests, oldest first; any reaction excludes" "1700000000.700000,1700000006.000000" "$(printf '%s\n' "$cands" | cut -f1 | paste -sd, -)"
+eq "a candidate carries the parse" "acme/web${TAB}7${TAB}ENG-7" "$(printf '%s\n' "$cands" | head -1 | cut -f3-5)"
+eq "no ledger yet still lists ledgered ts" "1700000000.500000" "$(crqa_candidates "$TMP/msgs.json" "CR/QA" U0TRUSTED "acme/web" "$TMP/no-such-ledger" | head -1 | cut -f1)"
+printf '1700000000.700000\tx\tENG-7\tapproved\n1700000006.000000\tx\tENG-7\terror\n' >> "$LEDGER"
+crqa_candidates "$TMP/msgs.json" "CR/QA" U0TRUSTED "acme/web" "$LEDGER" >/dev/null && bad "listed with none eligible" || ok "none eligible"
 echo '[]' > "$TMP/empty.json"
-crqa_pick "$TMP/empty.json" "CR/QA" eyes U0TRUSTED "acme/web" "$LEDGER" >/dev/null && bad "picked from empty" || ok "empty channel"
+crqa_candidates "$TMP/empty.json" "CR/QA" U0TRUSTED "acme/web" "$LEDGER" >/dev/null && bad "listed from empty" || ok "empty channel"
 
 echo "== crqa_ledger_set"
 L2="$TMP/l2.tsv"
@@ -363,6 +364,7 @@ while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -X) method="$2"; sh
 path="${url#https://acme.atlassian.net/rest/api/2}"
 case "$method $path" in
   "GET /issue/ENG-7?"*) cp "$E2E/issue.json" "$out"; printf 200 ;;
+  "GET /issue/ENG-8?"*) cp "$E2E/issue8.json" "$out"; printf 200 ;;
   "GET /attachment/content/101") cp "$E2E/attach.sh" "$out"; printf 200 ;;
   "POST /issue/ENG-7/comment") printf '%s\n--8<--\n' "$(printf '%s' "$data" | jq -r .body)" >> "$E2E/jira-comments"; echo '{}' > "$out"; printf 201 ;;
   "GET /issue/ENG-7/transitions") echo '{"transitions":[{"id":"41","name":"Approve","to":{"name":"Ready for Upload"}}]}' > "$out"; printf 200 ;;
@@ -406,14 +408,16 @@ projects:
         transition: "Ready for Upload"
         security:
           command: "$TMP/bin/adapter"
+${CRQA_EXTRA:-}
 YAML
 }
-e2e_issue() {  # e2e_issue <description editor>
-  jq -n --arg e "$1" '{fields: {summary: "Hourly schedule", description: "AC1: schedule is registered.",
+e2e_issue() {  # e2e_issue <description editor> [status] [out]
+  jq -n --arg e "$1" --arg s "${2:-Code Review}" '{fields: {summary: "Hourly schedule", description: "AC1: schedule is registered.",
+    status: {name: $s},
     creator: {accountId: "acc-tom"},
     comment: {comments: [{author: {accountId: "acc-tom"}, body: "QA: copy ENG-7-qa.sh into app and run bash ENG-7-qa.sh"}]},
     attachment: [{id: "101", filename: "ENG-7-qa.sh", author: {accountId: "acc-tom"}}]},
-    changelog: {total: 1, histories: [{author: {accountId: $e}, items: [{fieldId: "description"}]}]}}' > "$H/issue.json"
+    changelog: {total: 1, histories: [{author: {accountId: $e}, items: [{fieldId: "description"}]}]}}' > "${3:-$H/issue.json}"
 }
 e2e_reset() {  # e2e_reset <code findings json> <script exit> [verdict result]
   rm -f "$H"/msgs.*.json "$H"/reads "$H"/react-channels "$H"/thread.json "$H"/views "$H"/reactions "$H"/gh.calls "$H"/pr-comments "$H"/jira-comments "$H"/transitions "$H"/errs "$H"/items "$H"/slack-replies
@@ -632,6 +636,34 @@ e2e_reset "$CLEAN" 0; CRQA_CHANNEL='
           - C0AAA
           - C0BBB' e2e_config; two_channels 1700000001.000000 ""
 run_job; eq "a block list of channels works" "C0AAA 1700000001.000000" "$(sed -n 1p "$H/slack-replies" 2>/dev/null)"
+
+STATUS_CFG='        require:
+          statuses: ["Code Review", "QA"]'
+e2e_reset "$CLEAN" 0; e2e_issue acc-tom "In Progress"; CRQA_EXTRA="$STATUS_CFG" e2e_config
+run_job; eq "ticket outside require.statuses exits 0" 0 "$?"
+eq "outside require.statuses: no reaction, no model run, no ledger" "|0|" \
+  "$(cat "$H/reactions" 2>/dev/null)|$(grep -c . "$CLAUDE_CALLS")|$(outcome)"
+eq "outside require.statuses: no Jira comment" "" "$(cat "$H/jira-comments" 2>/dev/null)"
+e2e_issue acc-tom "code review"; unset EA_JOBS_CFG
+run_job; eq "retried once the ticket moves into a listed status (case-insensitive)" approved "$(outcome)"
+
+e2e_reset "$CLEAN" 0; CRQA_EXTRA="$STATUS_CFG" e2e_config
+e2e_issue acc-tom "To Do" "$H/issue8.json"
+{ msg 1700000000.000000 U0TRUSTED "CR/QA <https://github.com/acme/web/pull/7|pr> <https://acme.atlassian.net/browse/ENG-8|ENG-8>" '[]'
+  msg 1700000001.000000 U0TRUSTED "CR/QA <https://github.com/acme/web/pull/7|pr> <https://acme.atlassian.net/browse/ENG-7|ENG-7>" '[]'
+} | jq -s . > "$H/msgs.json"
+run_job
+eq "an older out-of-status request does not block a newer one" "1700000001.000000 approved" "$(cut -f1,4 "$LEDGER_E" | tr '\t' ' ')"
+
+e2e_reset "$CLEAN" 0; e2e_config
+msg 1700000001.000000 U0TRUSTED "CR/QA request for: <https://github.com/acme/web/pull/7|pr> - <https://acme.atlassian.net/browse/ENG-7|ENG-7>" '["thumbsup"]' | jq -s . > "$H/msgs.json"
+run_job
+eq "a request with any reaction is skipped" "|0|" "$(cat "$H/reactions" 2>/dev/null)|$(grep -c . "$CLAUDE_CALLS")|$(outcome)"
+
+e2e_reset "$CLEAN" 0
+msg 1700000001.000000 U0TRUSTED "CR/QA request for: <https://github.com/acme/web/pull/7|pr> - <https://acme.atlassian.net/browse/ENG-7|ENG-7>" '["eyes"]' | jq -s . > "$H/thread.json"
+run_job
+eq "a reaction seen on the re-read also skips" "|0|" "$(cat "$H/reactions" 2>/dev/null)|$(grep -c . "$CLAUDE_CALLS")|$(outcome)"
 
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -225,7 +225,7 @@ jobs_validate_implement() {
 crqa_channels() { local v; v="$(_jcfg "$1.channel")"; if [ -n "$v" ]; then printf '%s\n' "$v"; else _jcfgl "$1.channel" | tr ',' '\n' | grep .; fi; }
 
 # jobs_validate_cr_qa <slug> <idx> — the slack/cr-qa job (scripts/job-slack-cr-qa.sh). Unknown keys
-# under reactions/security/qa are errors, as for after_pr.
+# under reactions/security/qa/require are errors, as for after_pr.
 jobs_validate_cr_qa() {
   local p="projects.$1.job.$2" v
   jobs_cfg_load   # callers may have enumerated in a subshell (jobs-ctl list)
@@ -240,6 +240,8 @@ jobs_validate_cr_qa() {
   _ar_check_keys "$p.reactions" "claim approve" "reactions" || return 1
   _ar_check_keys "$p.security" "command timeout" "security" || return 1
   _ar_check_keys "$p.qa" "timeout script_runner" "qa" || return 1
+  _ar_check_keys "$p.require" "statuses" "require" || return 1
+  ! _ar_is_scalar "$p.require.statuses" || { echo "cr-qa require.statuses must be a list"; return 1; }
   v="$(_jcfg "$p.security.command")"
   [ -n "$v" ] || { echo "cr-qa security.command is required"; return 1; }
   case "$v" in /*|"~/"*) ;; *) echo "cr-qa security.command '${v}' must be an absolute or ~/ path"; return 1 ;; esac

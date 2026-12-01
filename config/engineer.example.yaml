@@ -392,6 +392,7 @@ projects:
     #     trusted_authors: ["5b10ac8d82e05b22cc7d4ef5"]   # Jira account ids
     #     transition: "Ready for Upload"
     #     trigger_prefix: "CR/QA"        # default
+    #     require: { statuses: ["Code Review", "QA"] }   # optional; other tickets wait
     #     reactions: { claim: eyes, approve: approve }   # defaults
     #     security:
     #       command: ~/.local/share/engineer-agent/adapters/security-review/review.sh

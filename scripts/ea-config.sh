@@ -149,6 +149,7 @@ _emit_jobs() {
     _emit_subtree "$slug" "$i" reactions
     _emit_subtree "$slug" "$i" security
     _emit_subtree "$slug" "$i" qa
+    _emit_subtree "$slug" "$i" require
     case " $JOBS_SUPPORTED " in
       *" ${integ}:${action} "*) printf 'projects.%s.job.%s.supported=1\n' "$slug" "$i" ;;
       *)                        printf 'projects.%s.job.%s.supported=0\n' "$slug" "$i" ;;

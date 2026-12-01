@@ -910,7 +910,9 @@ already in the queue (including completed or rejected) is never picked. See the 
 `slack` / `cr-qa` reviews and QAs other people's PRs on request. It watches `channel` (one channel ID, or a list of
 them; each run takes the oldest eligible request across all of them and replies in its channel) for a
 message starting with `CR/QA` (configurable) from a `trusted_slack_users` id that links one PR in the
-project's `github.repos` and one Jira ticket, claims it with 👀, then:
+project's `github.repos` and one Jira ticket, and has no emoji reactions yet. With
+`require.statuses` set, a request is skipped (and retried on later runs) until its ticket is in one
+of those statuses. It claims the request with 👀, then:
 
 1. reviews the PR (`/code-review high` in a read-only model run with an acceptance-criteria check, a
    second read-only run that challenges the change adversarially, each capped at `budget_usd`,
@@ -939,6 +941,7 @@ comment before any model sees it.
         trusted_slack_users: [U0123ABCD]
         trusted_authors: ["5b10ac8d82e05b22cc7d4ef5"]
         transition: "Ready for Upload"
+        require: { statuses: ["Code Review", "QA"] }   # optional
         security:
           command: ~/.local/share/engineer-agent/adapters/security-review/review.sh
         qa:

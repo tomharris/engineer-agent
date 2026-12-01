@@ -25,23 +25,33 @@ crqa_ticket_from_pr() {
   printf '%s\n' "$keys"
 }
 
-# crqa_pick <messages.json> <prefix> <claim-emoji> <trusted-users-nl> <repos-nl> <ledger> —
-# "<ts>\t<crqa_parse output>" for the oldest eligible request; rc 1 when none.
-crqa_pick() {
-  local ts text row
+# crqa_candidates <messages.json> <prefix> <trusted-users-nl> <repos-nl> <ledger> —
+# "<ts>\t<crqa_parse output>" per eligible request, oldest first; rc 1 when none. A message with any
+# reaction is skipped: someone (or another job) already acted on it.
+crqa_candidates() {
+  local ts text row found=1
   while IFS="	" read -r ts text; do
     row="$(crqa_parse "$text")" || continue
-    printf '%s\n' "$5" | grep -qxF -- "$(printf '%s' "$row" | cut -f2)" || continue
-    printf '%s\t%s\n' "$ts" "$row"; return 0
-  done < <(jq -r --arg p "$2" --arg e "$3" --arg u "$4" --rawfile l <(cat "$6" 2>/dev/null) '
+    printf '%s\n' "$4" | grep -qxF -- "$(printf '%s' "$row" | cut -f2)" || continue
+    printf '%s\t%s\n' "$ts" "$row"; found=0
+  done < <(jq -r --arg p "$2" --arg u "$3" --rawfile l <(cat "$5" 2>/dev/null) '
       ($u | split("\n") | map(select(. != ""))) as $ok
       | ($l | split("\n") | map(split("\t")[0])) as $done
       | [.[] | select((.text // "" | sub("^\\s+"; "")) | startswith($p))
-             | select((.reactions // []) | index($e) | not)
+             | select((.reactions // []) | length == 0)
              | select(.user_id as $id | $ok | index($id))
              | select(.ts as $t | $done | index($t) | not)]
       | sort_by(.ts | tonumber) | .[] | [.ts, (.text | gsub("[\t\n]"; " "))] | @tsv' "$1" 2>/dev/null)
-  return 1
+  return "$found"
+}
+
+# crqa_status_allowed <issue.json> <statuses-nl> — rc 0 when the ticket's status is in the list
+# (case-insensitive, as implement-next's require.statuses) or the list is empty.
+crqa_status_allowed() {
+  local s
+  [ -n "$2" ] || return 0
+  s="$(jq -r '.fields.status.name // empty' "$1" 2>/dev/null)"
+  [ -n "$s" ] && _ar_member "$s" "$2" 1
 }
 
 # crqa_ledger_set <ledger> <ts> <pr url> <ticket> <outcome> — upsert the row for <ts>.
