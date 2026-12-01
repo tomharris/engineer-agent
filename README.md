@@ -1053,7 +1053,8 @@ or via Approve), `scripts/pr-pipeline.sh` runs detached:
    `url`, `ready_timeout` keys plus `setup_timeout` and `insecure`; its `url` host is pinned to
    127.0.0.1. `qa.auth.<name>: <adapter>` lets a check carry `"auth": "<name>"`: bash runs
    `<adapter> <base-url>`, which prints `Name: value` header lines, and sends them from a private
-   file. Manual items are listed and skipped. With `qa.document: true` the
+   file. `qa.instructions` adds project guidance to the QA prompt, such as the exact steps a
+   self-contained script takes to sign in. Manual items are listed and skipped. With `qa.document: true` the
    plan goes to Slite under `projects.<slug>.qa.document_parent`. Bash then posts one comment (QA
    summary with links stripped, check counts, skipped checks, the Slite link) on the PR and, for
    Jira, on the ticket. A failed check stops after publishing.

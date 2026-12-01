@@ -889,6 +889,7 @@ printf '%s' "$qa_args" | grep -qF "'## QA Script'" && ok "the QA prompt asks for
 printf '%s' "$qa_args" | grep -qF 'curl --resolve app.test:18443:127.0.0.1 -k to "${QA_BASE_URL:-https://app.test:18443}"' \
   && ok "the prompt pins the served host and defaults QA_BASE_URL" || bad "prompt: $qa_args"
 printf '%s' "$qa_args" | grep -qF 'behind an endpoint it does not touch' && ok "the prompt covers behavior behind unchanged endpoints" || bad "prompt: $qa_args"
+printf '%s' "$qa_args" | grep -qF 'Project guidance' && bad "guidance in the prompt without qa.instructions" || ok "without qa.instructions, no guidance in the prompt"
 case "$(cat "$ST/script.call" 2>/dev/null)" in
   "$(cd "$EA_AGENT_DIR" && pwd -P)"/worktrees/*-pr-*"|https://app.test:18443") ok "the script runs in the branch worktree with QA_BASE_URL" ;;
   *) bad "script call: $(cat "$ST/script.call" 2>/dev/null)" ;;
@@ -957,6 +958,12 @@ QA_SCRIPT=pass run >/dev/null
 grep 'Write a QA plan' "$CLAUDE_ARGS" | grep -qF "'## QA Script'" && bad "QA script asked for without qa.script" || ok "without qa.script, no script is asked for"
 [ -e "$ST/script.call" ] && bad "a script ran without qa.script" || ok "without qa.script, no script runs"
 eq "without qa.script, nothing attached" 0 "$(attached)"
+
+QA_INSTR_SRV="${QA_SCRIPT_SRV%\}}, instructions: \"Sign in at /login, then send the X-CSRF-TOKEN header.\" }"
+qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_INSTR_SRV }"
+QA=session QA_SCRIPT=pass run >/dev/null
+grep 'Write a QA plan' "$CLAUDE_ARGS" | grep -qF 'Project guidance for the plan, its checks and scripts: Sign in at /login, then send the X-CSRF-TOKEN header.' \
+  && ok "qa.instructions reaches the QA prompt" || bad "prompt: $(grep 'Write a QA plan' "$CLAUDE_ARGS")"
 
 echo "== transition + announce"
 JIRA_AGENT="$JIRA_AGENT
@@ -1356,6 +1363,8 @@ write_config '[]' '{ qa: { server: { serve: "x", url: "http://localhost:1" }, sc
 eq "an unknown qa.script key is refused" "after_pr.qa.script: unknown key 'command' (allowed: enabled timeout)" "$(valid)"
 write_config '[]' '{ qa: { server: { serve: "x", url: "http://localhost:1" }, script: { enabled: true, timeout: 15m } } }'
 eq "a full qa.script block is valid" "" "$(valid)"
+write_config '[]' '{ qa: { instructions: "Sign in at /login first." } }'
+eq "qa.instructions is a valid key" "" "$(valid)"
 PROJ_EXTRA='    qa: { document_to: slite, document_parent: "P1" }' JOB_INTEG=jira write_config '[]' \
   '{ security: { command: "~/bin/review", fix_attempts: 1, timeout: 30m }, qa: { document: true }, transition: "Code Review", announce: { channel: C1 } }'
 eq "the full handoff block is valid on a jira job" "" "$(valid)"

@@ -262,7 +262,7 @@ jobs_validate_after_pr() {
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
   _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device" "after_pr.browser" || return 1
   _ar_check_keys "$p.security" "command fix_attempts review_last_fix timeout" "after_pr.security" || return 1
-  _ar_check_keys "$p.qa" "document server auth unit repl script" "after_pr.qa" || return 1
+  _ar_check_keys "$p.qa" "document server auth unit repl script instructions" "after_pr.qa" || return 1
   _ar_check_keys "$p.qa.server" "setup serve url ready_timeout setup_timeout insecure" "after_pr.qa.server" || return 1
   _ar_check_keys "$p.qa.unit" "command timeout" "after_pr.qa.unit" || return 1
   _ar_check_keys "$p.qa.repl" "command timeout" "after_pr.qa.repl" || return 1
