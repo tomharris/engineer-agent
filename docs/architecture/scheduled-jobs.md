@@ -456,7 +456,7 @@ Sequence: tiers (`slack-react`, `slack-post`, `pr-comment`, `jira-comment`, `jir
 `require.statuses` (if set) → `jira_untrusted_reason` (untrusted ⇒ ledger `untrusted`, one ticket comment, no reaction, no model
 run) → ledger `claimed`, claim reaction → worktree of the PR head (`refs/pull/<n>/head`, checked
 against `headRefOid`) → review → QA → approve. Every verdict (changes requested, review could not
-complete, QA failed, approved) is posted as a PR comment and as a reply in the request's Slack
+complete, QA failed, QA could not run, approved) is posted as a PR comment and as a reply in the request's Slack
 thread; a failed thread reply is an error but does not change the outcome.
 
 Things a reader will otherwise "fix" back:
@@ -522,6 +522,12 @@ Things a reader will otherwise "fix" back:
   symlink there would redirect the copy), then runs it under `qa.timeout` with a minimal env and
   records the exit code. A verify run then follows the written steps and judges each AC. Pass =
   every attached script exited 0 by bash's record **and** every AC `pass`.
+- **QA that could not run is not a QA failure** (ledger `qa-not-run`, "QA could not run"). Bash
+  decides it when there is no valid run plan or it refused to run a script. The verify run reads the
+  logs of scripts that exited non-zero and may list one in `not_run` when it stopped before testing
+  anything (no database, the app failed to load: AIA-1170's local-stack script under the unit-test
+  runner); bash accepts that only for a script it saw exit non-zero. Both outcomes block approval, so
+  a wrong `not_run` only changes the wording.
 - **Only trusted text and scripts.** Comments count only when a `trusted_authors` account wrote
   and last edited them; attachments only when one uploaded them (`.py`/`.sh`, plain file names).
 - **Model runs start in an untrusted checkout.** `--setting-sources user --strict-mcp-config` keep
