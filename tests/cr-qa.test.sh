@@ -322,7 +322,7 @@ eq "file behind the symlink untouched" keep "$(cat "$TMP/outside.txt")"
 rm -f "$TMP/wt/app/ENG-7-qa.sh"
 RUNNER="$TMP/qa-runner.sh"
 printf '#!/bin/bash\necho "$PWD $*" > %s/runner.args\nexec bash "$1"\n' "$TMP/qw" > "$RUNNER"; chmod +x "$RUNNER"
-qa_run() { crqa_qa "$TMP/wt" "$TMP/qw" "$1" 60 1.00 "$RUNNER"; }
+qa_run() { printf 'default|%s|||\n' "$RUNNER" > "$TMP/runners"; crqa_qa "$TMP/wt" "$TMP/qw" "$1" 60 1.00 "$TMP/runners"; }
 qa_setup 0; printf '#!/bin/bash\necho "$PWD $*" > %s/runner.args\nexec bash "$1"\n' "$TMP/qw" > "$RUNNER"
 fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","argv":["docker","compose","exec","-T","php","php","/var/www/ENG-7-qa.sh"]}],"nonce":"NONCE"}'; fx verdict "$VERDICT_PASS"
 qa_run "$(printf 'bash\n%s\n' "$RUNNER")" && ok "runner runs the script whatever argv the plan wrote" || bad "runner QA failed: $(cat "$TMP/qw/qa.err")"
@@ -333,6 +333,32 @@ qa_run "$ALLOWED" && bad "runner outside the allowlist ran" || ok "runner must b
 [ -e "$TMP/qw/runner.args" ] && bad "unlisted runner executed" || ok "unlisted runner not executed"
 qa_setup 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"../..","argv":["bash","ENG-7-qa.sh"]}],"nonce":"NONCE"}'
 qa_run "$(printf 'bash\n%s\n' "$RUNNER")" && bad "runner dir escape accepted" || ok "runner still refuses a dir outside the worktree"
+
+echo "== script runners: the plan picks one of the configured runners"
+STACK="$TMP/qa-stack.sh"
+printf '#!/bin/bash\necho "stack $*" > %s/which\nexec bash "$1"\n' "$TMP" > "$STACK"; chmod +x "$STACK"
+printf 'default|%s|||unit-test image, no database\nstack|%s|stack|0|cloud-agent stack with MySQL\n' "$RUNNER" "$STACK" > "$TMP/runners2"
+ALLOWED2="$(printf 'bash\n%s\n%s\n' "$RUNNER" "$STACK")"
+qa2() { rm -f "$TMP/which"; crqa_qa "$TMP/wt" "$TMP/qw" "$ALLOWED2" 60 1.00 "$TMP/runners2"; }
+qa_setup 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","runner":"stack","argv":["x"]}],"nonce":"NONCE"}'; fx verdict "$VERDICT_PASS"
+: > "$CLAUDE_CALLS"; qa2; eq "the planned runner runs the script" "0|stack ENG-7-qa.sh" "$?|$(cat "$TMP/which" 2>/dev/null)"
+has "the plan is told each runner's name and description" "stack: cloud-agent stack with MySQL" "$(grep 'Plan how to run' "$CLAUDE_CALLS")"
+[ -e "$EA_AGENT_DIR/state/locks/stack" ] && bad "runner lock outlived the script" || ok "runner lock released after the script"
+qa_setup 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","runner":"nope"}],"nonce":"NONCE"}'
+qa2; eq "an unknown runner: QA could not run (rc 2)" 2 "$?"
+has "unknown runner named" "ENG-7-qa.sh: runner 'nope' is not configured" "$(cat "$TMP/qw/qa.err")"
+[ -e "$TMP/qw/ran" ] && bad "script ran with an unknown runner" || ok "nothing ran with an unknown runner"
+qa_setup 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app"}],"nonce":"NONCE"}'
+qa2; eq "no runner picked among several: QA could not run (rc 2)" 2 "$?"
+bash -c 'exec sleep 300' >/dev/null 2>&1 & lock_holder=$!
+mkdir -p "$EA_AGENT_DIR/state/locks"; echo "$lock_holder" > "$EA_AGENT_DIR/state/locks/stack"
+qa_setup 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","runner":"stack"}],"nonce":"NONCE"}'
+qa2; eq "a runner whose lock is held: QA could not run (rc 2)" 2 "$?"
+has "held lock named with its holder" "ENG-7-qa.sh: could not run — the stack lock is held by process ${lock_holder}" "$(cat "$TMP/qw/qa.err")"
+[ -e "$TMP/qw/ran" ] && bad "script ran while its runner's lock was held" || ok "nothing ran while the lock was held"
+eq "another holder's lock is left alone" "$lock_holder" "$(cat "$EA_AGENT_DIR/state/locks/stack")"
+kill "$lock_holder" 2>/dev/null; wait "$lock_holder" 2>/dev/null; rm -f "$EA_AGENT_DIR/state/locks/stack"
+fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","argv":["bash","ENG-7-qa.sh"]}],"nonce":"NONCE"}'
 
 qa_setup 0; fx runspec '{"runs":[],"nonce":"NONCE"}'
 qa; eq "a downloaded script with no run: QA could not run (rc 2)" 2 "$?"
@@ -435,6 +461,7 @@ projects:
     exec:
       allowed_commands:
         - "bash"
+${CRQA_ALLOWED_EXTRA:-}
     jobs:
       - id: crqa
         integration: slack
@@ -570,6 +597,15 @@ eq "QA could not run: PR verdict" "CR/QA: QA could not run" "$(head -1 "$H/pr-co
 eq "QA could not run: Jira comment" "QA could not run for https://github.com/acme/web/pull/7" "$(head -1 "$H/jira-comments" 2>/dev/null)"
 eq "QA could not run: claim only, no transition" "eyes|" "$(paste -sd, - < "$H/reactions")|$(cat "$H/transitions" 2>/dev/null)"
 eq "ledger qa-not-run" qa-not-run "$(outcome)"
+
+printf '#!/bin/bash\necho "$*" > %s/stack-runner.args\nexec bash "$1"\n' "$H" > "$H/bin/stack-runner"; chmod +x "$H/bin/stack-runner"
+CRQA_ALLOWED_EXTRA="        - \"$H/bin/stack-runner\""
+CRQA_EXTRA="        qa: { script_runners: { default: { command: \"$TMP/bin/adapter\", description: unit image }, stack: { command: \"$H/bin/stack-runner\", description: local stack, lock: stack } } }"
+export CRQA_ALLOWED_EXTRA CRQA_EXTRA
+e2e_reset "$CLEAN" 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","runner":"stack"}],"nonce":"NONCE"}'
+rm -f "$H/stack-runner.args"; run_job
+eq "configured runners: the planned one runs the script, then approve" "ENG-7-qa.sh|approved" "$(cat "$H/stack-runner.args" 2>/dev/null)|$(outcome)"
+unset CRQA_ALLOWED_EXTRA CRQA_EXTRA
 
 e2e_reset "$CLEAN" 0; e2e_issue acc-eve
 run_job

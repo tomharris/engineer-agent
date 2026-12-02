@@ -239,7 +239,7 @@ jobs_validate_cr_qa() {
   [ -n "$(gr_project_repos "$1")" ] || { echo "cr-qa needs projects.$1.github.repos"; return 1; }
   _ar_check_keys "$p.reactions" "claim approve" "reactions" || return 1
   _ar_check_keys "$p.security" "command timeout" "security" || return 1
-  _ar_check_keys "$p.qa" "timeout script_runner" "qa" || return 1
+  _ar_check_keys "$p.qa" "timeout script_runner script_runners" "qa" || return 1
   _ar_check_keys "$p.require" "statuses" "require" || return 1
   ! _ar_is_scalar "$p.require.statuses" || { echo "cr-qa require.statuses must be a list"; return 1; }
   v="$(_jcfg "$p.security.command")"
@@ -247,10 +247,34 @@ jobs_validate_cr_qa() {
   case "$v" in /*|"~/"*) ;; *) echo "cr-qa security.command '${v}' must be an absolute or ~/ path"; return 1 ;; esac
   v="$(_jcfg "$p.qa.script_runner")"
   case "$v" in ""|/*|"~/"*) ;; *) echo "cr-qa qa.script_runner '${v}' must be an absolute or ~/ path"; return 1 ;; esac
+  _crqa_validate_runners "$p.qa" || return 1
   for v in security.timeout qa.timeout; do
     [ -z "$(_jcfg "$p.$v")" ] || [ -n "$(jobs_duration_seconds "$(_jcfg "$p.$v")")" ] \
       || { echo "cr-qa ${v} '$(_jcfg "$p.$v")' must look like 30s, 5m, 2h or 1d"; return 1; }
   done
+}
+
+# _crqa_validate_runners <job>.qa — qa.script_runners: name → {command, description, lock,
+# lock_timeout}. The plan picks among them by description, so several need one each.
+_crqa_validate_runners() {
+  local q="$1" n v count
+  [ -n "$(_ar_children "$q.script_runners")" ] || return 0
+  [ -z "$(_jcfg "$q.script_runner")" ] || { echo "cr-qa qa.script_runner and qa.script_runners are exclusive"; return 1; }
+  count="$(_ar_children "$q.script_runners" | grep -c .)"
+  while IFS= read -r n; do
+    [[ "$n" =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "cr-qa qa.script_runners name '${n}' must match [a-z][a-z0-9_-]*"; return 1; }
+    _ar_check_keys "$q.script_runners.$n" "command description lock lock_timeout" "qa.script_runners.$n" || return 1
+    v="$(_jcfg "$q.script_runners.$n.command")"
+    case "$v" in /*|"~/"*) ;; *) echo "cr-qa qa.script_runners.${n}.command '${v}' must be an absolute or ~/ path"; return 1 ;; esac
+    [ "$count" = 1 ] || [ -n "$(_jcfg "$q.script_runners.$n.description")" ] \
+      || { echo "cr-qa qa.script_runners.${n}.description is required when there is more than one runner"; return 1; }
+    v="$(_jcfg "$q.script_runners.$n.lock")"
+    [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
+      || { echo "cr-qa qa.script_runners.${n}.lock '${v}' must match [A-Za-z0-9][A-Za-z0-9._-]*"; return 1; }
+    v="$(_jcfg "$q.script_runners.$n.lock_timeout")"
+    [ -z "$v" ] || [ -n "$(jobs_duration_seconds "$v")" ] \
+      || { echo "cr-qa qa.script_runners.${n}.lock_timeout '${v}' must look like 30s, 5m, 2h or 1d"; return 1; }
+  done < <(_ar_children "$q.script_runners")
 }
 
 # jobs_validate_after_pr <slug> <idx> — the optional after_pr block (scripts/pr-pipeline.sh).
@@ -260,10 +284,10 @@ jobs_validate_after_pr() {
   [ -n "$(_ar_children "$p")" ] || return 0
   _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce" "after_pr" || return 1
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
-  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device" "after_pr.browser" || return 1
+  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout" "after_pr.browser" || return 1
   _ar_check_keys "$p.security" "command fix_attempts review_last_fix timeout" "after_pr.security" || return 1
   _ar_check_keys "$p.qa" "document server auth unit repl script instructions" "after_pr.qa" || return 1
-  _ar_check_keys "$p.qa.server" "setup serve url ready_timeout setup_timeout insecure" "after_pr.qa.server" || return 1
+  _ar_check_keys "$p.qa.server" "setup serve url ready_timeout setup_timeout insecure lock lock_timeout" "after_pr.qa.server" || return 1
   _ar_check_keys "$p.qa.unit" "command timeout" "after_pr.qa.unit" || return 1
   _ar_check_keys "$p.qa.repl" "command timeout" "after_pr.qa.repl" || return 1
   _ar_check_keys "$p.qa.script" "enabled timeout" "after_pr.qa.script" || return 1
@@ -271,7 +295,11 @@ jobs_validate_after_pr() {
   [ -n "$(gr_project_repos "$1")" ] || { echo "after_pr needs projects.$1.github.owner and github.repos"; return 1; }
   v="$(_arc "$p.budget_usd")"
   [ -z "$v" ] || [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "after_pr.budget_usd '${v}' must be a number"; return 1; }
-  for k in max_runtime ci.timeout browser.ready_timeout browser.setup_timeout qa.server.ready_timeout qa.server.setup_timeout qa.unit.timeout qa.repl.timeout qa.script.timeout security.timeout; do
+  for k in browser qa.server; do
+    v="$(_arc "$p.$k.lock")"
+    [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "after_pr.${k}.lock '${v}' must match [A-Za-z0-9][A-Za-z0-9._-]*"; return 1; }
+  done
+  for k in max_runtime ci.timeout browser.ready_timeout browser.setup_timeout browser.lock_timeout qa.server.ready_timeout qa.server.setup_timeout qa.server.lock_timeout qa.unit.timeout qa.repl.timeout qa.script.timeout security.timeout; do
     v="$(_arc "$p.$k")"
     [ -z "$v" ] || [ -n "$(jobs_duration_seconds "$v")" ] || { echo "after_pr.${k} '${v}' must look like 30m or 2h"; return 1; }
   done

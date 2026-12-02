@@ -24,6 +24,7 @@ PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "${PLUGIN_ROOT}/scripts/lib-slite-api.sh"
 . "${PLUGIN_ROOT}/scripts/lib-review.sh"
 . "${PLUGIN_ROOT}/scripts/lib-decision-log.sh"
+. "${PLUGIN_ROOT}/scripts/lib-resource-lock.sh"
 ea_trust_system_ca
 
 ITEM="" EXPECT_HEAD=""
@@ -123,11 +124,12 @@ esac
 BUDGET="$(_arc "$P.budget_usd")"; BUDGET="${BUDGET:-3.00}"
 
 # --- watchdog + cleanup ---------------------------------------------------------------------------
-WT="" SRV="" BT="" NEW_SHA="" WATCHDOG=""
+WT="" SRV="" SRV_LOCK="" BT="" NEW_SHA="" WATCHDOG=""
 QA_AUTH_DIR=""
 cleanup() {
   [ -n "$QA_AUTH_DIR" ] && { rm -rf "$QA_AUTH_DIR"; QA_AUTH_DIR=""; }
   [ -n "$SRV" ] && { jobs_kill_tree "$SRV"; wait "$SRV" 2>/dev/null; SRV=""; }
+  [ -n "$SRV_LOCK" ] && { resource_lock_release "$SRV_LOCK"; SRV_LOCK=""; }
   if [ -n "$WT" ]; then
     git -C "$PROJECT_PATH" worktree remove --force "$WT" >>"$LOG_FILE" 2>&1 || true
     git -C "$PROJECT_PATH" worktree prune >>"$LOG_FILE" 2>&1 || true
@@ -297,11 +299,19 @@ local_curl_args() {
   return 0
 }
 
-# serve_branch <prefix> — run <prefix>.setup then <prefix>.serve in WT until <prefix>.url answers.
-# <prefix> is $P.browser or $P.qa.server. Sets SRV; rc 1 with SERVE_ERR otherwise (the caller
-# cleans up).
+# serve_branch <prefix> — run <prefix>.setup then <prefix>.serve in WT until <prefix>.url answers,
+# holding <prefix>.lock (a machine-wide resource, e.g. the one cloud-agent stack) from setup until
+# cleanup. <prefix> is $P.browser or $P.qa.server. Sets SRV; rc 1 with SERVE_ERR otherwise (the
+# caller cleans up).
 serve_branch() {
-  local url setup serve ready setup_secs t0 code
+  local url setup serve ready setup_secs t0 code lock wait holder
+  lock="$(_arc "$1.lock")"
+  if [ -n "$lock" ]; then
+    wait="$(jobs_duration_seconds "$(_arc "$1.lock_timeout")")"; wait="${wait:-1200}"
+    holder="$(resource_lock_acquire "$lock" "$wait")" \
+      || { SERVE_ERR="the ${lock} lock is held by process ${holder}"; return 1; }
+    SRV_LOCK="$lock"
+  fi
   url="$(_arc "$1.url")"; setup="$(_arc "$1.setup")"; serve="$(_arc "$1.serve")"
   ready="$(jobs_duration_seconds "$(_arc "$1.ready_timeout")")"; ready="${ready:-180}"
   setup_secs="$(jobs_duration_seconds "$(_arc "$1.setup_timeout")")"; setup_secs="${setup_secs:-1200}"
@@ -500,6 +510,7 @@ ${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, wi
   # Model-written tests must not read the auth headers or reach the served app.
   [ -z "$QA_AUTH_DIR" ] || { rm -rf "$QA_AUTH_DIR"; QA_AUTH_DIR=""; }
   [ -z "$SRV" ] || { jobs_kill_tree "$SRV"; wait "$SRV" 2>/dev/null; SRV=""; }
+  [ -z "$SRV_LOCK" ] || { resource_lock_release "$SRV_LOCK"; SRV_LOCK=""; }
   [ -z "$unit_cmd" ] || qa_unit "$unit_cmd"
   [ -z "$repl_cmd" ] || qa_repl "$repl_cmd"
   cleanup

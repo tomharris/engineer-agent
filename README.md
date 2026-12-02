@@ -953,6 +953,27 @@ host, such as PHP in a container. Each QA script is then run as `<runner> <scrip
 directory the plan picks, and the runner must also be in `exec.allowed_commands`. With QA scripts,
 the PR worktree is prepared with `exec.worktree_setup` first.
 
+`qa.script_runners` (instead of `script_runner`) configures several runners when scripts need
+different environments, for example the unit-test image and a local stack with a database:
+
+```yaml
+        qa:
+          timeout: 30m                       # per script, including the runner's own setup
+          script_runners:
+            default: { command: ~/.local/share/engineer-agent/adapters/main/qa-php.sh,
+                       description: "php in the unit-test image; no database, no app bootstrap" }
+            stack:   { command: ~/.local/share/engineer-agent/adapters/main/qa-php-stack.sh,
+                       description: "php in the cloud-agent stack on a fresh database; full app",
+                       lock: cloud-agent, lock_timeout: 20m }
+```
+
+The plan run reads each script and picks a runner by its `description`; bash runs only a configured
+runner, and every runner command must be in `exec.allowed_commands`. `lock` names a machine-wide
+resource the runner needs alone (held while its script runs; `lock_timeout` defaults to 20m). A
+pick that names no configured runner, or a lock still held when the wait ends, is "QA could not
+run". Give pr-pipeline's `after_pr.qa.server` (or `browser`) the same `lock` when it serves the same
+stack.
+
 GitHub `implement-next` (`integration: github-issues`) does the same for GitHub issues. Differences:
 
 - Each rule has a GitHub issue-search `query` instead of `jql` (`is:issue is:open` is appended, plus
