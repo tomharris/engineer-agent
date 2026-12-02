@@ -265,6 +265,7 @@ run_ticket_implementation() {
     return 1
   fi
   base="$WT_BASE"; wt="$WT_PATH"
+  IMPL_WT="$wt"   # for autopilot_interrupted, which runs outside this function's scope
   if ! feedback_checkout "$item" "$project_path" "$wt"; then
     git -C "$project_path" worktree remove --force "$wt" >>"$LOG_FILE" 2>&1 || true
     return 1
@@ -599,6 +600,23 @@ _autopilot_claim_cmd() {
 }
 autopilot_claim()   { _autopilot_claim_cmd claim "$@"; }
 autopilot_release() { _autopilot_claim_cmd release "$1"; }
+
+# autopilot_interrupted <item> — a job's TERM/INT path. The watchdog can fire after the run wrote
+# completed/<item> but before it exited: its PR exists, so finish the queue move and start the
+# pipeline instead of releasing the claim. rc 1 when it released.
+autopilot_interrupted() {
+  local item="$1"
+  if [ -e "${AGENT_DIR}/queue/completed/${item}" ]; then
+    log "interrupted after ${item} completed; keeping the claim"
+    [ -n "${IMPL_WT:-}" ] && [ -d "$IMPL_WT" ] && record_ticket_branch "$item" "$IMPL_WT"
+    reconcile_queue_move "$item"; inflight_end "$item"
+    pr_pipeline_launch "$item"
+    return 0
+  fi
+  log "interrupted; releasing the claim for ${item}"
+  autopilot_release "$item"
+  return 1
+}
 
 # --- Project handoff --------------------------------------------------------------------------
 # A job's selection (e.g. a summary-based JQL) can pick a ticket whose code lives in another

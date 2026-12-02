@@ -182,8 +182,11 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
 - **A ticket the kind ladder makes an investigation is skipped in selection** (the shipped
   `investigation.jira_types` default includes `Task`). `preview` applies the same skip.
 - **The handler traps TERM** (the dispatcher's watchdog kill) and releases the claim, so a timeout
-  never leaves a ticket claimed with nobody working on it. `EA_JOB_MAX_SECONDS` (default 3600)
-  bounds the whole run, implementation included.
+  never leaves a ticket claimed with nobody working on it. A kill that lands after the run wrote
+  `completed/<item>` (the PR exists; `claude` just hadn't exited) keeps the claim instead: the trap
+  (`autopilot_interrupted`) removes the draft and starts the pipeline, so the ticket is neither
+  re-queued nor sent back to To Do. `EA_JOB_MAX_SECONDS` (default 3600) bounds the whole run,
+  implementation and any project handoff re-run included.
 - **Validation mirrors the sandbox**: `exec.allowed_commands` is read with the same block-list
   reader and charset `run_ticket_implementation` uses, so a job that validates cannot be refused at
   run time for a missing build list. A flow-style `["make"]` list is not read by that reader.
