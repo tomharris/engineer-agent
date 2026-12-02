@@ -445,6 +445,22 @@ eq "relative security.command" "cr-qa security.command 'bin/review.sh' must be a
 eq "absolute qa.script_runner is valid" "" "$(inv '^\$NONE' '        qa: { script_runner: ~/bin/qa-php.sh }')"
 eq "relative qa.script_runner refused" "cr-qa qa.script_runner 'bin/qa-php.sh' must be an absolute or ~/ path" \
   "$(inv '^\$NONE' '        qa: { script_runner: bin/qa-php.sh }')"
+eq "a script_runners map is valid" "" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { default: { command: ~/a.sh, description: unit }, stack: { command: ~/b.sh, description: stack, lock: cloud-agent, lock_timeout: 20m } } }')"
+eq "script_runner and script_runners together refused" "cr-qa qa.script_runner and qa.script_runners are exclusive" \
+  "$(inv '^\$NONE' '        qa: { script_runner: ~/a.sh, script_runners: { stack: { command: ~/b.sh } } }')"
+eq "relative runner command refused" "cr-qa qa.script_runners.stack.command 'b.sh' must be an absolute or ~/ path" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: b.sh } } }')"
+eq "runner description required with several runners" "cr-qa qa.script_runners.stack.description is required when there is more than one runner" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { default: { command: ~/a.sh, description: unit }, stack: { command: ~/b.sh } } }')"
+eq "runner lock with a path refused" "cr-qa qa.script_runners.stack.lock 'a/b' must match [A-Za-z0-9][A-Za-z0-9._-]*" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: ~/b.sh, lock: a/b } } }')"
+eq "bad runner lock_timeout refused" "cr-qa qa.script_runners.stack.lock_timeout 'soon' must look like 30s, 5m, 2h or 1d" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: ~/b.sh, lock: x, lock_timeout: soon } } }')"
+eq "bad runner name refused" "cr-qa qa.script_runners name 'Stack' must match [a-z][a-z0-9_-]*" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { Stack: { command: ~/b.sh } } }')"
+has "unknown runner key refused" "qa.script_runners.stack: unknown key 'comand'" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { comand: ~/b.sh } } }')"
 has "unknown reactions key" "reactions" "$(inv '^\$NONE' '        reactions: { claim: eyes, aprove: approve }')"
 eq "require.statuses list is valid" "" "$(inv '^\$NONE' '        require: { statuses: [Code Review, QA] }')"
 eq "scalar require.statuses refused" "cr-qa require.statuses must be a list" "$(inv '^\$NONE' '        require: { statuses: QA }')"

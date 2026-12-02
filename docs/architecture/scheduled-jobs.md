@@ -522,6 +522,14 @@ Things a reader will otherwise "fix" back:
   symlink there would redirect the copy), then runs it under `qa.timeout` with a minimal env and
   records the exit code. A verify run then follows the written steps and judges each AC. Pass =
   every attached script exited 0 by bash's record **and** every AC `pass`.
+- **Script runners are config; the plan only picks one.** `qa.script_runners` maps names to trusted
+  commands with a `description`; the plan run names one per script (`runner`), bash looks it up and
+  runs `<command> <script>`, so model output never becomes a command. Scripts are written by ticket
+  authors for whatever environment they had in mind (AIA-1170's assumed the dev stack), so the plan
+  reads the script to choose. A runner's `lock` (`lib-resource-lock.sh`, `state/locks/<name>`) is the
+  one machine-wide lease on a shared resource such as the cloud-agent stack, which one machine can
+  run once: pr-pipeline's `qa.server`/`browser` take the same lock from setup until the server stops,
+  so a cr-qa run cannot re-point the stack under a pipeline's QA or the reverse.
 - **QA that could not run is not a QA failure** (ledger `qa-not-run`, "QA could not run"). Bash
   decides it when there is no valid run plan or it refused to run a script. The verify run reads the
   logs of scripts that exited non-zero and may list one in `not_run` when it stopped before testing

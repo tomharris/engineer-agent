@@ -501,6 +501,8 @@ projects:
     #           serve: "exec sleep 86400"   # stays up while checks run; killed afterwards
     #           url: "https://app.test:8443"  # any host: bash pins it to 127.0.0.1
     #           insecure: true           #   -k for a self-signed local certificate
+    #           lock: cloud-agent        #   optional; machine-wide lock held from setup until the server
+    #                                    #   stops, shared with cr-qa script runners (lock_timeout, default 20m)
     #         auth:                      # optional; a check may set "auth": "<name>"
     #           session: "~/bin/qa-login"   # `<cmd> <base-url>` prints "Name: value" header lines
     #         unit:                      # optional; the QA run writes unit tests under ea_qa/ and

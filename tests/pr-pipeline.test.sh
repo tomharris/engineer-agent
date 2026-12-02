@@ -14,6 +14,7 @@ PASS=0; FAIL=0
 ok()  { echo "  ok: $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 — want [$2] got [$3]"; fi; }
+has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1 — [$2] not in [$3]" ;; esac; }
 
 TMP="$(mktemp -d)"; [ -n "${KEEP:-}" ] || trap 'rm -rf "$TMP"' EXIT
 export EA_AGENT_DIR="$TMP/agent" EA_CONFIG_FILE="$TMP/agent/engineer.yaml"
@@ -842,6 +843,21 @@ qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_SRV }"
 QA=auth run >/dev/null
 grep -qx 'FAIL: signed in (auth session unavailable)' "$PD/qa/tests.out" && ok "a malformed header line voids the adapter" || bad "tests.out: $(cat "$PD/qa/tests.out")"
 
+QA_LOCK_SRV="qa: { document: true, server: { serve: \"exec sleep 300\", url: \"https://app.test:18443\", insecure: true, lock: stack, lock_timeout: 0s }, auth: { session: \"$TMP/bin/qa-session\" } }"
+qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_LOCK_SRV }"
+run >/dev/null
+eq "a free server lock: checks run" "Automated: 1 passed, 0 failed" "$(grep -o 'Automated: [^.]*' "$ST/pr-comment.md" | head -1)"
+[ -e "$EA_AGENT_DIR/state/locks/stack" ] && bad "server lock outlived the run" || ok "server lock released after the run"
+bash -c 'exec sleep 300' >/dev/null 2>&1 & lock_holder=$!
+mkdir -p "$EA_AGENT_DIR/state/locks"; echo "$lock_holder" > "$EA_AGENT_DIR/state/locks/stack"
+qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_LOCK_SRV }"
+mkdir -p "$EA_AGENT_DIR/state/locks"; echo "$lock_holder" > "$EA_AGENT_DIR/state/locks/stack"
+: > "$ST/curl.log"; run >/dev/null
+has "a held server lock: checks not executed, holder named" "Automated: not executed — the stack lock is held by process ${lock_holder}" "$(cat "$ST/pr-comment.md")"
+grep -q '^GET https://app.test:18443/' "$ST/curl.log" && bad "checks ran while the lock was held" || ok "no request while the lock was held"
+eq "another holder's lock is left alone" "$lock_holder" "$(cat "$EA_AGENT_DIR/state/locks/stack")"
+kill "$lock_holder" 2>/dev/null; wait "$lock_holder" 2>/dev/null
+
 qa_jira "$QA_AFTER"
 eq "a head that moves after the checks stops before ready" 1 "$(QA=moved run)"
 eq "late-push reason" "stopped	the PR head moved after it was checked; not marking it ready" "$(cat "$PD/result")"
@@ -1337,6 +1353,12 @@ write_config '[]' '{ qa: { auth: { session: "/x" } } }'
 eq "auth without a server is refused" "after_pr.qa.auth needs a server (after_pr.qa.server or after_pr.browser)" "$(valid)"
 write_config '[]' '{ qa: { server: { serve: "x", url: "https://unittest.bamboolocal.com:18443", insecure: true, setup_timeout: 30m }, auth: { session: "~/a", api_key: "/b" } } }'
 eq "a full qa.server block is valid" "" "$(valid)"
+write_config '[]' '{ qa: { server: { serve: "x", url: "http://localhost:1", lock: "a/b" } } }'
+eq "a lock name with a path is refused" "after_pr.qa.server.lock 'a/b' must match [A-Za-z0-9][A-Za-z0-9._-]*" "$(valid)"
+write_config '[]' '{ qa: { server: { serve: "x", url: "http://localhost:1", lock: cloud-agent, lock_timeout: soon } } }'
+eq "a bad lock_timeout is refused" "after_pr.qa.server.lock_timeout 'soon' must look like 30m or 2h" "$(valid)"
+write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", lock: cloud-agent, lock_timeout: 20m } }'
+eq "browser takes a lock too" "" "$(valid)"
 write_config '[]' '{ qa: { unit: { timeout: 5m } } }'
 eq "qa.unit without a command is refused" "after_pr.qa.unit.command is required" "$(valid)"
 write_config '[]' '{ qa: { unit: { command: "make test", timeout: soon } } }'

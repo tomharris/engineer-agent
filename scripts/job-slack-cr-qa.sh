@@ -48,7 +48,6 @@ TRANSITION="$(_arc "$P.transition")"
 SEC_CMD="$(_arc "$P.security.command")"; SEC_CMD="${SEC_CMD/#\~/$HOME}"
 SEC_TO="$(jobs_duration_seconds "$(_arc "$P.security.timeout")")"; SEC_TO="${SEC_TO:-1800}"
 QA_TO="$(jobs_duration_seconds "$(_arc "$P.qa.timeout")")"; QA_TO="${QA_TO:-1800}"
-QA_RUNNER="$(_arc "$P.qa.script_runner")"; QA_RUNNER="${QA_RUNNER/#\~/$HOME}"
 TRUSTED="$(_arcl "$P.trusted_authors")"
 LEDGER="$(job_path "$JOB" requests.tsv)"
 PROJECT_PATH="$(yaml_project_scalar "$SLUG" path)"; PROJECT_PATH="${PROJECT_PATH/#\~/$HOME}"
@@ -229,7 +228,8 @@ if [ "$NO_QA" = 1 ]; then
   finish review-stopped 0
 fi
 [ -s "$W/scripts.tsv" ] && prepare_run_worktree "$SLUG" "$WT"
-QA_RC=0; crqa_qa "$WT" "$W" "$ALLOWED" "$QA_TO" "$BUDGET" "$QA_RUNNER" || QA_RC=$?
+crqa_runners_file "$P" "$W/runners"
+QA_RC=0; crqa_qa "$WT" "$W" "$ALLOWED" "$QA_TO" "$BUDGET" "$W/runners" || QA_RC=$?
 case "$QA_RC" in 0) QA_MODE=pass ;; 2) QA_MODE=notrun ;; *) QA_MODE=fail ;; esac
 if [ "$(jq length "$W/blocking.json")" -gt 0 ]; then
   crqa_qa_comment "$W" "$QA_MODE" "$PR_URL" "$TMPD/q.md"
