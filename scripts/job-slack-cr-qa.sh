@@ -229,15 +229,21 @@ if [ "$NO_QA" = 1 ]; then
   finish review-stopped 0
 fi
 [ -s "$W/scripts.tsv" ] && prepare_run_worktree "$SLUG" "$WT"
-QA_OK=1; crqa_qa "$WT" "$W" "$ALLOWED" "$QA_TO" "$BUDGET" "$QA_RUNNER" || QA_OK=0
+QA_RC=0; crqa_qa "$WT" "$W" "$ALLOWED" "$QA_TO" "$BUDGET" "$QA_RUNNER" || QA_RC=$?
+case "$QA_RC" in 0) QA_MODE=pass ;; 2) QA_MODE=notrun ;; *) QA_MODE=fail ;; esac
 if [ "$(jq length "$W/blocking.json")" -gt 0 ]; then
-  if [ "$QA_OK" = 1 ]; then crqa_qa_comment "$W" pass "$PR_URL" "$TMPD/q.md"; else crqa_qa_comment "$W" fail "$PR_URL" "$TMPD/q.md"; fi
+  crqa_qa_comment "$W" "$QA_MODE" "$PR_URL" "$TMPD/q.md"
   jira_comment "$TMPD/q.md"
   crqa_review_comment "$W/blocking.json" "$TMPD/c.md"; { echo; cat "$TMPD/q.md"; } >> "$TMPD/c.md"
   post_verdict "$TMPD/c.md"
   finish review-stopped 0
 fi
-if [ "$QA_OK" = 0 ]; then
+if [ "$QA_MODE" = notrun ]; then
+  crqa_qa_comment "$W" notrun "$PR_URL" "$TMPD/c.md"; jira_comment "$TMPD/c.md"
+  verdict "CR/QA: QA could not run" "$TMPD/c.md" "$TMPD/v.md"; post_verdict "$TMPD/v.md"
+  finish qa-not-run 0
+fi
+if [ "$QA_MODE" = fail ]; then
   crqa_qa_comment "$W" fail "$PR_URL" "$TMPD/c.md"; jira_comment "$TMPD/c.md"
   verdict "CR/QA: QA failed" "$TMPD/c.md" "$TMPD/v.md"; post_verdict "$TMPD/v.md"
   finish qa-stopped 0
