@@ -143,8 +143,9 @@ fi
 record_ticket_text "$ITEM" "$(jq -r '.fields.summary // ""' "$TMPD/issue.json")" "$TMPD/body"
 
 # --- 5. claim + implement -------------------------------------------------------------------------
-# A watchdog kill must not leave the ticket claimed with nobody working on it.
-trap 'log "interrupted; releasing ${KEY}"; autopilot_release "$ITEM"; rm -rf "$TMPD"; exit 1' TERM INT
+# A watchdog kill must not leave the ticket claimed with nobody working on it, nor release one
+# whose run already wrote completed/ (autopilot_interrupted).
+trap 'autopilot_interrupted "$ITEM"; rm -rf "$TMPD"; exit 1' TERM INT
 autopilot_implement "$ITEM" "$BUDGET"; rc=$?
 trap 'rm -rf "$TMPD"' EXIT; trap - TERM INT
 case "$rc" in

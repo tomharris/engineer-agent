@@ -64,6 +64,9 @@ printf '%s markers=%s\n' "$item" "$(cat "$EA_AGENT_DIR"/state/implement-inflight
 case "${FAKE_IMPL:-ok}" in
   ok)   cp "$EA_AGENT_DIR/queue/drafts/$item" "$EA_AGENT_DIR/queue/completed/$item" ;;
   hang) touch "$EA_AGENT_DIR/hanging"; exec sleep 300 ;;
+  complete-hang)  # wrote completed/ but had not exited when the watchdog fired
+    cp "$EA_AGENT_DIR/queue/drafts/$item" "$EA_AGENT_DIR/queue/completed/$item"
+    touch "$EA_AGENT_DIR/hanging"; exec sleep 300 ;;
   handoff)  # name HANDOFF_TO (with HANDOFF_NONCE_OVERRIDE if set) when offered; implement otherwise
     v="$(printf '%s' "$*" | sed -nE "s/.*'HANDOFF ([0-9a-f]+) <project>' to ([^ ]+) and stop.*/\\1 \\2/p")"
     if [ -n "$v" ]; then printf 'HANDOFF %s %s\n' "${HANDOFF_NONCE_OVERRIDE:-${v%% *}}" "$HANDOFF_TO" > "${v#* }"
@@ -393,6 +396,21 @@ for _ in $(seq 1 100); do [ -e "$EA_AGENT_DIR/hanging" ] && break; sleep 0.1; do
 ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"; jobs_kill_tree "$hp" )
 wait "$hp" 2>/dev/null
 eq "a watchdog kill releases the claim" "|To Do" "$(state BILL-1)"
+
+echo "== killed after the run wrote completed/"
+reset; write_config "[implement, jira-claim]"
+awk '{print} /^        guards: /{print "        after_pr: { mark_ready: true }"}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
+: > "$TMP/pipeline.log"
+FAKE_IMPL=complete-hang EA_PR_PIPELINE_BIN="$TMP/bin/pipeline" EA_PR_PIPELINE_FOREGROUND=1 \
+  bash "$HANDLER" --job bill.auto --errors "$TMP/errors" --items "$TMP/items" 2>/dev/null &
+hp=$!
+for _ in $(seq 1 100); do [ -e "$EA_AGENT_DIR/hanging" ] && break; sleep 0.1; done
+( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"; jobs_kill_tree "$hp" )
+wait "$hp" 2>/dev/null
+eq "a kill after completed/ keeps the claim" "acc-me|In Progress" "$(state BILL-1)"
+done_item="$(ls "$Q/completed")"
+eq "a kill after completed/ leaves no draft beside the completed record" "|1" "$(ls "$Q/drafts")|$(ls "$Q/completed" | grep -c .)"
+eq "a kill after completed/ still starts the pipeline" "--item ${done_item}" "$(cat "$TMP/pipeline.log")"
 
 echo "== dispatcher"
 reset; write_config "[implement, jira-claim]"
