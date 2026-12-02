@@ -186,7 +186,7 @@ slack_reply() {
 }
 post_verdict() { pr_comment "$1"; slack_reply "$1"; }
 verdict() {  # verdict <header> <body.md> <out.md> — a verdict once the review found nothing blocking
-  { echo "$1"; echo; echo "Review: no blocking findings"; echo; cat "$2"; } > "$3"
+  { echo "$1"; echo; echo "Review: no blocking findings"; crqa_notes "$W"; echo; cat "$2"; } > "$3"
 }
 jira_comment() { jira_add_comment "$KEY" "$1" || err "Jira comment on ${KEY} failed (HTTP ${JIRA_HTTP})"; }
 

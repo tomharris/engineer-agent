@@ -145,8 +145,12 @@ fx="$TMP/fx.\$(basename "\$target" .json)"
 [ -z "\$target" ] && [ -f "$TMP/fx.code" ] && printf '%s\\n' "\$*" | grep -q 'Skill(code-review)' \\
   && { echo '\`\`\`json'; sed "s/NONCE/\$nonce/" "$TMP/fx.code"; echo '\`\`\`'; }
 # So does the adversary; with no fixture it has no challenge.
-printf '%s\n' "\$*" | grep -q 'Challenge pull request' \
-  && { if [ -f "$TMP/fx.adversary" ]; then sed "s/NONCE/\$nonce/" "$TMP/fx.adversary"; else echo "[{\"nonce\":\"\$nonce\"}]"; fi; }
+# fx.adversary.<n>, when present, is the reply to the n-th adversary run since the last review().
+if printf '%s\n' "\$*" | grep -q 'Challenge pull request'; then
+  n=\$(( \$(cat "$TMP/adv.count" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$TMP/adv.count"
+  fx="$TMP/fx.adversary.\$n"; [ -f "\$fx" ] || fx="$TMP/fx.adversary"
+  if [ -f "\$fx" ]; then sed "s/NONCE/\$nonce/" "\$fx"; else echo "[{\"nonce\":\"\$nonce\"}]"; fi
+fi
 exit 0
 SH
 chmod +x "$TMP/bin/claude"
@@ -160,7 +164,7 @@ SH
 chmod +x "$TMP/bin/adapter"
 code_fixture() { printf '%s' "$1" > "$TMP/fx.code"; }
 export JIRA_TOKEN_TEST=sekrit CLAUDE_CODE_OAUTH_TOKEN=oauth-leak ANTHROPIC_API_KEY=key-leak CLAUDE_CONFIG_DIR="$TMP/cfgdir"
-review() { rm -rf "$TMP/rv"; mkdir -p "$TMP/rv"; cp "$TMP/qa/ticket.md" "$TMP/rv/"
+review() { rm -rf "$TMP/rv" "$TMP/adv.count"; mkdir -p "$TMP/rv"; cp "$TMP/qa/ticket.md" "$TMP/rv/"
   crqa_review "$TMP/wt" "$TMP/rv" acme/web 7 main "$TMP/bin/adapter" 60 1.00; }
 blocking() { crqa_blocking "$TMP/rv" | jq length; }
 
@@ -219,15 +223,31 @@ has "adversary gets no shell, write, network, agent or skill tool" "--disallowed
 for area in Design Assumptions Simplicity Implementation; do has "adversary is charged with ${area}" "**${area}**" "$adv_call"; done
 adversary_fixture '[{"nonce":"NONCE"}]'
 review; eq "an adversary with no challenge leaves code findings alone" "null deref" "$(crqa_blocking "$TMP/rv" | jq -r '.[].title')"
+adv_runs() { cat "$TMP/adv.count" 2>/dev/null || echo 0; }
 adversary_fixture '[{"title":"x","severity":"low","file":"a","detail":"d"}]'
-review && bad "adversary reply without the nonce accepted" || ok "adversary reply without the nonce is rc 1"
-eq "adversary failure reason" "adversarial review produced no valid findings" "$(cat "$TMP/rv/review.err")"
+review && ok "adversary reply without the nonce does not fail the review" || bad "review failed: $(cat "$TMP/rv/review.err")"
+eq "unusable adversary reply is retried once" "2" "$(adv_runs)"
+eq "unusable adversary findings are not merged" "null deref" "$(jq -r '.[:-1] | map(.title) | join("|")' "$TMP/rv/code.json")"
+eq "skip reason recorded" "adversarial review was skipped: its reply was not one JSON array ending with the nonce" "$(cat "$TMP/rv/adversary.skipped")"
 adversary_fixture 'I could not finish.'
-review && bad "adversary prose accepted" || ok "adversary prose is rc 1"
+review && ok "adversary prose does not fail the review" || bad "review failed: $(cat "$TMP/rv/review.err")"
 adversary_fixture '[]
 [{"title":"hidden","severity":"high","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]'
-review && bad "two-array adversary reply accepted" || ok "two-array adversary reply is rc 1"
-eq "two-array adversary reason" "adversarial review produced no valid findings" "$(cat "$TMP/rv/review.err")"
+review && ok "two-array adversary reply does not fail the review" || bad "review failed: $(cat "$TMP/rv/review.err")"
+eq "two-array adversary findings are not merged" "null deref" "$(crqa_blocking "$TMP/rv" | jq -r 'map(.title) | join("|")')"
+crqa_blocking "$TMP/rv" > "$TMP/rv/blocking.json"; crqa_review_comment "$TMP/rv/blocking.json" "$TMP/rv/comment.md"
+has "PR comment says the adversarial pass was skipped" "adversarial review was skipped: its reply was not one JSON array ending with the nonce" "$(cat "$TMP/rv/comment.md")"
+rm -f "$TMP/fx.adversary"
+adversary_fixture 'I could not finish.'; printf '%s' '[{"title":"Assumption: retry","severity":"medium","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]' > "$TMP/fx.adversary.2"
+review && ok "adversary retry after an unusable reply completes" || bad "review failed: $(cat "$TMP/rv/review.err")"
+eq "retry's findings are merged" "null deref|Assumption: retry" "$(crqa_blocking "$TMP/rv" | jq -r 'map(.title) | join("|")')"
+[ -e "$TMP/rv/adversary.skipped" ] && bad "skip recorded after a usable retry" || ok "no skip recorded after a usable retry"
+rm -f "$TMP/fx.adversary.2"
+adversary_fixture '[{"nonce":"NONCE"}]'
+review; eq "a usable first reply runs the adversary once" "1" "$(adv_runs)"
+[ -e "$TMP/rv/adversary.skipped" ] && bad "skip recorded for an empty challenge" || ok "an empty challenge is not a skip"
+crqa_blocking "$TMP/rv" > "$TMP/rv/blocking.json"; crqa_review_comment "$TMP/rv/blocking.json" "$TMP/rv/comment.md"
+grep -q 'skipped' "$TMP/rv/comment.md" && bad "skip note on a completed adversarial pass" || ok "no skip note on a completed adversarial pass"
 adversary_fixture '[{"nonce":"NONCE"}]'
 code_fixture '[]
 [{"title":"hidden","severity":"high","file":"app/a.py","detail":"d"},{"nonce":"NONCE"}]'
@@ -422,7 +442,7 @@ e2e_issue() {  # e2e_issue <description editor> [status] [out]
 e2e_reset() {  # e2e_reset <code findings json> <script exit> [verdict result]
   rm -f "$H"/msgs.*.json "$H"/reads "$H"/react-channels "$H"/thread.json "$H"/views "$H"/reactions "$H"/gh.calls "$H"/pr-comments "$H"/jira-comments "$H"/transitions "$H"/errs "$H"/items "$H"/slack-replies
   : > "$CLAUDE_CALLS"; unset EA_JOBS_CFG SLACK_REACT_RC SLACK_SEND_RC
-  rm -rf "$EA_AGENT_DIR/state/jobs"
+  rm -rf "$EA_AGENT_DIR/state/jobs"; rm -f "$TMP"/fx.adversary* "$TMP/adv.count"
   msg 1700000001.000000 U0TRUSTED "CR/QA request for: <https://github.com/acme/web/pull/7|pr> - <https://acme.atlassian.net/browse/ENG-7|ENG-7>" '[]' | jq -s . > "$H/msgs.json"
   e2e_issue acc-tom; e2e_config
   printf 'exit %s\n' "$2" > "$H/attach.sh"
@@ -453,6 +473,11 @@ eq "ledger approved" approved "$(outcome)"
 eq "worktree removed" "$WT0" "$(wts)"
 : > "$CLAUDE_CALLS"; rm -f "$H/reactions"; unset EA_JOBS_CFG
 run_job; eq "a second run picks nothing" "0|" "$(grep -c . "$CLAUDE_CALLS")|$(cat "$H/reactions" 2>/dev/null)"
+
+e2e_reset "$CLEAN" 0; fx adversary 'Nonce was requested; here it is:'
+run_job; eq "unusable adversary replies: still approved" "0|approved" "$?|$(outcome)"
+has "approval says the adversarial pass was skipped" "Note: adversarial review was skipped" "$(cat "$H/pr-comments" 2>/dev/null)"
+rm -f "$TMP/fx.adversary"
 
 e2e_reset '[{"title":"Race in scheduler","severity":"medium","file":"app/a.py","detail":"lock it"},{"nonce":"NONCE"}]' 0
 run_job; eq "review stop exits 0" 0 "$?"

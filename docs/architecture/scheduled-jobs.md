@@ -493,8 +493,10 @@ Things a reader will otherwise "fix" back:
   and it is denied `Agent`/`Skill` too. It can only add findings: it reads an untrusted diff, so
   letting it dispute one would let a PR argue its own findings away. `medium`+ needs a concrete
   failing input or state, so a design or simplicity opinion is `low` and doesn't block; the AC guard
-  sees its findings like any other. An unusable reply is a review that could not complete. It has
-  the job's `budget_usd` as its own cap.
+  sees its findings like any other. An unusable reply (not one JSON array ending with the nonce) is
+  retried once; a second one skips the pass rather than failing the review, since the pass can only
+  add findings. The skip is never silent: `adversary.skipped` puts a note on every verdict
+  (`crqa_notes`), approvals included. It has the job's `budget_usd` as its own cap per run.
 - **AC guard (cr-qa review and `after_pr` security).** Reviewers flag behaviour a ticket asks for
   (AIA-536: the publisher fallback without a permission recheck, per-reason error codes), and fix
   runs then undo the ticket. A read-only judge run (`ac_guard_prompt`; reads only the ticket and
