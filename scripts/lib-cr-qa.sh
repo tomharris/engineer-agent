@@ -110,15 +110,35 @@ _crqa_findings() {
       and (last | type == "object" and .nonce == $n) and (.[:-1] | all(type == "object")))' "$2" >/dev/null 2>&1
 }
 
+_CRQA_ADVERSARY_SKIPPED="adversarial review was skipped: its reply was not one JSON array ending with the nonce"
+
 # crqa_adversary <worktree> <workdir> <owner/repo> <pr> <base> <budget> — a second, fresh read-only run
 # challenges the change (charge: agents/adversarial-reviewer.md). Its findings are only ADDED to
 # code.json: it reads an untrusted diff, so it must not be able to drop one. A separate run, not a
-# subagent, so bash knows it happened. rc 1 with the reason in <workdir>/review.err.
+# subagent, so bash knows it happened. An unusable reply is retried once; a second one skips the
+# pass, recorded in <workdir>/adversary.skipped so every verdict says so (crqa_notes). rc 1 with
+# the reason in <workdir>/review.err only for a missing charge or a failed merge.
 crqa_adversary() {
-  local wt="$1" w="$2" repo="$3" pr="$4" base="$5" budget="$6" nonce charge prompt
-  rm -f "$w/adversary.json" "$w/adversary.out"
+  local w="$2" charge try
+  rm -f "$w/adversary.skipped"
   charge="$(awk '/^---$/ && n < 2 { n++; next } n == 2' "$_CRQA_CHARGE" 2>/dev/null)"
   [ -n "$charge" ] || { echo "adversarial review charge is missing" > "$w/review.err"; return 1; }
+  for try in 1 2; do
+    _crqa_adversary_run "$@" "$charge" || continue
+    jq -n --slurpfile c "$w/code.json" --slurpfile a "$w/adversary.json" '$c[0][:-1] + $a[0][:-1] + [$c[0][-1]]' > "$w/code.merged" \
+      && mv "$w/code.merged" "$w/code.json" \
+      || { echo "could not merge adversarial findings" > "$w/review.err"; return 1; }
+    return 0
+  done
+  echo "$_CRQA_ADVERSARY_SKIPPED" > "$w/adversary.skipped"
+  echo "$_CRQA_ADVERSARY_SKIPPED, twice" >> "${LOG_FILE:-/dev/null}" 2>/dev/null
+}
+
+# _crqa_adversary_run <crqa_adversary args...> <charge> — one adversary run; rc 1 unless its reply is
+# usable (<workdir>/adversary.json).
+_crqa_adversary_run() {
+  local wt="$1" w="$2" repo="$3" pr="$4" base="$5" budget="$6" charge="$7" nonce prompt
+  rm -f "$w/adversary.json" "$w/adversary.out"
   nonce="$(_crqa_nonce)"
   prompt="${charge}
 
@@ -131,11 +151,13 @@ Your final reply must be only a JSON array, with no prose and no code fence, eac
       --disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Agent Skill \
       --max-budget-usd "$budget" "$prompt" </dev/null ) > "$w/adversary.out" 2>> "${LOG_FILE:-/dev/null}"
   cat "$w/adversary.out" >> "${LOG_FILE:-/dev/null}" 2>/dev/null
-  _crqa_findings "$w/adversary.out" "$w/adversary.json" "$nonce" \
-    || { echo "adversarial review produced no valid findings" > "$w/review.err"; return 1; }
-  jq -n --slurpfile c "$w/code.json" --slurpfile a "$w/adversary.json" '$c[0][:-1] + $a[0][:-1] + [$c[0][-1]]' > "$w/code.merged" \
-    && mv "$w/code.merged" "$w/code.json" \
-    || { echo "could not merge adversarial findings" > "$w/review.err"; return 1; }
+  _crqa_findings "$w/adversary.out" "$w/adversary.json" "$nonce"
+}
+
+# crqa_notes <workdir> — lines every verdict carries about passes that did not run.
+crqa_notes() {
+  [ -s "$1/adversary.skipped" ] && printf 'Note: %s\n' "$(cat "$1/adversary.skipped")"
+  return 0
 }
 
 # crqa_review <worktree> <workdir> <owner/repo> <pr> <base> <security-cmd> <timeout-s> <budget>
@@ -220,6 +242,7 @@ crqa_review_comment() {
           "$(printf '%s' "$file" | _neutral)" "$(printf '%s' "$detail" | _neutral)"
       done
     _crqa_ac_lines "$(dirname "$1")"
+    crqa_notes "$(dirname "$1")"
   } > "$2"
 }
 
