@@ -101,6 +101,10 @@ case "$1 $2" in
       *headRefOid*) head ;;
       *isDraft*)    cat "$ST/isdraft" ;;
       *statusCheckRollup*)
+        if [ -n "${LATE_PUSH:-}" ] && [ ! -e "$ST/late-pushed" ]; then   # a push lands after the head was read
+          : > "$ST/late-pushed"; w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
+          ( cd "$w" && echo late > late.txt && git add late.txt && git commit -qm late && git push -q origin "HEAD:refs/heads/$BR" )
+        fi
         f="$ST/checks.$(head)"; [ -f "$f" ] || f="$ST/checks.default"
         while [ "$1" != --jq ]; do shift; done
         { [ "$(cat "$f")" = none ] || cat "$f"; } | jq -Rn '{statusCheckRollup: [inputs | select(. != "") | split("\t") |
@@ -366,6 +370,16 @@ eq "exits 0" 0 "$(run)"
 eq "browser run sees the pushed commit" "$remote" "$(cat "$ST/browser.head" 2>/dev/null)"
 eq "local branch is fast-forwarded" "$remote" "$(git -C "$TMP/repo" rev-parse "$BR")"
 ( cd "$TMP/repo" && git branch -q -f "$BR" "${remote}~1" )   # put local back for later sections
+
+echo "== a push after the head was checked is not served"
+reset; write_config '["pr-ready"]'
+checked="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+LATE_PUSH=1 run >/dev/null
+late="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+[ "$late" != "$checked" ] && ok "the late push landed" || bad "the late push did not land"
+eq "browser run serves the checked head" "$checked" "$(cat "$ST/browser.head" 2>/dev/null)"
+eq "local branch stops at the checked head" "$checked" "$(git -C "$TMP/repo" rev-parse "$BR")"
+git -C "$TMP/repo" branch -q -f "$BR" "$checked"
 
 echo "== a local-only commit is not discarded"
 reset; write_config '["pr-ready"]'
