@@ -84,11 +84,13 @@ esac
 IFS="	" read -r RULE KEY _ <<< "$pick"
 
 # --- 3. queue item --------------------------------------------------------------------------------
-code="$(jira_api "$TMPD/issue.json" GET "/issue/${KEY}?fields=summary,description,issuetype,components,labels,status,priority,creator&expand=changelog")"
+code="$(jira_api "$TMPD/issue.json" GET "/issue/${KEY}?fields=summary,description,issuetype,components,labels,status,priority,creator,comment&expand=changelog")"
 [ "$code" = 200 ] || { err "could not read ${KEY} (HTTP ${code})"; exit 1; }
 # The key written to the queue is the API's, never one parsed from ticket text.
 [ "$(jq -r '.key // ""' "$TMPD/issue.json")" = "$KEY" ] || { err "issue response key mismatch for ${KEY}"; exit 1; }
 jq -r '.fields.description // ""'           "$TMPD/issue.json" > "$TMPD/body"
+# Context added after filing (scope moved between tickets, extra asks) often lives only in comments.
+jira_trusted_comments_md "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")" >> "$TMPD/body"
 jq -r '.fields.labels[]? // empty'          "$TMPD/issue.json" > "$TMPD/labels"
 jq -r '.fields.components[]?.name // empty' "$TMPD/issue.json" > "$TMPD/comps"
 case "$(jq -r '.fields.priority.name // "" | ascii_downcase' "$TMPD/issue.json")" in

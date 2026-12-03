@@ -157,6 +157,11 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   run (QA belongs to `after_pr`, which reads only the recorded ticket text or the queue item), and do not
   re-fetch the ticket after the check. Reasons name
   accountIds only, never display names (attacker-chosen text reaching the push).
+- **Comments are filtered, not gated.** The same fetch carries the ticket's comments, and
+  `jira_trusted_comments_md` (`lib-review.sh`, shared with cr-qa) appends a `## Comments` section to
+  the item body with only those a `trusted_authors` account wrote and, if edited, last edited. Others
+  are counted, never shown, so an untrusted comment can't steer the run and doesn't force Approve.
+  Comments matter: scope moved between tickets or an extra ask often lives only there.
 - **The listener trusts `state/autopilot-items.tsv`, never frontmatter.** Queue files can be
   written by a drafting model that read untrusted text; `autopilot: true` there is display only.
   Only an item this job wrote (bash) to the ledger triggers a Jira claim on Approve.

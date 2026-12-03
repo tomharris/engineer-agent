@@ -96,3 +96,28 @@ jira_untrusted_reason() {
            | if . == null then empty else "edited by \(.), not a trusted author" end
       end' "$1"
 }
+
+# jira_trusted_comments_md <issue.json> <trusted-ids, newline-separated> — the ticket's comments as a
+# "## Comments" markdown section: only those a trusted account wrote and, if edited, last edited,
+# minus the jobs' own QA comments. Untrusted and unfetched comments are counted, never shown, so a
+# reader knows context is missing. Prints nothing when the ticket has no comments.
+# The openings of every Jira comment the jobs post (pr-pipeline's QA summary, cr-qa's verdicts and
+# notices). They post as a trusted account, so only their text tells them apart from a person's.
+EA_OWN_JIRA_COMMENT_RE='^(QA summary for |QA (passed|failed|could not run) for |CR/QA )'
+
+jira_trusted_comments_md() {
+  jq -r --arg t "$2" --arg own "$EA_OWN_JIRA_COMMENT_RE" '
+    ($t | split("\n") | map(select(. != ""))) as $ok
+    | (.fields.comment.comments // []) as $all
+    | ([$all[] | select(.body // "" | tostring | test($own) | not)]) as $human
+    | ([$human[] | select((.author.accountId as $a | $ok | index($a))
+                          and ((.updateAuthor.accountId // .author.accountId) as $u | $ok | index($u)))]) as $kept
+    | (($human | length) - ($kept | length)) as $untrusted
+    | ((.fields.comment.total // ($all | length)) - ($all | length)) as $unfetched
+    | if ($all | length) == 0 and $unfetched <= 0 then empty else
+        "\n## Comments",
+        ($kept[] | "\n### \(.created // "")\n\n\(.body // "" | tostring)"),
+        (if $untrusted > 0 then "\n_\($untrusted) comment(s) by accounts outside trusted_authors omitted._" else empty end),
+        (if $unfetched > 0 then "\n_\($unfetched) more comment(s) not fetched._" else empty end)
+      end' "$1"
+}
