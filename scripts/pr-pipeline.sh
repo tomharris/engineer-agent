@@ -157,6 +157,15 @@ branch_worktree() {
   WT="${AGENT_DIR}/worktrees/${ITEM%.md}-pr-$(date +%s)"
   mkdir -p "$(dirname "$WT")"
   git -C "$PROJECT_PATH" fetch --quiet origin "$BRANCH" >>"$LOG_FILE" 2>&1 || true
+  # A push from elsewhere leaves the local branch behind; fast-forward it, but never past a
+  # local-only commit.
+  local here there
+  here="$(git -C "$PROJECT_PATH" rev-parse -q --verify "refs/heads/${BRANCH}" 2>/dev/null)"
+  there="$(git -C "$PROJECT_PATH" rev-parse -q --verify "refs/remotes/origin/${BRANCH}" 2>/dev/null)"
+  if [ -n "$there" ] && [ "$here" != "$there" ] \
+    && { [ -z "$here" ] || git -C "$PROJECT_PATH" merge-base --is-ancestor "$here" "$there"; }; then
+    git -C "$PROJECT_PATH" branch --quiet --force "$BRANCH" "$there" >>"$LOG_FILE" 2>&1 || true
+  fi
   git -C "$PROJECT_PATH" worktree add --quiet "$WT" "$BRANCH" >>"$LOG_FILE" 2>&1 || { WT=""; return 1; }
 }
 remote_head() { git -C "$PROJECT_PATH" ls-remote origin "refs/heads/${BRANCH}" 2>/dev/null | cut -f1; }

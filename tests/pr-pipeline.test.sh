@@ -140,6 +140,7 @@ case "$*" in
     n="$(printf '%s' "$*" | grep -oE 'NONCE: [0-9a-f]+' | head -1 | cut -d' ' -f2)"
     [ -f "$ST/acv" ] && sed "s/NONCE/$n/" "$ST/acv" > "$t" ;;
   *"Browser-test the change"*)
+    git rev-parse HEAD > "$ST/browser.head" 2>/dev/null
     nonce="$(printf '%s' "$*" | sed -nE "s/.*'VERDICT: pass ([0-9a-f]+)'.*/\1/p")"
     pinned="$(printf '%s' "$*" | sed -nE 's/.*select_browser with deviceId ([0-9a-f-]+);.*/\1/p')"
     case "${BROWSER:-pass}" in
@@ -354,6 +355,28 @@ for c in "https://evil.example/x|another site" "http://localhost:39990/|a port s
     "stopped	browser test could not run: the browser run navigated outside http://localhost:3999: ${c%%|*}" "$(cat "$PD/result")"
   eq "${c#*|}: PR stays draft" 0 "$(readied)"
 done
+
+echo "== browser tests the remote head when the local branch is stale"
+reset; write_config '["pr-ready"]'
+w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
+( cd "$w" && echo pushed > elsewhere.txt && git add elsewhere.txt && git commit -qm elsewhere && git push -q origin "HEAD:refs/heads/$BR" )
+remote="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+printf 'pass\tlint\thttps://x\n' > "$ST/checks.${remote}"
+eq "exits 0" 0 "$(run)"
+eq "browser run sees the pushed commit" "$remote" "$(cat "$ST/browser.head" 2>/dev/null)"
+eq "local branch is fast-forwarded" "$remote" "$(git -C "$TMP/repo" rev-parse "$BR")"
+( cd "$TMP/repo" && git branch -q -f "$BR" "${remote}~1" )   # put local back for later sections
+
+echo "== a local-only commit is not discarded"
+reset; write_config '["pr-ready"]'
+w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
+( cd "$w" && echo remote > remote-only.txt && git add remote-only.txt && git commit -qm remote-only && git push -q origin "HEAD:refs/heads/$BR" )
+base="$(git -C "$TMP/repo" rev-parse "$BR")"
+local_only="$(cd "$TMP/repo" && git commit-tree -p "$base" -m local-only "$(git rev-parse "$base^{tree}")")"
+git -C "$TMP/repo" branch -q -f "$BR" "$local_only"
+run >/dev/null
+eq "diverged local branch is left alone" "$local_only" "$(git -C "$TMP/repo" rev-parse "$BR")"
+git -C "$TMP/repo" branch -q -f "$BR" "$base"
 
 echo "== the pr-ready tier"
 reset; write_config '["draft-pr"]'
