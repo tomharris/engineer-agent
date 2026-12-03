@@ -66,12 +66,8 @@ crqa_ledger_set() {
 # ("<attachment id>\t<filename>") for .py/.sh/.php attachments a trusted account uploaded. The caller has
 # already passed the ticket through jira_untrusted_reason (summary/description authorship).
 crqa_qa_inputs() {
-  jq -r --arg t "$2" '($t | split("\n") | map(select(. != ""))) as $ok
-    | "# \(.fields.summary // "")\n\n## Description\n\n\(.fields.description // "")\n\n## Comments\n",
-      (.fields.comment.comments // [] | .[]
-        | select((.author.accountId as $a | $ok | index($a)) and ((.updateAuthor.accountId // .author.accountId) as $u | $ok | index($u)))
-        | select(.body // "" | tostring | test("^(QA (passed|failed|could not run) for |CR/QA )") | not)
-        | "### \(.created // "")\n\n\(.body // "")\n")' "$1" > "$3/ticket.md"
+  { jq -r '"# \(.fields.summary // "")\n\n## Description\n\n\(.fields.description // "")"' "$1"
+    jira_trusted_comments_md "$1" "$2"; } > "$3/ticket.md"
   jq -r --arg t "$2" '($t | split("\n") | map(select(. != ""))) as $ok
     | .fields.attachment // [] | .[]
     | select(.author.accountId as $a | $ok | index($a))
