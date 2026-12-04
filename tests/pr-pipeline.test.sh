@@ -336,6 +336,12 @@ grep -qE 'Bash\(gh |Bash\(git push' "$CLAUDE_ARGS" && bad "a model run was grant
 reset; write_config '["pr-ready"]'
 eq "runs under macOS's bash 3.2" "0 ready" "$(/bin/bash "$PIPE" --item "$ITEM" >/dev/null 2>&1; echo "$? $(res)")"
 
+echo "== browser setup/serve get a scrubbed environment"
+reset; write_config '["pr-ready"]' '{ browser: { setup: "echo ${GITHUB_TOKEN:-none} ${EA_TEST_SECRET:-none} ${HOME:+home} > '"$TMP"'/setup.env", serve: "echo ${GITHUB_TOKEN:-none} ${EA_TEST_SECRET:-none} ${HOME:+home} > '"$TMP"'/serve.env; exec sleep 300", url: "http://localhost:3999" } }'
+GITHUB_TOKEN=gh-secret EA_TEST_SECRET=s3cret run >/dev/null
+eq "setup sees no credential env vars" "none none home" "$(cat "$TMP/setup.env" 2>/dev/null)"
+eq "serve sees no credential env vars" "none none home" "$(cat "$TMP/serve.env" 2>/dev/null)"
+
 reset; write_config '["pr-ready"]' '{ browser: { serve: "true", url: "http://localhost:3999", chrome_device: "43c79157-2ce8-4235-8767-08f49362b5ec" } }'
 run >/dev/null
 grep -q 'select_browser with deviceId 43c79157-2ce8-4235-8767-08f49362b5ec' "$CLAUDE_ARGS" && ok "chrome_device pins the browser" || bad "no select_browser instruction"

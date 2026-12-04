@@ -1043,7 +1043,9 @@ or via Approve), `scripts/pr-pipeline.sh` runs detached:
    Security and CI must pass on the **same** head: a CI fix is reviewed again, a security fix goes
    through CI again.
 3. With `browser`, serves the final head from a fresh worktree (`setup`, then `serve` in the
-   background, until `url` answers within `ready_timeout`) and runs a read-only Claude in Chrome
+   background, until `url` answers within `ready_timeout`; both under `env -i` with only `PATH`,
+   `HOME`, `USER`, `LANG`, `TMPDIR` and `SSL_CERT_FILE`, so put any other variable the app needs
+   in the command) and runs a read-only Claude in Chrome
    session against it. It passes only on a final `VERDICT: pass <nonce>` line carrying the nonce
    minted for that run. `url` must be `http://localhost[:port]`, and a `navigate` off its origin
    fails the test. `chrome_device` pins a dedicated Chrome and also allows `javascript_tool` (to

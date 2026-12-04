@@ -314,6 +314,8 @@ local_curl_args() {
 # caller cleans up).
 serve_branch() {
   local url setup serve ready setup_secs t0 code lock wait holder
+  local SERVE_ENV=(PATH="$PATH" HOME="$HOME" USER="$USER" LANG="${LANG:-C.UTF-8}"
+    ${TMPDIR:+"TMPDIR=$TMPDIR"} ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"})
   lock="$(_arc "$1.lock")"
   if [ -n "$lock" ]; then
     wait="$(jobs_duration_seconds "$(_arc "$1.lock_timeout")")"; wait="${wait:-1200}"
@@ -326,10 +328,10 @@ serve_branch() {
   setup_secs="$(jobs_duration_seconds "$(_arc "$1.setup_timeout")")"; setup_secs="${setup_secs:-1200}"
   local_curl_args "$url" "$(_arc "$1.insecure")"
   if [ -n "$setup" ]; then
-    ( cd "$WT" && with_timeout "$setup_secs" bash -c "$setup" ) </dev/null >> "$D/serve.log" 2>&1 \
+    ( cd "$WT" && with_timeout "$setup_secs" env -i "${SERVE_ENV[@]}" bash -c "$setup" ) </dev/null >> "$D/serve.log" 2>&1 \
       || { SERVE_ERR="${1#"$P".}.setup failed (see ${D}/serve.log)"; return 1; }
   fi
-  ( cd "$WT" && exec bash -c "$serve" ) </dev/null >> "$D/serve.log" 2>&1 &
+  ( cd "$WT" && exec env -i "${SERVE_ENV[@]}" bash -c "$serve" ) </dev/null >> "$D/serve.log" 2>&1 &
   SRV=$!
   t0="$(date +%s)"
   while :; do
