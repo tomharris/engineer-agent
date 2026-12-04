@@ -873,6 +873,8 @@ grep -F 'https://app.test:18443/nav' "$ST/curl.argv" | grep -qF -- '--resolve ap
   && ok "a named host is pinned to 127.0.0.1, insecure adds -k" || bad "argv: $(grep app.test "$ST/curl.argv")"
 grep -qF 'Automated: 1 passed, 0 failed' "$ST/pr-comment.md" && ok "comment counts the scripted results" || bad "comment: $(cat "$ST/pr-comment.md")"
 grep 'Write a QA plan' "$CLAUDE_ARGS" | grep -qF 'one of: session, api_key' && ok "the QA prompt names the configured auth" || bad "no auth names in prompt"
+grep 'Write a QA plan' "$CLAUDE_ARGS" | grep -qF 'valid in every other respect' \
+  && ok "the QA prompt makes a failure check send an otherwise-valid request" || bad "no single-cause rule in prompt"
 
 qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_SRV }"
 eq "a failing auth adapter fails its checks and stops" 1 "$(QA=auth run)"
