@@ -267,11 +267,15 @@ reader will otherwise "fix" back:
   Chrome on another machine sees its own localhost. `browser.chrome_device` makes the run call
   `select_browser` first and fail if it can't. A wrong device still fails closed, because it can't
   reach the server.
-- **`browser.setup` / `browser.serve` run branch code unconfined** (bash, your user, your env):
-  `npm ci` runs dependency install scripts and `npm run dev` runs the model's code. This is the
+- **`browser.setup` / `browser.serve` run branch code unconfined** (bash, your user):
+  `npm ci` runs dependency install scripts and `npm run dev` runs the model's code. Both run under
+  `env -i` keeping only `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and `SSL_CERT_FILE`, so no
+  credential env vars (`GITHUB_TOKEN`, ntfy, TypeSafe) reach them; any variable the app needs goes
+  in the command string. They can still read files under `HOME` and use the network. This is the
   confined run's accepted residual (its `Bash(npm *)` rule already runs model-edited
   `package.json` scripts), not a new one, and it is bounded by the same trust gate. Not
-  `--ignore-scripts`: it breaks packages that need postinstall. An OS sandbox would be the real fix.
+  `--ignore-scripts`: it breaks packages that need postinstall. An OS sandbox would be the real fix
+  (issue #90).
 - **`pr-ready` is its own tier**, since ready-for-review notifies reviewers. Without it the pipeline
   pushes that the PR passed and leaves it draft. It never moves the board status.
 - **Decision log (`lib-decision-log.sh`).** The implementation run and the pipeline append rows
