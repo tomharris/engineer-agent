@@ -431,7 +431,8 @@ qa_auth_headers() {
 # against it (qa_script); with qa.unit, bash runs the test files the run wrote under $QA_UNIT_DIR;
 # with qa.repl, bash pipes each REPL script the run wrote under $QA_REPL_DIR to the REPL command.
 # Sets QA_PASS, QA_FAIL, QA_AUTO, QA_MANUAL, QA_UNIT, QA_UNIT_STOP, QA_SCRIPT, QA_SCRIPT_STOP,
-# QA_REPL, QA_REPL_STOP and the QA_REPL_NAMES/TEXTS/RESULTS arrays.
+# QA_SERVE_ERR (the server had work and did not come up), QA_REPL, QA_REPL_STOP and the
+# QA_REPL_NAMES/TEXTS/RESULTS arrays.
 QA_UNIT_DIR=ea_qa
 QA_REPL_DIR=ea_repl
 QA_REPL_MAX=10
@@ -486,7 +487,7 @@ ${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, wi
   fi
   QA_MANUAL="$(_section "$plan" "Manual Checklist" | grep -c '^- \[ \]')"
   QA_PASS=0 QA_FAIL=0 QA_UNIT="" QA_UNIT_STOP="" QA_SCRIPT="" QA_SCRIPT_STOP="" QA_SCRIPT_TEXT="" QA_SCRIPT_PASSED=0
-  QA_REPL="" QA_REPL_STOP="" QA_REPL_NAMES=() QA_REPL_TEXTS=() QA_REPL_RESULTS=()
+  QA_SERVE_ERR="" QA_REPL="" QA_REPL_STOP="" QA_REPL_NAMES=() QA_REPL_TEXTS=() QA_REPL_RESULTS=()
   _section "$plan" "Scripted Tests" | awk '/^```/ { if (f) exit; f = 1; next } f' > "$D/qa/checks.json"
   jq -e 'type == "array"' "$D/qa/checks.json" >/dev/null 2>&1 || : > "$D/qa/checks.json"
   n="$(jq length "$D/qa/checks.json" 2>/dev/null)"
@@ -512,6 +513,7 @@ ${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, wi
       [ -z "$QA_AUTH_DIR" ] || { rm -rf "$QA_AUTH_DIR"; QA_AUTH_DIR=""; }
       [ -z "$QA_SCRIPT_TEXT" ] || qa_script "$url"
     else
+      QA_SERVE_ERR="$SERVE_ERR"
       [ "$run_checks" = 0 ] || QA_AUTO="Automated: not executed — ${SERVE_ERR}"
       [ -z "$QA_SCRIPT_TEXT" ] || QA_SCRIPT="QA script: not executed — ${SERVE_ERR}"
     fi
@@ -528,8 +530,8 @@ ${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, wi
 # qa_repl <command> — bash pipes each $QA_REPL_DIR/repl-<N>.txt the QA run wrote to <command> in the
 # worktree, with the qa_unit env (no credentials). Each script's text is checked (size, no web
 # address) and kept in memory before it runs: it is published verbatim, and model-written code
-# could rewrite the file. Output stays in $D/qa/repl-<N>.out; a script passes when it exits 0 and
-# prints no FAIL: line.
+# could rewrite the file. Output stays in $D/qa/repl-<N>.out; a script passes when it exits 0,
+# prints no FAIL: line and at least one PASS: line.
 qa_repl() {
   local dir="$WT/$QA_REPL_DIR" secs f i name text tmp rc pass fail ok=0 bad=0
   if [ -n "$(find "$dir" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
@@ -566,7 +568,7 @@ qa_repl() {
         TMPDIR="$tmp" QA_REPL_INPUT="$tmp/input" bash -c "exec < \"\$QA_REPL_INPUT\"; $1" ) </dev/null > "$D/qa/${name%.txt}.out" 2>&1 || rc=$?
     rm -rf "$tmp"
     pass="$(grep -c '^ *PASS: ' "$D/qa/${name%.txt}.out")"; fail="$(grep -c '^ *FAIL: ' "$D/qa/${name%.txt}.out")"
-    if [ "$rc" = 0 ] && [ "$fail" = 0 ]; then
+    if [ "$rc" = 0 ] && [ "$fail" = 0 ] && [ "$pass" != 0 ]; then
       ok=$((ok + 1)); QA_REPL_RESULTS[$i]="passed (${pass} checks)"
     else
       bad=$((bad + 1)); QA_REPL_STOP="${QA_REPL_STOP:-failed}"
@@ -630,7 +632,8 @@ qa_script() {
   rm -rf "$tmp"
   pass="$(grep -c '^ *PASS: ' "$D/qa/script.out")"; fail="$(grep -c '^ *FAIL: ' "$D/qa/script.out")"
   case "$rc" in
-    0)   if [ "$fail" = 0 ]; then QA_SCRIPT="QA script: ${pass} passed, 0 failed"; QA_SCRIPT_PASSED=1
+    0)   if [ "$fail" = 0 ] && [ "$pass" = 0 ]; then QA_SCRIPT="QA script: 0 passed, 0 failed (no checks ran)"; QA_SCRIPT_STOP=failed
+         elif [ "$fail" = 0 ]; then QA_SCRIPT="QA script: ${pass} passed, 0 failed"; QA_SCRIPT_PASSED=1
          else QA_SCRIPT="QA script: ${pass} passed, ${fail} failed (exit 0)"; QA_SCRIPT_STOP=failed; fi ;;
     124) QA_SCRIPT="QA script: failed (timed out after ${secs}s; ${pass} passed, ${fail} failed)"; QA_SCRIPT_STOP=failed ;;
     *)   QA_SCRIPT="QA script: ${pass} passed, ${fail} failed (exit ${rc})"; QA_SCRIPT_STOP=failed ;;
@@ -804,10 +807,15 @@ qa_publish() {
     fi
   fi
   log "QA published${NOTE_URL:+ (${NOTE_URL})}"
-  [ "$QA_FAIL" = 0 ] || stop "QA: ${QA_FAIL} scripted test(s) failed — plan: ${NOTE_URL:-$plan}"
-  [ -z "$QA_UNIT_STOP" ] || stop "QA: unit tests ${QA_UNIT_STOP} — plan: ${NOTE_URL:-$plan}"
-  [ -z "$QA_REPL_STOP" ] || stop "QA: REPL scripts ${QA_REPL_STOP} — plan: ${NOTE_URL:-$plan}"
-  [ -z "$QA_SCRIPT_STOP" ] || stop "QA: QA script ${QA_SCRIPT_STOP} — plan: ${NOTE_URL:-$plan}"
+  local why=""
+  if [ "$QA_FAIL" != 0 ]; then why="${QA_FAIL} scripted test(s) failed"
+  elif [ -n "$QA_SERVE_ERR" ]; then why="not executed — ${QA_SERVE_ERR}"
+  elif [ -n "$QA_UNIT_STOP" ]; then why="unit tests ${QA_UNIT_STOP}"
+  elif [ -n "$QA_REPL_STOP" ]; then why="REPL scripts ${QA_REPL_STOP}"
+  elif [ -n "$QA_SCRIPT_STOP" ]; then why="QA script ${QA_SCRIPT_STOP}"
+  fi
+  decide qa "QA plan published" "after_pr.qa set" "${sha:0:7} ${NOTE_URL:-$plan}" "${why:-pass}"
+  [ -z "$why" ] || stop "QA: ${why} — plan: ${NOTE_URL:-$plan}"
 }
 
 # md_fence <text> — a backtick fence longer than any backtick run in <text> (at least three).

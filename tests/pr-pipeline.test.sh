@@ -196,6 +196,7 @@ $v" '{type: "result", result: $r}' ;;
         many) for i in $(seq 1 11); do printf 'check("%s")\n' "$i" > "$rdir/repl-$i.txt"; done ;;
         name) printf 'check("nav")\n' > "$rdir/repl-[x](javascript:y).txt" ;;
         swap) printf 'SWAP\n' > "$rdir/repl-1.txt"; printf 'check("footer")\n' > "$rdir/repl-2.txt" ;;
+        silent) printf 'check("nav")\n' > "$rdir/repl-1.txt"; printf 'SILENT\n' > "$rdir/repl-2.txt" ;;
       esac
     fi
     [ -n "${QA_FAIL:-}" ] && checks="${checks}"',{"name":"footer link","method":"GET","path":"/missing","expect_status":200}'
@@ -222,6 +223,7 @@ $v" '{type: "result", result: $r}' ;;
           printf 'echo \047a ````fenced```` word\047\n'
           case "$QA_SCRIPT" in
             pass) printf 'curl -s "${QA_BASE_URL:-https://app.test:18443}/x" >/dev/null\necho "PASS: publish refuses a bad reminder"\necho "  PASS: delay is stamped"\n' ;;
+            silent) printf 'echo "nothing checked"\n' ;;
             fail) printf 'echo "PASS: publish refuses a bad reminder"\necho "FAIL: delay is stamped (expected delay, got action)"\nexit 1\n' ;;
             url)  printf 'curl -s https://evil.example/x\necho "PASS: x"\n' ;;
             at)   printf 'curl -s "https://app.test:18443@evil.example/x"\necho "PASS: x"\n' ;;
@@ -768,7 +770,9 @@ env > "$ST/repl.env"
 printf '%s\n===\n' "$in" >> "$ST/repl.stdin"
 # SWAP: a script that replaces the next one with a link to a secret.
 if printf '%s\n' "$in" | grep -qx SWAP; then rm -f ea_repl/repl-2.txt; ln -s "$ST/secret" ea_repl/repl-2.txt; fi
-if printf '%s\n' "$in" | grep -qx FAIL; then echo "FAIL: footer (expected 1, got 2)"; else echo "PASS: nav"; fi
+# SILENT: echoes its input and exits 0, as php does for a script missing <?php.
+if printf '%s\n' "$in" | grep -qx SILENT; then printf '%s\n' "$in"
+elif printf '%s\n' "$in" | grep -qx FAIL; then echo "FAIL: footer (expected 1, got 2)"; else echo "PASS: nav"; fi
 EOF
 sed -i.bak "s|__ST__|'$ST'|" "$TMP/bin/qa-repl" && rm -f "$TMP/bin/qa-repl.bak"
 chmod +x "$TMP/bin/qa-repl"
@@ -803,6 +807,13 @@ eq "failed-REPL reason" "stopped	QA: REPL scripts failed — plan: https://examp
 grep -qF 'REPL scripts: 1 passed, 1 failed' "$ST/pr-comment.md" && ok "comment counts the failure" || bad "comment: $(cat "$ST/pr-comment.md")"
 note | grep -qx '#### repl-2.txt — failed (0 passed, 1 failed, exit 0)' && ok "note names the failing script" || bad "note: $(note)"
 eq "failed REPL: still documented, PR draft" "1|0" "$(commented)|$(readied)"
+
+qa_jira "$QA_REPL_AFTER"
+eq "a REPL script that prints no PASS: line stops, though it exits 0" 1 "$(FAKE_REPL=silent run)"
+eq "zero-check REPL reason" "stopped	QA: REPL scripts failed — plan: https://example.slite.com/app/docs/n1" "$(cat "$PD/result")"
+grep -qF 'REPL scripts: 1 passed, 1 failed' "$ST/pr-comment.md" && ok "comment counts the zero-check script as failed" || bad "comment: $(cat "$ST/pr-comment.md")"
+note | grep -qx '#### repl-2.txt — failed (0 passed, 0 failed, exit 0)' && ok "note names the zero-check script" || bad "note: $(note)"
+eq "zero-check REPL: PR draft" 0 "$(readied)"
 
 qa_jira "$QA_REPL_AFTER"; rm -f "$ST/repl.stdin"
 eq "a REPL script naming a web address stops" 1 "$(FAKE_REPL=url run)"
@@ -889,11 +900,28 @@ bash -c 'exec sleep 300' >/dev/null 2>&1 & lock_holder=$!
 mkdir -p "$EA_AGENT_DIR/state/locks"; echo "$lock_holder" > "$EA_AGENT_DIR/state/locks/stack"
 qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_LOCK_SRV }"
 mkdir -p "$EA_AGENT_DIR/state/locks"; echo "$lock_holder" > "$EA_AGENT_DIR/state/locks/stack"
-: > "$ST/curl.log"; run >/dev/null
+: > "$ST/curl.log"
+eq "a held server lock stops" 1 "$(run)"
+eq "held-lock reason" "stopped	QA: not executed — the stack lock is held by process ${lock_holder} — plan: https://example.slite.com/app/docs/n1" "$(cat "$PD/result")"
+eq "held lock: PR draft" 0 "$(readied)"
 has "a held server lock: checks not executed, holder named" "Automated: not executed — the stack lock is held by process ${lock_holder}" "$(cat "$ST/pr-comment.md")"
 grep -q '^GET https://app.test:18443/' "$ST/curl.log" && bad "checks ran while the lock was held" || ok "no request while the lock was held"
 eq "another holder's lock is left alone" "$lock_holder" "$(cat "$EA_AGENT_DIR/state/locks/stack")"
 kill "$lock_holder" 2>/dev/null; wait "$lock_holder" 2>/dev/null
+
+printf '#!/bin/bash\nexit 0\n' > "$TMP/bin/qa-setup"; chmod -x "$TMP/bin/qa-setup"
+QA_SETUP_SRV="qa: { document: true, server: { setup: \"$TMP/bin/qa-setup\", serve: \"exec sleep 315\", url: \"https://app.test:18443\", insecure: true }, script: { enabled: true } }"
+qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_SETUP_SRV }"
+: > "$ST/curl.log"
+eq "a failing server setup stops" 1 "$(QA_SCRIPT=pass run)"
+eq "failed-setup reason" "stopped	QA: not executed — qa.server.setup failed (see $PD/serve.log) — plan: https://example.slite.com/app/docs/n1" "$(cat "$PD/result")"
+eq "failed setup: documented, not attached, PR draft" "1|0|0" "$(commented)|$(awk '/\/attachments/ {n++} END {print n+0}' "$ST/curl.log")|$(readied)"
+grep -qF 'QA script: not executed — qa.server.setup failed' "$ST/pr-comment.md" && ok "the comment says the script did not run" || bad "comment: $(cat "$ST/pr-comment.md")"
+eq "failed setup: a qa row in the decision log" "qa|QA plan published|not executed — qa.server.setup failed (see $PD/serve.log)" \
+  "$(awk -F'\t' '$2 == "qa" { print $2 "|" $3 "|" $6 }' "$PD/decisions.tsv")"
+
+qa_jira "$QA_AFTER"; run >/dev/null
+eq "passing QA: a qa row in the decision log" "qa|QA plan published|pass" "$(awk -F'\t' '$2 == "qa" { print $2 "|" $3 "|" $6 }' "$PD/decisions.tsv")"
 
 qa_jira "$QA_AFTER"
 eq "a head that moves after the checks stops before ready" 1 "$(QA=moved run)"
@@ -999,6 +1027,12 @@ qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_SCRIPT_SRV }"
 eq "no script block: not gated" "0|1" "$(QA_SCRIPT=none run)|$(readied)"
 grep -qF 'QA script: not executed — the plan wrote none' "$ST/pr-comment.md" && ok "the comment says no script was written" || bad "comment: $(cat "$ST/pr-comment.md")"
 eq "no script, nothing attached" 0 "$(attached)"
+
+qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_SCRIPT_SRV }"
+eq "a QA script that prints no PASS: line stops, though it exits 0" 1 "$(QA_SCRIPT=silent run)"
+eq "zero-check script reason" "stopped	QA: QA script failed — plan: https://example.slite.com/app/docs/n1" "$(cat "$PD/result")"
+grep -qF 'QA script: 0 passed, 0 failed (no checks ran)' "$ST/pr-comment.md" && ok "the comment says the script checked nothing" || bad "comment: $(cat "$ST/pr-comment.md")"
+eq "zero-check script: not attached, PR draft" "0|0" "$(attached)|$(readied)"
 
 qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_SCRIPT_SRV }"
 eq "a script with no JSON checks: exits 0" 0 "$(QA=nochecks QA_SCRIPT=pass run)"
