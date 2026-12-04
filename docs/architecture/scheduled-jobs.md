@@ -281,7 +281,7 @@ reader will otherwise "fix" back:
 - **Decision log (`lib-decision-log.sh`).** The implementation run and the pipeline append rows
   (ts, phase, decision, why, evidence, result) to `state/pr-pipeline/<item>/decisions.tsv`: the base
   and validate command, each CI result, base merge, fix run and the sha it pushed, each security
-  round's counts, the browser verdict, the outcome and the after-ready steps. Every `result` (and the
+  round's counts, the browser verdict, the QA verdict, the outcome and the after-ready steps. Every `result` (and the
   end of the run) rewrites a trailing `## Decision Log` table into `completed/<item>`, so whoever
   reviews the PR can see why the run did what it did without reading `jobs.log`. Rows are bash
   facts, never the model's account; text from outside bash (check names, stop reasons) goes through
@@ -348,7 +348,9 @@ security → CI → browser → QA → ready → transition → announce. Things
   expect_contains}` run by `qa_checks` with curl: allowlisted methods, a path that must start with
   `/` and has no `..`, bodies on stdin (`@file` in a body is text). Model-written shell would run
   unconfined with your environment, a bigger residual than `browser.serve`. A plan with an empty
-  list reports "no scripted tests", not a missing server.
+  list reports "no scripted tests", not a missing server. A configured server that has work and
+  does not come up stops the pipeline once the plan is published: otherwise a QA that verified
+  nothing marked the PR ready (#163). `qa_publish` writes a `qa` decision-log row either way.
 - **`qa.unit` is the one QA step that runs model-written code, and it is opt-in.** Library and
   service changes have no endpoint, so without it their checks landed in the manual list. With
   `qa.unit.command` the QA run may also write files under `ea_qa/` in its own worktree (an `Edit`
@@ -365,8 +367,10 @@ security → CI → browser → QA → ready → transition → announce. Things
   `qa.repl.command` the QA run may write `ea_repl/repl-<N>.txt` (an `Edit` rule on that directory);
   bash runs at most 10, in numeric order, each piped on stdin to the command with the `qa_unit`
   env. `with_timeout` backgrounds its command, which sets stdin to `/dev/null`, so the redirect is
-  inside the command (`exec < "$QA_REPL_INPUT"`). A script passes on exit 0 with no `FAIL:` line:
-  a REPL keeps reading after an exception, so the exit code alone is not enough. Each text is
+  inside the command (`exec < "$QA_REPL_INPUT"`). A script passes on exit 0 with no `FAIL:` line
+  and at least one `PASS:` line: a REPL keeps reading after an exception, so the exit code alone is
+  not enough, and a REPL can exit 0 having run nothing (php echoes a script missing `<?php`).
+  The QA script follows the same rule. Each text is
   checked (name `repl-<N>.txt`, at most 64 KiB, no web address) and kept in memory before it runs,
   and only that text is published, in a fence longer than any backtick run in it. A refused
   script never runs and is never published. Its output stays in `qa/repl-<N>.out`.

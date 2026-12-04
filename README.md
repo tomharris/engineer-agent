@@ -1054,14 +1054,16 @@ or via Approve), `scripts/pr-pipeline.sh` runs detached:
    implement-next recorded after its trust check (falling back to the queue item; the ticket is never re-fetched) and the diff. It can read only its
    worktree, that item and the diff bash wrote, and write only the plan. Its scripted tests are a JSON list of HTTP checks
    that bash runs with curl against `qa.server` (else the `browser` server; never model-written
-   shell); without a server they are "not executed", and a plan with none says so. `qa.unit.command`
+   shell); without a server they are "not executed", and a plan with none says so. A configured
+   server that does not come up (a failed `setup`, a `serve` that never answers, a held lock) stops
+   the pipeline after the plan is published, with the PR left in draft. `qa.unit.command`
    adds unit tests: the run may also write test files under `ea_qa/` in its worktree, and bash runs
    `<command> ea_qa` there (timeout `qa.unit.timeout`, default 10m) with an env holding only `PATH`,
    `HOME`, `USER`, `LANG` and `TMPDIR`. This executes model-written code, so it is opt-in; a failure
    stops like a failed check. `qa.repl.command` adds REPL scripts a reviewer can rerun: the run
    may write up to 10 files `ea_repl/repl-<N>.txt`, and bash pipes each on stdin to `<command>` in
    the worktree (timeout `qa.repl.timeout` per script, default 5m) with the same env. A script
-   passes when it exits 0 and prints no `FAIL:` line; one over 64 KiB or naming a web address is
+   passes when it exits 0, prints no `FAIL:` line and prints at least one `PASS:` line; one over 64 KiB or naming a web address is
    refused. Each checked script is published verbatim in the Slite note with how to rerun it; a
    failure or refusal stops like a failed check. `qa.script.enabled: true` (needs a server) adds a QA script: the plan
    also holds a self-contained bash script that exercises every acceptance criterion the running app
@@ -1071,8 +1073,8 @@ or via Approve), `scripts/pr-pipeline.sh` runs detached:
    the auth headers are deleted; the script signs in itself. A script over 64 KiB or naming any web
    address but the served URL, written as the default in `${QA_BASE_URL:-<url>}`, is refused. The script is published verbatim in the Slite note and,
    for Jira and only when it passed, attached to the ticket as `qa-<KEY>.sh` (where `cr-qa` picks up QA scripts); its
-   output stays in `state/pr-pipeline/<item>/qa/script.out`. A failed or refused script stops like a
-   failed check. This also executes model-written code, so it is opt-in. `qa.server` takes the same `setup`, `serve`,
+   output stays in `state/pr-pipeline/<item>/qa/script.out`. A failed or refused script, or one
+   that exits 0 with no `PASS:` line, stops like a failed check. This also executes model-written code, so it is opt-in. `qa.server` takes the same `setup`, `serve`,
    `url`, `ready_timeout` keys plus `setup_timeout` and `insecure`; its `url` host is pinned to
    127.0.0.1. `qa.auth.<name>: <adapter>` lets a check carry `"auth": "<name>"`: bash runs
    `<adapter> <base-url>`, which prints `Name: value` header lines, and sends them from a private
