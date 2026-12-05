@@ -115,6 +115,10 @@ Read the selected file completely and display:
 - The `## Context` section with source details
 - The `## Draft Response` section with the full proposed content
 - The source URL for reference
+- **An earlier attempt that died.** When the frontmatter has `interrupted_at`, say that an
+  unattended run was killed at that time and its claim released, and name `interrupted_worktree`
+  if set: it may hold uncommitted work, and an approval starts a fresh implementation that does
+  not use it. Offer to continue from that worktree instead.
 - **Writing-style flags.** Run `${CLAUDE_PLUGIN_ROOT}/scripts/draft-lint.sh <file>`. It lints only
   the text that will be posted. Exit 1 prints `rule<TAB>line<TAB>match` rows: show them under a
   "Style flags" heading and offer to fix them as part of an Edit (see

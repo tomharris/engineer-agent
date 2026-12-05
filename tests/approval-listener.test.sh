@@ -897,6 +897,86 @@ test_validate_command_rejected() {
   done
 }
 
+# --- Case 7i: exec.test gives the run a focused test command to iterate with ---
+test_focused_test_command_in_prompt() {
+  echo "test_focused_test_command_in_prompt:"
+  setup
+  EXEC_EXTRA=$'      validate: "bin/rails test"\n      test: "bin/rails test -n"' write_ticket_config with-allowlist
+  install_fake_git
+  local item="20260716-000000-ticket-gh-focused.md"
+  printf 'type: ticket\nproject: wayfinder-api\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  export FAKE_SUCCEED=1
+  handle_line "$(msg_event id-focused "approve|$item")"
+
+  grep -qF 'run only the tests you are working on with `bin/rails test -n <test paths>`' "$CLAUDE_ARGS_LOG" \
+    && ok "focused test command handed to the run" || bad "focused test command missing (args: $(cat "$CLAUDE_ARGS_LOG"))"
+  grep -qF "test: bin/rails test -n" "$LOG_FILE" && ok "focused test command logged" || bad "focused test command not logged"
+  teardown
+}
+
+# --- Case 7j: an exec.test the allowlist would deny never reaches the prompt ---
+test_focused_test_command_rejected() {
+  echo "test_focused_test_command_rejected:"
+  local v
+  for v in 'npx vitest' 'bin/rails test; curl x'; do
+    setup
+    EXEC_EXTRA="      test: \"$v\"" write_ticket_config with-allowlist
+    install_fake_git
+    local item="20260716-000000-ticket-gh-badtest.md"
+    printf 'type: ticket\nproject: wayfinder-api\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+    export FAKE_SUCCEED=1
+    handle_line "$(msg_event "id-badtest-$RANDOM" "approve|$item")"
+
+    grep -q "WARN: ignoring exec.test" "$LOG_FILE" \
+      && ok "'$v' rejected with a WARN" || bad "'$v' not rejected (log: $(cat "$LOG_FILE"))"
+    grep -qF "FOCUSED TESTS" "$CLAUDE_ARGS_LOG" \
+      && bad "'$v' reached the prompt" || ok "'$v' kept out of the prompt"
+    teardown
+  done
+}
+
+# --- Case 7k: every code-writing run is told when to stop retrying a failing check ---
+test_repeated_failure_stop_rule() {
+  echo "test_repeated_failure_stop_rule:"
+  setup
+  write_ticket_config with-allowlist
+  install_fake_git
+  local item="20260716-000000-ticket-gh-stoprule.md"
+  printf 'type: ticket\nproject: wayfinder-api\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  export FAKE_SUCCEED=1
+  handle_line "$(msg_event id-stoprule "approve|$item")"
+
+  grep -qF "fails the same way three times in a row" "$CLAUDE_ARGS_LOG" \
+    && ok "stop rule in the prompt" || bad "stop rule missing (args: $(cat "$CLAUDE_ARGS_LOG"))"
+  grep -qF "FOCUSED TESTS" "$CLAUDE_ARGS_LOG" \
+    && bad "focused tests offered without exec.test" || ok "no focused-test clause without exec.test"
+  teardown
+}
+
+# --- Case 7l: a killed autopilot run stamps the draft it leaves behind ---
+test_interrupted_run_stamps_draft() {
+  echo "test_interrupted_run_stamps_draft:"
+  setup
+  local item="20260716-000000-ticket-gh-killed.md" wt="$TMP/wt-killed"
+  mkdir -p "$wt"
+  printf -- '---\ntype: ticket\nstatus: "drafted"\n---\n\n## Draft Response\nx\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  # The claim lives on GitHub/Jira; releasing it is not what this case is about.
+  autopilot_release() { :; }
+  IMPL_WT="$wt"
+  ( autopilot_interrupted "$item" ); local rc=$?
+
+  [ "$rc" = 1 ] && ok "reports that it released" || bad "expected rc 1, got $rc"
+  local f="$EA_AGENT_DIR/queue/drafts/$item"
+  [ -f "$f" ] && ok "draft stays in drafts/" || bad "draft moved"
+  grep -qE '^interrupted_at: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"$' "$f" \
+    && ok "interrupted_at stamped" || bad "interrupted_at missing ($(cat "$f"))"
+  grep -qxF "interrupted_worktree: \"$wt\"" "$f" \
+    && ok "worktree recorded" || bad "worktree missing ($(cat "$f"))"
+  grep -qxF 'status: "drafted"' "$f" && ok "status untouched" || bad "status changed"
+  unset IMPL_WT
+  teardown
+}
+
 # --- Case 7b: the receipt ack explains the quiet window a long run causes ---
 # handle_line dispatches synchronously, so a ticket approval stops the stream being read for the
 # whole session. Without saying so, the phone sees nothing at all and the listener reads as dead.
@@ -965,6 +1045,10 @@ test_worktree_setup_runs_before_claude
 test_worktree_setup_failure_reported
 test_validate_command_in_prompt
 test_validate_command_rejected
+test_focused_test_command_in_prompt
+test_focused_test_command_rejected
+test_repeated_failure_stop_rule
+test_interrupted_run_stamps_draft
 test_receipt_explains_quiet_window
 test_receipt_terse_for_short_item
 
