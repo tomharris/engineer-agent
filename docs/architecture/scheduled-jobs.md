@@ -191,7 +191,10 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   never leaves a ticket claimed with nobody working on it. A kill that lands after the run wrote
   `completed/<item>` (the PR exists; `claude` just hadn't exited) keeps the claim instead: the trap
   (`autopilot_interrupted`) removes the draft and starts the pipeline, so the ticket is neither
-  re-queued nor sent back to To Do. `EA_JOB_MAX_SECONDS` (default 3600) bounds the whole run,
+  re-queued nor sent back to To Do. A kill before that leaves the draft in `drafts/` for a human
+  and stamps it `interrupted_at` and `interrupted_worktree` (the run's worktree, which keeps any
+  uncommitted work), so `review-queue` can say the earlier attempt died and where its work is.
+  `EA_JOB_MAX_SECONDS` (default 3600) bounds the whole run,
   implementation and any project handoff re-run included.
 - **Validation mirrors the sandbox**: `exec.allowed_commands` is read with the same block-list
   reader and charset `run_ticket_implementation` uses, so a job that validates cannot be refused at

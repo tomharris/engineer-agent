@@ -162,19 +162,17 @@ prepare_run_worktree() {
   return 0
 }
 
-# project_validate_command <project> — sets VALIDATE_CMD to projects.<slug>.exec.validate, the
-# one command a code-writing run must run green before it may report its work complete. It is
-# put in the prompt, not run here, so it must be runnable under the run's allowlist: its first
-# word must be one of exec.allowed_commands, and it must be ONE simple command (no ; & | < > `
-# $ or newline), because a Bash(<cmd> *) rule is matched per subcommand and a denied command in
-# a headless run stalls silently. An invalid entry is logged and dropped.
-project_validate_command() {
-  local project="$1" cmd first c allowed=0
-  VALIDATE_CMD=""
-  cmd="$(yaml_project_subscalar "$project" exec validate)"
+# _exec_command <project> <key> — prints projects.<slug>.exec.<key> if it is runnable under the
+# run's allowlist, else logs a WARN and prints nothing. The commands are put in the prompt, not run
+# here, so each must be ONE simple command (no ; & | < > ` $ or newline) whose first word is one of
+# exec.allowed_commands: a Bash(<cmd> *) rule is matched per subcommand, and a denied command in a
+# headless run stalls silently.
+_exec_command() {
+  local project="$1" key="$2" cmd first c allowed=0
+  cmd="$(yaml_project_subscalar "$project" exec "$key")"
   [ -n "$cmd" ] || return 0
   if [[ "$cmd" == *[\;\&\|\<\>\`\$]* ]] || [ "$(printf '%s\n' "$cmd" | wc -l | tr -d ' ')" != 1 ]; then
-    log "WARN: ignoring exec.validate for project '${project}': it must be one simple command"
+    log "WARN: ignoring exec.${key} for project '${project}': it must be one simple command"
     return 0
   fi
   first="${cmd%% *}"
@@ -182,10 +180,19 @@ project_validate_command() {
     [ "$c" = "$first" ] && allowed=1
   done < <(yaml_project_list "$project" exec allowed_commands)
   if [ "$allowed" != 1 ]; then
-    log "WARN: ignoring exec.validate for project '${project}': '${first}' is not in exec.allowed_commands"
+    log "WARN: ignoring exec.${key} for project '${project}': '${first}' is not in exec.allowed_commands"
     return 0
   fi
-  VALIDATE_CMD="$cmd"
+  printf '%s' "$cmd"
+}
+
+# project_validate_command <project> — sets VALIDATE_CMD to exec.validate, the one command a
+# code-writing run must run green before it may report its work complete, and TEST_CMD to
+# exec.test, a command that takes test paths and runs only those, for iterating between full
+# checks. An invalid entry is logged and dropped.
+project_validate_command() {
+  VALIDATE_CMD="$(_exec_command "$1" validate)"
+  TEST_CMD="$(_exec_command "$1" test)"
 }
 
 # validation_prompt — the prompt clause that makes the project's checks part of "done", from
@@ -199,6 +206,10 @@ validation_prompt() {
   else
     s="${s}VALIDATION: this project configures no check command (exec.validate). Run the project's checks as the implement-ticket skill's 'Running checks' section describes. Never report a check you did not run, and report the work as partial if you could run none."
   fi
+  if [ -n "${TEST_CMD:-}" ]; then
+    s="${s} FOCUSED TESTS: while iterating, run only the tests you are working on with \`${TEST_CMD} <test paths>\`; it is much faster than the full check. Run the full check once your focused tests pass."
+  fi
+  s="${s} If a check fails the same way three times in a row, stop changing code for it: report the work as partial and quote the failure."
   printf '%s' "$s"
 }
 
@@ -272,7 +283,7 @@ run_ticket_implementation() {
   fi
   prepare_run_worktree "$project" "$wt"
   project_validate_command "$project"
-  log "implementing ticket ${item} in isolated worktree ${wt} (project ${project}, base $(wt_base_desc)); build tools: ${build_rules[*]}; validate: ${VALIDATE_CMD:-none}"
+  log "implementing ticket ${item} in isolated worktree ${wt} (project ${project}, base $(wt_base_desc)); build tools: ${build_rules[*]}; validate: ${VALIDATE_CMD:-none}; test: ${TEST_CMD:-none}"
   local dlog="${PR_PIPELINE_DIR}/${item%.md}/decisions.tsv"
   dlog_row "$dlog" implement "start $([ "$unattended" = 1 ] && echo unattended || echo approved) run" \
     "$([ "$unattended" = 1 ] && echo "implement-next, trusted author" || echo "Approve")" \
@@ -608,6 +619,12 @@ autopilot_interrupted() {
   fi
   log "interrupted; releasing the claim for ${item}"
   autopilot_release "$item"
+  # The draft stays for a human, so say the run died and where its uncommitted work is.
+  local draft="${AGENT_DIR}/queue/drafts/${item}"
+  if [ -f "$draft" ]; then
+    fm_set "$draft" interrupted_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    [ -n "${IMPL_WT:-}" ] && [ -d "$IMPL_WT" ] && fm_set "$draft" interrupted_worktree "$IMPL_WT"
+  fi
   return 1
 }
 

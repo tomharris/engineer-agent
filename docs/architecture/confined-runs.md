@@ -80,6 +80,12 @@ apostrophe in a PHP string, and failed every CI job. Two per-project settings cl
   word must be an `exec.allowed_commands` entry, and it must be one simple command (no
   `;` `&` `|` `<` `>` `$`, backtick or newline), since a `Bash(<cmd> *)` rule is matched per subcommand and a denied
   command in a headless run stalls silently. An invalid value is logged and dropped.
+- **`exec.test`** — optional; a command that takes test paths and runs only those. It is
+  validated like `exec.validate`, and the prompt tells the run to iterate with it and run
+  `exec.validate` once focused tests pass. Without it a run can only iterate on the full check:
+  one run spent its whole hour on twelve four-minute full-suite runs while debugging one test
+  file. The prompt also tells every run to stop and report partial after a check fails the same
+  way three times.
 
 When the host has no runtime, the check must run in Docker **with the worktree mounted**
 (`docker run -v "$PWD":…`, or a repo target that mounts `$(CURDIR)`). `docker compose exec` into a

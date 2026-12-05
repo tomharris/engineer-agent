@@ -293,10 +293,13 @@ projects:
     # command (no ; & | < > ` $). If the host has no runtime for the repo (e.g. no php), make it a
     # script that runs the checks in Docker with the worktree mounted — never `docker compose exec`
     # into a running container, which serves your own checkout instead of the run's worktree.
+    # `test` (optional, same rules) takes test paths and runs only those, so the session can
+    # iterate without paying for the full `validate` each time.
     exec:
       allowed_commands: ["bin/rails", "bin/rspec", "bin/srb", "bundle"]  # e.g. Rails; adjust per repo
       # worktree_setup: 'cp -Rc "$EA_PROJECT_PATH/node_modules" node_modules'
       # validate: "bin/rails test"
+      # test: "bin/rails test"
     # Investigation deliverable — OPTIONAL. Overrides agent.investigation.* for this project (per
     # key, REPLACING the list rather than merging), and says what happens to the ticket after the
     # findings comment is posted. Omit the whole block and the global lists apply with no transition.
