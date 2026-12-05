@@ -128,13 +128,26 @@ WT="" SRV="" SRV_LOCK="" BT="" NEW_SHA="" WATCHDOG=""
 QA_AUTH_DIR=""
 cleanup() {
   [ -n "$QA_AUTH_DIR" ] && { rm -rf "$QA_AUTH_DIR"; QA_AUTH_DIR=""; }
-  [ -n "$SRV" ] && { jobs_kill_tree "$SRV"; wait "$SRV" 2>/dev/null; SRV=""; }
+  stop_server
   [ -n "$SRV_LOCK" ] && { resource_lock_release "$SRV_LOCK"; SRV_LOCK=""; }
   if [ -n "$WT" ]; then
     git -C "$PROJECT_PATH" worktree remove --force "$WT" >>"$LOG_FILE" 2>&1 || true
     git -C "$PROJECT_PATH" worktree prune >>"$LOG_FILE" 2>&1 || true
     WT=""
   fi
+}
+# stop_server — stop SRV's whole process group: TERM, then KILL whatever is left after a grace
+# period. serve_branch starts SRV as a group leader, so this reaches a grandchild whose parent has
+# exited (npm → next dev → next-server), which a parent→child walk from SRV cannot.
+stop_server() {
+  [ -n "$SRV" ] || return 0
+  local i=0
+  kill -TERM -- "-$SRV" 2>/dev/null
+  jobs_kill_tree "$SRV"
+  while kill -0 -- "-$SRV" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+  kill -KILL -- "-$SRV" 2>/dev/null
+  wait "$SRV" 2>/dev/null
+  SRV=""
 }
 inflight_begin "${ITEM%.md}.pipeline" "$SLUG"
 # .done is set before the watchdog is killed: jobs_kill_tree TERMs the watchdog's sleep first, and
@@ -299,10 +312,11 @@ CHROME_TOOLS=(
 # self-signed local certificate.
 local_curl_args() {
   local hp host port
-  LCA=()
+  LCA=() LCA_PORT=""
   hp="$(printf '%s' "$1" | sed -E 's#^https?://([^/?#]+).*#\1#')"
   host="${hp%%:*}"; port="${hp##*:}"
   [ "$port" != "$hp" ] || case "$1" in https:*) port=443 ;; *) port=80 ;; esac
+  LCA_PORT="$port"
   case "$host" in localhost|127.0.0.1) ;; *) LCA+=( --resolve "${host}:${port}:127.0.0.1" ) ;; esac
   [ "$2" = true ] && LCA+=( -k )
   return 0
@@ -310,8 +324,8 @@ local_curl_args() {
 
 # serve_branch <prefix> — run <prefix>.setup then <prefix>.serve in WT until <prefix>.url answers,
 # holding <prefix>.lock (a machine-wide resource, e.g. the one cloud-agent stack) from setup until
-# cleanup. <prefix> is $P.browser or $P.qa.server. Sets SRV; rc 1 with SERVE_ERR otherwise (the
-# caller cleans up).
+# cleanup. <prefix> is $P.browser or $P.qa.server. Refuses a port that is already listening. Sets
+# SRV; rc 1 with SERVE_ERR otherwise (the caller cleans up).
 serve_branch() {
   local url setup serve ready setup_secs t0 code lock wait holder
   local SERVE_ENV=(PATH="$PATH" HOME="$HOME" USER="$USER" LANG="${LANG:-C.UTF-8}"
@@ -327,12 +341,20 @@ serve_branch() {
   ready="$(jobs_duration_seconds "$(_arc "$1.ready_timeout")")"; ready="${ready:-180}"
   setup_secs="$(jobs_duration_seconds "$(_arc "$1.setup_timeout")")"; setup_secs="${setup_secs:-1200}"
   local_curl_args "$url" "$(_arc "$1.insecure")"
+  # A leftover server on the port would answer the readiness probe for this branch.
+  if with_timeout 5 bash -c ': 3<>"/dev/tcp/127.0.0.1/$1"' _ "$LCA_PORT" 2>/dev/null; then
+    SERVE_ERR="port in use: ${LCA_PORT} already accepts connections before ${1#"$P".}.serve started (a server left over from another run?)"
+    return 1
+  fi
   if [ -n "$setup" ]; then
     ( cd "$WT" && with_timeout "$setup_secs" env -i "${SERVE_ENV[@]}" bash -c "$setup" ) </dev/null >> "$D/serve.log" 2>&1 \
       || { SERVE_ERR="${1#"$P".}.setup failed (see ${D}/serve.log)"; return 1; }
   fi
+  # Job control makes SRV a process-group leader (macOS has no setsid), for stop_server.
+  set -m
   ( cd "$WT" && exec env -i "${SERVE_ENV[@]}" bash -c "$serve" ) </dev/null >> "$D/serve.log" 2>&1 &
   SRV=$!
+  set +m
   t0="$(date +%s)"
   while :; do
     code="$(curl -s ${LCA[@]+"${LCA[@]}"} -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null)"
@@ -522,7 +544,7 @@ ${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, wi
   fi
   # Model-written tests must not read the auth headers or reach the served app.
   [ -z "$QA_AUTH_DIR" ] || { rm -rf "$QA_AUTH_DIR"; QA_AUTH_DIR=""; }
-  [ -z "$SRV" ] || { jobs_kill_tree "$SRV"; wait "$SRV" 2>/dev/null; SRV=""; }
+  stop_server
   [ -z "$SRV_LOCK" ] || { resource_lock_release "$SRV_LOCK"; SRV_LOCK=""; }
   [ -z "$unit_cmd" ] || qa_unit "$unit_cmd"
   [ -z "$repl_cmd" ] || qa_repl "$repl_cmd"

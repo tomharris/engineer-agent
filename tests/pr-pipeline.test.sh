@@ -151,6 +151,7 @@ case "$*" in
       pass)  v="VERDICT: pass $nonce" ;;
       fail)  v="VERDICT: fail $nonce" ;;
       forge) v="VERDICT: pass 0000000000000000" ;;
+      hang)  exec sleep 60 ;;
     esac
     # tu <tool> [input as JSON]
     tu() { jq -cn --arg n "mcp__claude-in-chrome__$1" --argjson i "${2:-{\}}" \
@@ -1229,6 +1230,41 @@ printf '#!/bin/bash\necho 000\n' > "$TMP/bin/curl"
 eq "a server that never answers stops" 1 "$(run)"
 grep -q 'browser.serve exited before' "$PD/result" && ok "reason: server exited" || bad "result: $(cat "$PD/result")"
 cp "$TMP/curl.stub" "$TMP/bin/curl"
+
+echo "== a dev server's orphaned grandchild is stopped on every exit path"
+# The middle process exits after forking, so the grandchild is reparented to init (npm → next dev →
+# next-server) and a parent→child walk from the serve PID cannot reach it.
+GC_SERVE="sh -c 'sleep 300 & echo \$! > $TMP/gc.pid'; exec sleep 300"
+orphan_cfg() { printf '{ mark_ready: true, ci: { fix_attempts: 0 }, max_runtime: %s, browser: { serve: "%s", url: "http://localhost:3999" } }' "$1" "$GC_SERVE"; }
+gc_state() {
+  local p; p="$(cat "$TMP/gc.pid" 2>/dev/null)"
+  [ -n "$p" ] || { echo "no grandchild"; return; }
+  if kill -0 "$p" 2>/dev/null; then kill "$p"; echo alive; else echo dead; fi
+}
+reset; rm -f "$TMP/gc.pid"; write_config '["pr-ready"]' "$(orphan_cfg 2h)"
+run >/dev/null
+eq "pass: grandchild stopped" "ready|dead" "$(res)|$(gc_state)"
+reset; rm -f "$TMP/gc.pid"; write_config '["pr-ready"]' "$(orphan_cfg 2h)"
+BROWSER=fail run >/dev/null
+eq "browser fail: grandchild stopped" "stopped|dead" "$(res)|$(gc_state)"
+reset; rm -f "$TMP/gc.pid"; write_config '["pr-ready"]' "$(orphan_cfg 3s)"
+BROWSER=hang run >/dev/null
+eq "watchdog TERM: grandchild stopped" "stopped|dead" "$(res)|$(gc_state)"
+grep -q 'exceeded after_pr.max_runtime' "$PD/result" && ok "watchdog case stopped on max_runtime" || bad "result: $(cat "$PD/result")"
+
+echo "== a busy serve port stops before serving"
+if command -v nc >/dev/null 2>&1; then
+  reset; write_config '["pr-ready"]'
+  nc -lk 3999 </dev/null >/dev/null 2>&1 & NCP=$!
+  for _ in $(seq 1 50); do (: 3<>/dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 0.1; done
+  eq "a busy port stops" 1 "$(run)"
+  has "reason says the port is in use" "browser test could not run: port in use: 3999" "$(cat "$PD/result")"
+  grep -q 'Browser-test the change' "$CLAUDE_ARGS" && bad "browser run started on a busy port" || ok "no browser run on a busy port"
+  [ -e "$TMP/srv.pid" ] && bad "serve started on a busy port" || ok "serve not started on a busy port"
+  kill "$NCP" 2>/dev/null; wait "$NCP" 2>/dev/null
+else
+  echo "  SKIP: nc not available"
+fi
 
 echo "== watchdog"
 reset; write_config '["pr-ready"]' '{ max_runtime: 777h, ci: { fix_attempts: 0 } }'
