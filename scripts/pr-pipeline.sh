@@ -312,14 +312,25 @@ CHROME_TOOLS=(
 # self-signed local certificate.
 local_curl_args() {
   local hp host port
-  LCA=() LCA_PORT=""
+  LCA=() LCA_HOST="" LCA_PORT=""
   hp="$(printf '%s' "$1" | sed -E 's#^https?://([^/?#]+).*#\1#')"
   host="${hp%%:*}"; port="${hp##*:}"
   [ "$port" != "$hp" ] || case "$1" in https:*) port=443 ;; *) port=80 ;; esac
-  LCA_PORT="$port"
+  LCA_HOST="$host" LCA_PORT="$port"
   case "$host" in localhost|127.0.0.1) ;; *) LCA+=( --resolve "${host}:${port}:127.0.0.1" ) ;; esac
   [ "$2" = true ] && LCA+=( -k )
   return 0
+}
+
+# port_listening <host> <port> — rc 0 if a local TCP connect succeeds. The probe is pinned to
+# 127.0.0.1, but curl also tries ::1 for localhost.
+port_listening() {
+  local a addrs=127.0.0.1
+  [ "$1" != localhost ] || addrs="127.0.0.1 ::1"
+  for a in $addrs; do
+    with_timeout 5 bash -c ': 3<>"/dev/tcp/$1/$2"' _ "$a" "$2" 2>/dev/null && return 0
+  done
+  return 1
 }
 
 # serve_branch <prefix> — run <prefix>.setup then <prefix>.serve in WT until <prefix>.url answers,
@@ -342,7 +353,7 @@ serve_branch() {
   setup_secs="$(jobs_duration_seconds "$(_arc "$1.setup_timeout")")"; setup_secs="${setup_secs:-1200}"
   local_curl_args "$url" "$(_arc "$1.insecure")"
   # A leftover server on the port would answer the readiness probe for this branch.
-  if with_timeout 5 bash -c ': 3<>"/dev/tcp/127.0.0.1/$1"' _ "$LCA_PORT" 2>/dev/null; then
+  if port_listening "$LCA_HOST" "$LCA_PORT"; then
     SERVE_ERR="port in use: ${LCA_PORT} already accepts connections before ${1#"$P".}.serve started (a server left over from another run?)"
     return 1
   fi

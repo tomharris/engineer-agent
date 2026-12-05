@@ -1262,6 +1262,17 @@ if command -v nc >/dev/null 2>&1; then
   grep -q 'Browser-test the change' "$CLAUDE_ARGS" && bad "browser run started on a busy port" || ok "no browser run on a busy port"
   [ -e "$TMP/srv.pid" ] && bad "serve started on a busy port" || ok "serve not started on a busy port"
   kill "$NCP" 2>/dev/null; wait "$NCP" 2>/dev/null
+  # curl tries ::1 for localhost too, so a server bound only there would answer the probe.
+  reset; write_config '["pr-ready"]'
+  nc -6 -lk ::1 3999 </dev/null >/dev/null 2>&1 & NCP=$!
+  v6=""; for _ in $(seq 1 50); do (: 3<>/dev/tcp/::1/3999) 2>/dev/null && { v6=1; break; }; sleep 0.1; done
+  if [ -n "$v6" ]; then
+    eq "a port busy only on ::1 stops" 1 "$(run)"
+    has "::1: reason says the port is in use" "port in use: 3999" "$(cat "$PD/result")"
+  else
+    echo "  SKIP: no IPv6 loopback listener"
+  fi
+  kill "$NCP" 2>/dev/null; wait "$NCP" 2>/dev/null
 else
   echo "  SKIP: nc not available"
 fi
