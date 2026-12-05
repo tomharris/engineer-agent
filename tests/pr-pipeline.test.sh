@@ -1253,29 +1253,48 @@ eq "watchdog TERM: grandchild stopped" "stopped|dead" "$(res)|$(gc_state)"
 grep -q 'exceeded after_pr.max_runtime' "$PD/result" && ok "watchdog case stopped on max_runtime" || bad "result: $(cat "$PD/result")"
 
 echo "== a busy serve port stops before serving"
-if command -v nc >/dev/null 2>&1; then
-  reset; write_config '["pr-ready"]'
-  nc -lk 3999 </dev/null >/dev/null 2>&1 & NCP=$!
-  for _ in $(seq 1 50); do (: 3<>/dev/tcp/127.0.0.1/3999) 2>/dev/null && break; sleep 0.1; done
+# listen <nc-args...> — start a listener (NCP) on 3999; rc 1 if it never accepts (e.g. an nc
+# without -k), so the case is skipped rather than failed.
+listen() {
+  local a="127.0.0.1"; [ "$1" = -6 ] && a="::1"
+  nc "$@" </dev/null >/dev/null 2>&1 & NCP=$!
+  for _ in $(seq 1 50); do (: 3<>"/dev/tcp/$a/3999") 2>/dev/null && return 0; sleep 0.1; done
+  kill "$NCP" 2>/dev/null; return 1
+}
+unlisten() { kill "$NCP" 2>/dev/null; wait "$NCP" 2>/dev/null; }
+reset; write_config '["pr-ready"]'
+if command -v nc >/dev/null 2>&1 && listen -lk 3999; then
   eq "a busy port stops" 1 "$(run)"
   has "reason says the port is in use" "browser test could not run: port in use: 3999" "$(cat "$PD/result")"
   grep -q 'Browser-test the change' "$CLAUDE_ARGS" && bad "browser run started on a busy port" || ok "no browser run on a busy port"
   [ -e "$TMP/srv.pid" ] && bad "serve started on a busy port" || ok "serve not started on a busy port"
-  kill "$NCP" 2>/dev/null; wait "$NCP" 2>/dev/null
-  # curl tries ::1 for localhost too, so a server bound only there would answer the probe.
-  reset; write_config '["pr-ready"]'
-  nc -6 -lk ::1 3999 </dev/null >/dev/null 2>&1 & NCP=$!
-  v6=""; for _ in $(seq 1 50); do (: 3<>/dev/tcp/::1/3999) 2>/dev/null && { v6=1; break; }; sleep 0.1; done
-  if [ -n "$v6" ]; then
-    eq "a port busy only on ::1 stops" 1 "$(run)"
-    has "::1: reason says the port is in use" "port in use: 3999" "$(cat "$PD/result")"
-  else
-    echo "  SKIP: no IPv6 loopback listener"
-  fi
-  kill "$NCP" 2>/dev/null; wait "$NCP" 2>/dev/null
+  # A configured lock names a shared stack whose setup owns the port: still listening is normal.
+  reset; write_config '["pr-ready"]' '{ mark_ready: true, browser: { serve: "echo $$ > '"$TMP"'/srv.pid; exec sleep 300", url: "http://localhost:3999", lock: stack } }'
+  eq "with a configured lock, a listening port is served" "0 ready" "$(run) $(res)"
+  unlisten
 else
-  echo "  SKIP: nc not available"
+  echo "  SKIP: no nc listener on 127.0.0.1"
 fi
+# curl tries ::1 for localhost too, so a server bound only there would answer the probe.
+reset; write_config '["pr-ready"]'
+if command -v nc >/dev/null 2>&1 && listen -6 -lk ::1 3999; then
+  eq "a port busy only on ::1 stops" 1 "$(run)"
+  has "::1: reason says the port is in use" "port in use: 3999" "$(cat "$PD/result")"
+  unlisten
+else
+  echo "  SKIP: no nc listener on ::1"
+fi
+
+echo "== pipelines on the same port take turns"
+reset; write_config '["pr-ready"]'
+run >/dev/null
+[ -e "$EA_AGENT_DIR/state/locks/port-3999" ] && bad "per-port lock outlived the run" || ok "per-port lock released after the run"
+reset; write_config '["pr-ready"]' '{ mark_ready: true, browser: { serve: "echo $$ > '"$TMP"'/srv.pid; exec sleep 300", url: "http://localhost:3999", lock_timeout: 0s } }'
+mkdir -p "$EA_AGENT_DIR/state/locks"; echo $$ > "$EA_AGENT_DIR/state/locks/port-3999"
+eq "a held per-port lock stops" 1 "$(run)"
+has "reason names the per-port lock holder" "the port-3999 lock is held by process $$" "$(cat "$PD/result")"
+[ -e "$TMP/srv.pid" ] && bad "served while another pipeline held the port" || ok "not served while the port lock is held"
+rm -f "$EA_AGENT_DIR/state/locks/port-3999"
 
 echo "== watchdog"
 reset; write_config '["pr-ready"]' '{ max_runtime: 777h, ci: { fix_attempts: 0 } }'

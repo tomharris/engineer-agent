@@ -334,26 +334,27 @@ port_listening() {
 }
 
 # serve_branch <prefix> — run <prefix>.setup then <prefix>.serve in WT until <prefix>.url answers,
-# holding <prefix>.lock (a machine-wide resource, e.g. the one cloud-agent stack) from setup until
-# cleanup. <prefix> is $P.browser or $P.qa.server. Refuses a port that is already listening. Sets
-# SRV; rc 1 with SERVE_ERR otherwise (the caller cleans up).
+# holding <prefix>.lock (a machine-wide resource, e.g. the one cloud-agent stack), else a per-port
+# lock, from setup until cleanup. <prefix> is $P.browser or $P.qa.server. Sets SRV; rc 1 with
+# SERVE_ERR otherwise (the caller cleans up).
 serve_branch() {
-  local url setup serve ready setup_secs t0 code lock wait holder
+  local url setup serve ready setup_secs t0 code lock wait holder per_port=""
   local SERVE_ENV=(PATH="$PATH" HOME="$HOME" USER="$USER" LANG="${LANG:-C.UTF-8}"
     ${TMPDIR:+"TMPDIR=$TMPDIR"} ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"})
-  lock="$(_arc "$1.lock")"
-  if [ -n "$lock" ]; then
-    wait="$(jobs_duration_seconds "$(_arc "$1.lock_timeout")")"; wait="${wait:-1200}"
-    holder="$(resource_lock_acquire "$lock" "$wait")" \
-      || { SERVE_ERR="the ${lock} lock is held by process ${holder}"; return 1; }
-    SRV_LOCK="$lock"
-  fi
   url="$(_arc "$1.url")"; setup="$(_arc "$1.setup")"; serve="$(_arc "$1.serve")"
   ready="$(jobs_duration_seconds "$(_arc "$1.ready_timeout")")"; ready="${ready:-180}"
   setup_secs="$(jobs_duration_seconds "$(_arc "$1.setup_timeout")")"; setup_secs="${setup_secs:-1200}"
   local_curl_args "$url" "$(_arc "$1.insecure")"
-  # A leftover server on the port would answer the readiness probe for this branch.
-  if port_listening "$LCA_HOST" "$LCA_PORT"; then
+  # Without a configured lock, a per-port one keeps two pipelines from serving on the same port:
+  # the second's probe would get the first's 2xx. A configured lock names a shared stack whose
+  # setup owns the port, so only the per-port case refuses a port that is already listening.
+  lock="$(_arc "$1.lock")"
+  [ -n "$lock" ] || { lock="port-${LCA_PORT}"; per_port=1; }
+  wait="$(jobs_duration_seconds "$(_arc "$1.lock_timeout")")"; wait="${wait:-1200}"
+  holder="$(resource_lock_acquire "$lock" "$wait")" \
+    || { SERVE_ERR="the ${lock} lock is held by process ${holder}"; return 1; }
+  SRV_LOCK="$lock"
+  if [ -n "$per_port" ] && port_listening "$LCA_HOST" "$LCA_PORT"; then
     SERVE_ERR="port in use: ${LCA_PORT} already accepts connections before ${1#"$P".}.serve started (a server left over from another run?)"
     return 1
   fi
