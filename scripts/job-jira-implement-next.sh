@@ -65,8 +65,6 @@ max="$(_jcfg "${P}.max_in_flight")"; max="${max:-1}"
 cap="$(_jcfg "${P}.daily_cap")";     cap="${cap:-1}"
 n="$(inflight_count "$SLUG")"
 [ "$n" -lt "$max" ] || { log "skipped: ${n} implementation(s) in flight for ${SLUG} (max_in_flight ${max})"; exit 0; }
-pending="$(autopilot_pending "$JOB" | head -1)"
-[ -z "$pending" ] || { log "skipped: ${pending} is still awaiting a decision in drafts/"; exit 0; }
 n="$(job_picks_today "$JOB")"
 [ "$n" -lt "$cap" ] || { log "skipped: daily_cap ${cap} reached (${n} picked today)"; exit 0; }
 

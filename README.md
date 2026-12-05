@@ -881,8 +881,8 @@ Jira `implement-next` picks the next ticket by its `rules` and implements it. Dr
 `/engineer-agent jobs preview`. Each run:
 
 1. Skips if an implementation is already running for the project (`guards.max_in_flight`, default
-   1), if its previous pick is still in `drafts/`, or if it has picked `guards.daily_cap` tickets
-   today (default 1, local date).
+   1) or if it has picked `guards.daily_cap` tickets today (default 1, local date). A previous pick
+   still in `drafts/` does not block the run; that ticket is skipped as already queued.
 2. Picks one ticket and writes it to `drafts/` as a `ticket` item. Tickets the kind ladder treats as
    investigations (`investigation.jira_types`, default includes `Task`) are skipped.
 3. Pushes it with Approve/Reject and stops, unless `agent.autonomy.auto_execute` has **both**

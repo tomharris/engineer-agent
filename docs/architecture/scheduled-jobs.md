@@ -169,10 +169,11 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   writes `state/implement-inflight/<item>` (`<pid>\t<project>`, dead pid ⇒ stale) for every run,
   whichever entry point started it, so `max_in_flight` (default 1) counts an Approve tap's run on
   the same project.
-- **Guards before selection, all fail toward doing nothing**: in-flight ≥ max; a previous pick
-  still in `drafts/` (awaiting a human, or left there by a failed run); picks today ≥ `daily_cap`
-  (default 1, machine-local date, `state/jobs/<key>.picks`). A lost claim race moves the item to
-  `rejected/` so it never blocks the job.
+- **Guards before selection, all fail toward doing nothing**: in-flight ≥ max; picks today ≥
+  `daily_cap` (default 1, machine-local date, `state/jobs/<key>.picks`). A previous pick still in
+  `drafts/` (awaiting a human, or left there by a failed run) does not block: selection skips it as
+  already queued (`queue_lookup`) and picks the next eligible ticket. A lost claim race moves the
+  item to `rejected/`.
 - **Wrong-project handoff (`_handoff_offer` / `_handoff_accept`).** A summary-based JQL can pick a
   ticket whose code is in another project. The run's prompt lists the candidates — other projects
   with an implement-next job of the same integration, from config — and the run may write

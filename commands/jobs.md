@@ -38,7 +38,7 @@ Print the output. **Do not recompute any of it.**
   A `github-issues` / `implement-next` run does the same for a GitHub issue, with `github-claim`.
 - `preview`: `implement-next` jobs only (`jira` or `github-issues`). Read-only: fetches each rule's tickets and prints
   every verdict (`PICK`, `eligible`, or `skip` with the first failed predicate), then the ticket that
-  would be picked. It ignores the job's guards (in-flight, pending pick, daily cap).
+  would be picked. It ignores the job's guards (in-flight, daily cap).
 - `pause` / `resume`: `resume` also clears the failure streak. A job pauses itself after
   `guards.pause_after_failures` consecutive failed runs (default 3) and pushes one alert. That
   automatic pause expires after `guards.auto_resume_after_hours` (default 24, `0` = never); `list`

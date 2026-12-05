@@ -199,7 +199,8 @@ eq "no implementation run" "0" "$(grep -c . "$CLAUDE_LOG")"
 
 : > "$REQ_LOG"
 run_job
-eq "a pick awaiting a decision blocks the next pick" "0|0" "$(cat "$TMP/items")|$(grep -c search "$REQ_LOG")"
+eq "a pick awaiting a decision is skipped and the next ticket picked" "1|1|1" \
+  "$(cat "$TMP/items")|$(ls "$Q/drafts" | grep -c ticket-BILL-1)|$(ls "$Q/drafts" | grep -c ticket-BILL-2)"
 
 reset; write_config "[implement]"
 run_job

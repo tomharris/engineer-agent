@@ -574,13 +574,6 @@ autopilot_lookup() {
   [ -f "$AUTOPILOT_LEDGER" ] || return 1
   awk -F'\t' -v i="$1" '$1==i {print $2 "\t" $3 "\t" $4 "\t" ($5 == "" ? "jira" : $5); f=1; exit} END {exit !f}' "$AUTOPILOT_LEDGER"
 }
-# autopilot_pending <job> — items this job picked that still sit in drafts/ awaiting a human.
-autopilot_pending() {
-  [ -f "$AUTOPILOT_LEDGER" ] || return 0
-  awk -F'\t' -v j="$1" '$2==j {print $1}' "$AUTOPILOT_LEDGER" | while IFS= read -r i; do
-    [ -e "${AGENT_DIR}/queue/drafts/${i}" ] && printf '%s\n' "$i"
-  done
-}
 
 # _autopilot_claim_cmd <claim|release> <item> [--approved] — the run id is the item name: one claim
 # per item, and the listener and the job agree on it without sharing state. The claim script is

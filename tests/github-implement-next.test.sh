@@ -292,7 +292,8 @@ grep -q -- "--item-id ${ITEM} --source-url https://github.com/acme/web/issues/1"
   && ok "Approve/Reject push sent" || bad "Approve/Reject push ($(cat "$NOTIFY_LOG"))"
 eq "nothing claimed, nothing implemented" "0|0" "$(writes)|$(grep -c . "$CLAUDE_LOG")"
 : > "$ST/queries"; run_job
-eq "a pick awaiting a decision blocks the next pick" "0|0" "$(cat "$TMP/items")|$(grep -c . "$ST/queries")"
+eq "a pick awaiting a decision is skipped and the next issue picked" "1|1|1" \
+  "$(cat "$TMP/items")|$(ls "$Q/drafts" | grep -c ticket-gh-1)|$(ls "$Q/drafts" | grep -c ticket-gh-2)"
 
 echo "== job: trusted authorship"
 untrusted_case() {  # untrusted_case <name> <reason> [trusted_authors]
