@@ -359,7 +359,7 @@ browser_test() {
   # connected browser, or run JS in a tab with your sign-ins. Checked against the transcript below.
   [ -z "$dev" ] || tools+=( mcp__claude-in-chrome__select_browser mcp__claude-in-chrome__javascript_tool )
   local prompt="Browser-test the change on this branch before it goes to review. The ticket, with its acceptance criteria, is $(ticket_source); the change is \`git diff origin/${BASE}...HEAD\` in the current directory. \
-The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. ${instr} \
+The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} \
 Exercise every acceptance criterion and the UI the diff touches, and check the console for errors. Do not modify any file. \
 Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. If you could not test something that matters, the verdict is fail. \
 ${NO_MEMORY_RULE}"
