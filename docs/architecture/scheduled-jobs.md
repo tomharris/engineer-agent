@@ -280,6 +280,18 @@ reader will otherwise "fix" back:
   `package.json` scripts), not a new one, and it is bounded by the same trust gate. Not
   `--ignore-scripts`: it breaks packages that need postinstall. An OS sandbox would be the real fix
   (issue #90).
+- **The served app gets its own process group, and the port must be free** (`serve_branch`,
+  `stop_server`; applies to `browser` and `qa.server`). `npm run dev` → `next dev` → `next-server`
+  can leave the server reparented to init once a middle process exits, so a parent→child walk from
+  the serve PID misses it and it keeps the port. `serve` starts under `set -m` (macOS has no
+  `setsid`) so it leads a group; every exit path (pass, stop, watchdog TERM) TERMs the group, then
+  KILLs what is left after 10s. The readiness probe can't tell which server answered, so a leftover
+  or concurrent one would have the browser test the wrong branch (issue #177). Without a configured
+  `lock`, serving takes a per-port lock (`state/locks/port-<port>`, waiting up to `lock_timeout`) so
+  pipelines on one port take turns, and then a TCP connect to `127.0.0.1:<port>` (and `::1` for
+  `localhost`) that succeeds before `setup` stops the run with `port in use`. With a configured
+  `lock` there is no port check: that names a shared stack whose `setup` owns the port and leaves
+  it listening between runs.
 - **`pr-ready` is its own tier**, since ready-for-review notifies reviewers. Without it the pipeline
   pushes that the PR passed and leaves it draft. It never moves the board status.
 - **Decision log (`lib-decision-log.sh`).** The implementation run and the pipeline append rows

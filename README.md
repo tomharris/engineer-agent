@@ -972,7 +972,9 @@ runner, and every runner command must be in `exec.allowed_commands`. `lock` name
 resource the runner needs alone (held while its script runs; `lock_timeout` defaults to 20m). A
 pick that names no configured runner, or a lock still held when the wait ends, is "QA could not
 run". Give pr-pipeline's `after_pr.qa.server` (or `browser`) the same `lock` when it serves the same
-stack.
+stack. Without a `lock`, pr-pipeline serves under a per-port lock and stops with `port in use` if
+something already listens on the URL's port; the served app's whole process group is stopped
+afterwards.
 
 GitHub `implement-next` (`integration: github-issues`) does the same for GitHub issues. Differences:
 
