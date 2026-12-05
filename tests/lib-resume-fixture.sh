@@ -5,16 +5,17 @@
 # own stubs.
 RESUME_OLD=1111111111111111111111111111111111111111 RESUME_NEW=2222222222222222222222222222222222222222
 
-# stopped_pipeline_fixture <job> <item> — <item>'s pipeline stopped on $RESUME_OLD; a second
-# ledger item of <job> is pending in drafts/, so the job's guards skip a new pick.
+# stopped_pipeline_fixture <job> <item> — <item>'s pipeline stopped on $RESUME_OLD; <job> has
+# reached its daily_cap, so the job's guards skip a new pick.
 stopped_pipeline_fixture() {
   local d="$EA_AGENT_DIR/state/pr-pipeline/${2%.md}" rb="$TMP/resume-bin"
   mkdir -p "$d" "$rb"
   echo tom/branch > "$d/branch"
   printf 'stopped\tCI still failing\n' > "$d/result"
   echo "$RESUME_OLD" > "$d/stopped_head"; echo "$RESUME_OLD" > "$d/trusted_from"
-  printf '%s\t%s\tr\tK-1\n%s\t%s\tr\tK-2\n' "$2" "$1" "pending-$2" "$1" >> "$EA_AGENT_DIR/state/autopilot-items.tsv"
-  touch "$Q/drafts/pending-$2"
+  printf '%s\t%s\tr\tK-1\n' "$2" "$1" >> "$EA_AGENT_DIR/state/autopilot-items.tsv"
+  ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"
+    for i in 1 2 3 4 5 6 7 8 9 10; do job_record_pick "$1" "capped-$i"; done )
   cat > "$rb/git" <<EOF
 #!/bin/bash
 case " \$* " in
