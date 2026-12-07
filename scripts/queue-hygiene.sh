@@ -1,5 +1,6 @@
 #!/bin/bash
-# queue-hygiene.sh — heal stranded drafts, heal duplicates, push once per unresolved duplicate set.
+# queue-hygiene.sh — heal stranded drafts, heal duplicates, push once per unresolved duplicate set,
+# then remove idle leaked worktrees (worktree-sweep.sh).
 # Run by jobs-tick.sh, at most every EA_HYGIENE_EVERY.
 #
 # Takes drafting.lock unless --lock-held: a heal racing a draft in progress would move or reject a
@@ -99,4 +100,6 @@ EOF
     # Could not run: says nothing about resolution, so the ledger is left alone.
     echo "WARN: queue-dedup-check could not run (exit ${DUP_RC}): ${DUP_OUT}" >> "$LOG_FILE" ;;
 esac
+
+bash "${PLUGIN_ROOT}/scripts/worktree-sweep.sh" --log "$LOG_FILE" || true
 exit 0

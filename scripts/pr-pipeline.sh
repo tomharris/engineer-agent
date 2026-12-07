@@ -66,16 +66,19 @@ result() {
 # pr_pipeline_resume_stopped: stopped_head is the branch tip now (resume once it moves) and
 # trusted_from the head this run started from, so every later push, the run's own fixes included,
 # is checked for who made it. A stop before the run started leaves any earlier watch as it was.
-START_HEAD=""
+# held_by, written when HELD_BY is set, has the sweep resume once no worktree has the branch.
+# stop <message> [priority] — priority defaults to urgent.
+START_HEAD="" HELD_BY=""
 stop() {
   local h=""
   if [ -n "$START_HEAD" ]; then
     h="$(remote_head)"
-    rm -f "$D/stopped_head" "$D/trusted_from"
-    [ -z "$h" ] || { printf '%s\n' "$START_HEAD" > "$D/trusted_from"; printf '%s\n' "$h" > "$D/stopped_head"; }
+    rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by"
+    [ -z "$h" ] || { printf '%s\n' "$START_HEAD" > "$D/trusted_from"; printf '%s\n' "$h" > "$D/stopped_head"
+                     [ -z "$HELD_BY" ] || printf '%s\n' "$HELD_BY" > "$D/held_by"; }
   fi
-  result stopped "$1"; push_ack urgent "⚠️ PR pipeline stopped on ${KEY:-$ITEM}${PR_URL:+ (${PR_URL})}: $1"; exit 1; }
-refuse() { log "not runnable: $1"; rm -f "$D/stopped_head" "$D/trusted_from"; result refused "$1"; exit 2; }
+  result stopped "$1"; push_ack "${2:-urgent}" "⚠️ PR pipeline stopped on ${KEY:-$ITEM}${PR_URL:+ (${PR_URL})}: $1"; exit 1; }
+refuse() { log "not runnable: $1"; rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by"; result refused "$1"; exit 2; }
 
 # --- resolve: ledger -> job -> project, branch, repo, PR (all bash-derived) ------------------------
 jobs_cfg_load   # here, not inside the first $(...), or every later lookup reloads and fails
@@ -166,11 +169,29 @@ MAX="$(jobs_duration_seconds "$(_arc "$P.max_runtime")")"; MAX="${MAX:-7200}"
 ) </dev/null >/dev/null 2>&1 &
 WATCHDOG=$!
 
+# detached_worktree — a fresh worktree at the head this run checked ($sha), for steps that never
+# commit. Detached, so another worktree having the branch checked out does not block it.
+detached_worktree() {
+  WT="${AGENT_DIR}/worktrees/${ITEM%.md}-pr-$(date +%s)"
+  mkdir -p "$(dirname "$WT")"
+  git -C "$PROJECT_PATH" fetch --quiet origin "$BRANCH" >>"$LOG_FILE" 2>&1 || true
+  git -C "$PROJECT_PATH" worktree add --quiet --detach "$WT" "${sha:-origin/${BRANCH}}" >>"$LOG_FILE" 2>&1 || { WT=""; return 1; }
+}
+
 # branch_worktree — a fresh worktree on the PR branch (WT). Not detached: the fix run commits to it.
+# An idle agent worktree holding the branch (a leaked run's) is removed first; any other holder
+# fails it with HELD_BY set.
 branch_worktree() {
   WT="${AGENT_DIR}/worktrees/${ITEM%.md}-pr-$(date +%s)"
   mkdir -p "$(dirname "$WT")"
   git -C "$PROJECT_PATH" fetch --quiet origin "$BRANCH" >>"$LOG_FILE" 2>&1 || true
+  HELD_BY="$(branch_holder "$PROJECT_PATH" "$BRANCH")"
+  if [ -n "$HELD_BY" ] && agent_worktree_idle "$HELD_BY" "${ITEM%.md}.pipeline"; then
+    log "removing idle agent worktree ${HELD_BY}, which had ${BRANCH} checked out"
+    git -C "$PROJECT_PATH" worktree remove --force "$HELD_BY" >>"$LOG_FILE" 2>&1 \
+      && git -C "$PROJECT_PATH" worktree prune >>"$LOG_FILE" 2>&1 && HELD_BY=""
+  fi
+  [ -z "$HELD_BY" ] || { WT=""; return 1; }
   # A push from elsewhere leaves the local branch behind. Fast-forward it to the head this run
   # checked ($sha), never to a later, unchecked push, and never past a local-only commit.
   local here
@@ -265,7 +286,10 @@ fix_run() {
   local before after decline="${2:-}" declining=""
   NEW_SHA=""
   before="$(remote_head)"
-  branch_worktree || { log "could not create a worktree on ${BRANCH}"; return 0; }
+  if ! branch_worktree; then
+    [ -z "$HELD_BY" ] || stop "${BRANCH} is checked out at ${HELD_BY}; the pipeline resumes once it is free" normal
+    log "could not create a worktree on ${BRANCH}"; return 0
+  fi
   prepare_run_worktree "$SLUG" "$WT"
   project_build_rules "$SLUG"
   project_validate_command "$SLUG"
@@ -386,7 +410,7 @@ browser_test() {
   # machine where localhost is not this one. chrome_device pins it.
   dev="$(_arc "$P.browser.chrome_device")"
   [ -z "$dev" ] || instr="FIRST call mcp__claude-in-chrome__select_browser with deviceId ${dev}; if that fails, stop: the verdict is fail. ${instr}"
-  branch_worktree || { BT="could not create a worktree on ${BRANCH}"; return; }
+  detached_worktree || { BT="could not create a worktree at ${sha:0:7}"; return; }
   serve_branch "$P.browser" || { cleanup; BT="$SERVE_ERR"; return; }
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
   local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" )
@@ -479,7 +503,7 @@ qa_stage() {
   local repl_cmd repl_rule=""
   local run_checks=0
   rm -rf "$D/qa"; mkdir -p "$D/qa"
-  branch_worktree || stop "QA: could not create a worktree on ${BRANCH}"
+  detached_worktree || stop "QA: could not create a worktree at ${sha:0:7}"
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
   # Reads are scoped to the worktree, the one queue item and the diff bash wrote: whatever it reads
   # can end up published. No git verb at all — `git diff --no-index` reads any file.
@@ -975,7 +999,7 @@ if [ -n "$EXPECT_HEAD" ] && [ "$sha" != "$EXPECT_HEAD" ]; then
   exit 0
 fi
 START_HEAD="$sha"
-rm -f "$D/stopped_head" "$D/trusted_from"
+rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by"
 HOLD=""   # review stages skipped for a missing tier: the PR must not reach reviewers
 SEC=0 REVIEWED_SHA=""
 if [ -n "$(_ar_children "$P.security")" ]; then

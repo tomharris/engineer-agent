@@ -858,6 +858,14 @@ kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null; rm -f "$EA_AGENT_DIR/state/d
 EA_NOW="$((T0 + 60))" tick
 [ -f "$EA_AGENT_DIR/queue/drafts/20260801-090000-ticket-ENG-7.md" ] \
   && ok "next tick after the lock frees runs hygiene" || bad "hygiene not retried after the lock freed"
+
+reset_state; base_config
+git init -q "$TMP/wt-repo" && git -C "$TMP/wt-repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
+git -C "$TMP/wt-repo" worktree add -q --detach "$EA_AGENT_DIR/worktrees/leaked-1794000000"
+touch -t 202601010000 "$TMP/wt-repo/.git/worktrees/leaked-1794000000/gitdir"
+EA_NOW="$T0" tick
+[ -e "$EA_AGENT_DIR/worktrees/leaked-1794000000" ] \
+  && bad "hygiene left an idle leaked worktree" || ok "hygiene removes an idle leaked worktree"
 reset_state
 
 echo "== config lookups under pipefail (a match early in a config larger than a pipe buffer)"
