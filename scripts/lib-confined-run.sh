@@ -72,6 +72,44 @@ inflight_count() {
   echo "$n"
 }
 
+# branch_holder <project_path> <branch> — the worktree with <branch> checked out, if any. git lets a
+# branch be checked out in only one worktree, so this is what blocks a `worktree add` on it.
+branch_holder() {
+  git -C "$1" worktree list --porcelain 2>/dev/null \
+    | awk -v b="branch refs/heads/$2" '/^worktree / { p = substr($0, 10) } $0 == b { print p; exit }'
+}
+
+# _cwd_inside <dir> — true when a live process works in <dir> or below it. Unknown counts as true.
+_cwd_inside() {
+  if [ -e /proc/self/cwd ]; then
+    [ -n "$(find /proc/[0-9]*/cwd -maxdepth 0 \( -lname "$1" -o -lname "$1/*" \) -print -quit 2>/dev/null)" ]
+  elif command -v lsof >/dev/null 2>&1; then
+    lsof -d cwd -Fn 2>/dev/null | awk -v d="$1" 'substr($0, 2) == d || index(substr($0, 2), d "/") == 1 { f = 1 } END { exit !f }'
+  else
+    return 0
+  fi
+}
+
+# agent_worktree_idle <wt> [own-inflight] — true when <wt> is an engineer-agent worktree nothing is
+# using: under worktrees/, no uncommitted or untracked work, no live inflight marker for its item
+# (other than <own-inflight>), and no process working in it. Removing such a worktree loses nothing:
+# its branch and commits stay in the repo. Run worktrees are named <item-id>[-pr]-<epoch>.
+agent_worktree_idle() {
+  local root wt st id f pid
+  root="$(cd "${EA_AGENT_DIR}/worktrees" 2>/dev/null && pwd -P)" || return 1
+  wt="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
+  case "$wt" in "$root"/?*) ;; *) return 1 ;; esac
+  st="$(git -C "$wt" status --porcelain 2>/dev/null)" || return 1
+  [ -z "$st" ] || return 1
+  id="$(basename "$wt" | sed -E 's/-[0-9]+$//; s/-pr$//')"
+  for f in "${INFLIGHT_DIR}/${id}.md" "${INFLIGHT_DIR}/${id}.pipeline"; do
+    [ -f "$f" ] && [ "$(basename "$f")" != "${2:-}" ] || continue
+    IFS="	" read -r pid _ < "$f"
+    ! kill -0 "$pid" 2>/dev/null || return 1
+  done
+  ! _cwd_inside "$wt"
+}
+
 # project_build_rules <project> — sets BUILD_RULES to one Bash(<cmd> *) rule per
 # exec.allowed_commands entry. Config is trusted, but each entry is checked against a safe charset
 # as defense in depth: an allowlist rule is security-load-bearing, so a stray metacharacter must
@@ -826,23 +864,32 @@ pr_pipeline_resume_stopped() {
     tip="$(printf "%s" "$out" | cut -f1)"
     if [ -z "$tip" ]; then
       log "autopilot: ${br} is gone; no longer watching ${item} for new commits"
-      rm -f "$d/stopped_head" "$d/trusted_from"; continue
+      rm -f "$d/stopped_head" "$d/trusted_from" "$d/held_by"; continue
     fi
-    [ "$tip" = "$(head -1 "$d/stopped_head")" ] && continue
+    if [ -s "$d/held_by" ]; then
+      # Stopped because another worktree had the branch: resume once none does, moved or not.
+      [ -z "$(branch_holder "$path" "$br")" ] || continue
+    else
+      [ "$tip" = "$(head -1 "$d/stopped_head")" ] && continue
+    fi
     verdict="$(resume_push_verdict "$repo" "$br" "$(head -1 "$d/trusted_from")" "$tip")"
     case "$verdict" in
       ok) ;;
       untrusted\ *)
         who="$(printf '%s' "${verdict#untrusted }" | sed "s/[^][A-Za-z0-9_.-]//g" | cut -c1-60)"
         log "autopilot: ${br} was pushed by ${who}; not resuming ${item} unattended"
-        rm -f "$d/stopped_head" "$d/trusted_from"
+        rm -f "$d/stopped_head" "$d/trusted_from" "$d/held_by"
         "${EA_NOTIFY_BIN:-${PLUGIN_ROOT}/scripts/notify.sh}" --fyi --title "engineer-agent" --priority urgent \
           --message "⚠️ ${item%.md}: ${br} was pushed by ${who}, so its stopped PR pipeline was not resumed. To run it: ${PLUGIN_ROOT}/scripts/pr-pipeline.sh --item ${item}" \
           </dev/null >>"$LOG_FILE" 2>&1 || true
         continue ;;
       *) log "autopilot: cannot yet tell who pushed ${br} to ${tip:0:7}; ${item} waits a tick"; continue ;;
     esac
-    log "autopilot: ${br} moved to ${tip:0:7} since its pipeline stopped; resuming ${item}"
+    if [ -s "$d/held_by" ]; then
+      log "autopilot: ${br} is no longer checked out at $(head -1 "$d/held_by"); resuming ${item}"
+    else
+      log "autopilot: ${br} moved to ${tip:0:7} since its pipeline stopped; resuming ${item}"
+    fi
     pr_pipeline_launch "$item" "$tip"
   done
   return 0

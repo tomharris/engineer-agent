@@ -384,7 +384,13 @@ remote="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
 printf 'pass\tlint\thttps://x\n' > "$ST/checks.${remote}"
 eq "exits 0" 0 "$(run)"
 eq "browser run sees the pushed commit" "$remote" "$(cat "$ST/browser.head" 2>/dev/null)"
-eq "local branch is fast-forwarded" "$remote" "$(git -C "$TMP/repo" rev-parse "$BR")"
+eq "the browser test leaves the local branch alone" "$(git -C "$TMP/repo" rev-parse "$remote~1")" "$(git -C "$TMP/repo" rev-parse "$BR")"
+
+reset; write_config '["pr-ready"]'
+( cd "$w" && echo again >> elsewhere.txt && git commit -qam again && git push -q origin "HEAD:refs/heads/$BR" )
+printf 'fail\ttest\thttps://x\n' > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+run >/dev/null
+eq "a fix run on a stale local branch builds on the remote head" "ready|1" "$(res)|$(fix_runs)"
 ( cd "$TMP/repo" && git branch -q -f "$BR" "${remote}~1" )   # put local back for later sections
 
 echo "== a push after the head was checked is not served"
@@ -1484,6 +1490,64 @@ stopped_on_ci; n="$(pipeline_runs)"
 git --git-dir="$ORIGIN" update-ref -d "refs/heads/$BR"
 sweep
 eq "a deleted branch is not resumed" "stopped|$n" "$(res)|$(pipeline_runs)"
+
+echo "== the PR branch is checked out in another worktree"
+# hold <path> — check the PR branch out at <path>, as a person's checkout or a leaked run would.
+hold() { mkdir -p "$(dirname "$1")"; git -C "$TMP/repo" worktree add -q "$1" "$BR" 2>/dev/null; }
+unhold() { git -C "$TMP/repo" worktree remove --force "$1" 2>/dev/null; git -C "$TMP/repo" worktree prune; }
+head_sha() { git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR"; }
+# ci_fails_once — the current head fails CI; whatever the fix run pushes passes.
+ci_fails_once() { printf 'fail\ttest\thttps://x\n' > "$ST/checks.$(head_sha)"; }
+
+reset; write_config '["pr-ready"]'; hold "$TMP/mine"
+run >/dev/null
+eq "the browser test runs while a checkout holds the branch" ready "$(res)"
+eq "it tests the PR head" "$(head_sha)" "$(cat "$ST/browser.head" 2>/dev/null)"
+eq "the holder's checkout is untouched" "$BR" "$(git -C "$TMP/mine" symbolic-ref --short HEAD)"
+unhold "$TMP/mine"
+
+qa_jira "$QA_AFTER"; hold "$TMP/mine"
+run >/dev/null
+eq "QA runs while a checkout holds the branch" "ready|1" "$(res)|$(qa_runs)"
+unhold "$TMP/mine"
+
+reset; write_config '["pr-ready"]'; hold "$TMP/mine"; ci_fails_once; : > "$NOTIFY_LOG"
+run >/dev/null
+eq "a fix run waits while a person's checkout holds the branch" "stopped|0" "$(res)|$(fix_runs)"
+eq "the holder is recorded" "$TMP/mine" "$(cat "$PD/held_by" 2>/dev/null)"
+grep -q -- "--priority normal .*${BR} is checked out at $TMP/mine" "$NOTIFY_LOG" \
+  && ok "a normal-priority push names the holder" || bad "push: $(cat "$NOTIFY_LOG")"
+n="$(pipeline_runs)"; sweep
+eq "still held: not resumed" "stopped|$n" "$(res)|$(pipeline_runs)"
+unhold "$TMP/mine"; sweep
+eq "freed: the pipeline resumes and its fix run goes ahead" "ready|1" "$(res)|$(fix_runs)"
+eq "the holder record is cleared" "" "$(cat "$PD/held_by" 2>/dev/null)"
+
+reset; write_config '["pr-ready"]'; ci_fails_once
+leak="$EA_AGENT_DIR/worktrees/2025-11-01T00-00-00Z-ticket-gh-5-1762000000"; hold "$leak"
+run >/dev/null
+eq "a leaked, clean agent worktree is removed and the fix run goes ahead" "ready|1" "$(res)|$(fix_runs)"
+[ ! -e "$leak" ] && ok "the leaked worktree is gone" || bad "leaked worktree still at $leak"
+
+reset; write_config '["pr-ready"]'; ci_fails_once; hold "$leak"; echo wip > "$leak/wip.txt"
+run >/dev/null
+eq "an agent worktree with uncommitted work is left alone" "stopped|0|wip" "$(res)|$(fix_runs)|$(cat "$leak/wip.txt" 2>/dev/null)"
+eq "and recorded as the holder" "$leak" "$(cat "$PD/held_by" 2>/dev/null)"
+unhold "$leak"
+
+reset; write_config '["pr-ready"]'; ci_fails_once; hold "$leak"
+mkdir -p "$EA_AGENT_DIR/state/implement-inflight"
+printf '%s\tweb\n' "$$" > "$EA_AGENT_DIR/state/implement-inflight/2025-11-01T00-00-00Z-ticket-gh-5.md"
+run >/dev/null
+eq "an agent worktree whose run is live is left alone" "stopped|0" "$(res)|$(fix_runs)"
+[ -d "$leak" ] && ok "the live run's worktree is kept" || bad "live worktree removed"
+rm -f "$EA_AGENT_DIR/state/implement-inflight/"*; unhold "$leak"
+
+reset; write_config '["pr-ready"]'; ci_fails_once; hold "$leak"
+( cd "$leak" && exec sleep 30 ) & busy=$!
+run >/dev/null
+eq "an agent worktree a process is working in is left alone" "stopped|0" "$(res)|$(fix_runs)"
+kill "$busy" 2>/dev/null; wait "$busy" 2>/dev/null; unhold "$leak"
 
 echo "== validation"
 valid() { ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"

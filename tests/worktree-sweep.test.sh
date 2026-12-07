@@ -1,0 +1,78 @@
+#!/bin/bash
+# Tests for scripts/worktree-sweep.sh: idle agent worktrees are removed; busy, dirty, young and
+# non-agent ones are kept. git is real; the clock is frozen with EA_NOW.
+#
+# Run: bash tests/worktree-sweep.test.sh
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SWEEP="$REPO_ROOT/scripts/worktree-sweep.sh"
+
+PASS=0; FAIL=0
+ok()  { echo "  ok: $1"; PASS=$((PASS+1)); }
+bad() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
+eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 — want [$2] got [$3]"; fi; }
+
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+export EA_AGENT_DIR="$TMP/agent" HOME="$TMP/home"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+WTS="$EA_AGENT_DIR/worktrees"; LOG="$TMP/sweep.log"
+mkdir -p "$HOME" "$WTS" "$EA_AGENT_DIR/state"
+git init -q "$TMP/repo"
+( cd "$TMP/repo" && git commit -q --allow-empty -m init )
+
+export TZ=UTC
+NOW=1764986400                      # the frozen clock: 2025-12-06 02:00 UTC
+OLD=202512060000 YOUNG=202512060150 # touch -t stamps: 2h and 10m before NOW
+# mk <name> <created, as a touch -t stamp> [branch] — an agent worktree, on a new branch or detached.
+mk() {
+  if [ -n "${3:-}" ]; then git -C "$TMP/repo" worktree add -q -b "$3" "$WTS/$1"
+  else git -C "$TMP/repo" worktree add -q --detach "$WTS/$1"; fi
+  touch -t "$2" "$TMP/repo/.git/worktrees/$1/gitdir"
+}
+sweep() { EA_NOW="$NOW" bash "$SWEEP" --log "$LOG" >/dev/null 2>&1; echo $?; }
+kept() { [ -d "$WTS/$1" ] && echo kept || echo removed; }
+registered() { git -C "$TMP/repo" worktree list --porcelain | grep -c "^worktree $WTS/$1\$"; }
+
+echo "== idle agent worktrees"
+mk 2025-11-01T00-00-00Z-ticket-gh-5-1762000000 "$OLD" tom/gh-5
+mk 2025-11-02T00-00-00Z-ticket-gh-6-pr-1762000001 "$OLD"
+eq "exits 0" 0 "$(sweep)"
+eq "an old, clean branch worktree is removed" removed "$(kept 2025-11-01T00-00-00Z-ticket-gh-5-1762000000)"
+eq "and unregistered from the repo" 0 "$(registered 2025-11-01T00-00-00Z-ticket-gh-5-1762000000)"
+eq "its branch survives" 1 "$(git -C "$TMP/repo" branch --list tom/gh-5 | grep -c .)"
+eq "an old, clean detached worktree is removed" removed "$(kept 2025-11-02T00-00-00Z-ticket-gh-6-pr-1762000001)"
+grep -q "worktree-sweep: removed idle $WTS/2025-11-01T00-00-00Z-ticket-gh-5-1762000000" "$LOG" \
+  && ok "each removal is logged" || bad "log: $(cat "$LOG" 2>/dev/null)"
+
+echo "== worktrees that are kept"
+mk dirty-1762000002 "$OLD"; echo wip > "$WTS/dirty-1762000002/wip.txt"
+mk young-1762000003 "$YOUNG"
+mk live-1762000004 "$OLD"
+mkdir -p "$EA_AGENT_DIR/state/implement-inflight"
+printf '%s\tweb\n' "$$" > "$EA_AGENT_DIR/state/implement-inflight/live.md"
+mk dead-1762000005 "$OLD"
+printf '999999\tweb\n' > "$EA_AGENT_DIR/state/implement-inflight/dead.md"
+mk busy-1762000006 "$OLD"
+( cd "$WTS/busy-1762000006" && exec sleep 30 ) & busy=$!
+git -C "$TMP/repo" worktree add -q --detach "$TMP/elsewhere"
+touch -t "$OLD" "$TMP/repo/.git/worktrees/elsewhere/gitdir"
+mkdir -p "$WTS/not-a-worktree"
+sweep >/dev/null
+eq "uncommitted work is kept" "kept|wip" "$(kept dirty-1762000002)|$(cat "$WTS/dirty-1762000002/wip.txt")"
+eq "a worktree younger than an hour is kept" kept "$(kept young-1762000003)"
+eq "a worktree whose run is live is kept" kept "$(kept live-1762000004)"
+eq "a worktree whose run is dead is removed" removed "$(kept dead-1762000005)"
+eq "a worktree a process works in is kept" kept "$(kept busy-1762000006)"
+eq "a worktree outside worktrees/ is kept" 1 "$([ -d "$TMP/elsewhere" ] && echo 1)"
+eq "a plain directory under worktrees/ is left alone" kept "$(kept not-a-worktree)"
+kill "$busy" 2>/dev/null; wait "$busy" 2>/dev/null
+
+echo "== no worktrees dir"
+rm -rf "$WTS"
+eq "nothing to sweep exits 0" 0 "$(sweep)"
+
+echo
+echo "Passed: $PASS  Failed: $FAIL"
+[ "$FAIL" -eq 0 ]
