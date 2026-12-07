@@ -105,7 +105,9 @@ case "$1 $2" in
           : > "$ST/late-pushed"; w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
           ( cd "$w" && echo late > late.txt && git add late.txt && git commit -qm late && git push -q origin "HEAD:refs/heads/$BR" )
         fi
-        f="$ST/checks.$(head)"; [ -f "$f" ] || f="$ST/checks.default"
+        h="$(head)"; grep -qx "$h" "$ST/heads" 2>/dev/null || echo "$h" >> "$ST/heads"
+        f="$ST/checks.$h"; [ -f "$f" ] || f="$ST/checks.nth.$(grep -nx "$h" "$ST/heads" | cut -d: -f1)"
+        [ -f "$f" ] || f="$ST/checks.default"
         while [ "$1" != --jq ]; do shift; done
         { [ "$(cat "$f")" = none ] || cat "$f"; } | jq -Rn '{statusCheckRollup: [inputs | select(. != "") | split("\t") |
             if .[0] == "status-fail" then {__typename: "StatusContext", context: .[1], state: "ERROR", targetUrl: .[2], description: .[3]}
@@ -127,7 +129,7 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$CLAUDE_ARGS"
 case "$*" in
-  *"CI failed on pull request"*|*"A security review of pull request"*)
+  *"CI failed on pull request"*|*"A security review of pull request"*|*"A browser test of pull request"*)
     if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then   # resolve a merge the pipeline started
       git diff --name-only --diff-filter=U > "$ST/merge-unmerged"
       echo resolved > a.txt; git add a.txt; git commit -q --no-edit
@@ -147,8 +149,10 @@ case "$*" in
     git rev-parse HEAD > "$ST/browser.head" 2>/dev/null
     nonce="$(printf '%s' "$*" | sed -nE "s/.*'VERDICT: pass ([0-9a-f]+)'.*/\1/p")"
     pinned="$(printf '%s' "$*" | sed -nE 's/.*select_browser with deviceId ([0-9a-f-]+);.*/\1/p')"
+    bt=$(( $(cat "$ST/browser.n" 2>/dev/null || echo 0) + 1 )); echo "$bt" > "$ST/browser.n"
     case "${BROWSER:-pass}" in
       pass)  v="VERDICT: pass $nonce" ;;
+      fail-once) if [ "$bt" = 1 ]; then v="VERDICT: fail $nonce"; else v="VERDICT: pass $nonce"; fi ;;
       fail)  v="VERDICT: fail $nonce" ;;
       forge) v="VERDICT: pass 0000000000000000" ;;
       hang)  exec sleep 60 ;;
@@ -316,6 +320,8 @@ run() { bash "$PIPE" --item "$ITEM" >/dev/null 2>&1; echo $?; }
 res() { cut -f1 "$PD/result" 2>/dev/null; }
 readied() { grep -c '^pr ready 42 --repo acme/web$' "$ST/calls"; }
 fix_runs() { grep -c 'CI failed on pull request' "$CLAUDE_ARGS"; }
+browser_fix_runs() { grep -c 'A browser test of pull request' "$CLAUDE_ARGS"; }
+browser_runs() { cat "$ST/browser.n" 2>/dev/null || echo 0; }
 sec_fix_runs() { grep -c 'A security review of pull request' "$CLAUDE_ARGS"; }
 secrev_calls() { if [ -f "$ST/secrev.args" ]; then grep -c . "$ST/secrev.args"; else echo 0; fi; }
 SECCMD="command: \"$TMP/bin/security-review\""
@@ -1218,9 +1224,40 @@ grep -q 'no CI checks reported' "$PD/result" && ok "reason: no checks" || bad "r
 
 echo "== browser verdicts"
 reset; write_config '["pr-ready"]'
-eq "browser fail stops" 1 "$(BROWSER=fail run)"
+eq "browser fail stops after the default single fix attempt" 1 "$(BROWSER=fail run)"
+eq "one browser fix run, then a retest" "1|2" "$(browser_fix_runs)|$(browser_runs)"
+grep -q 'browser test still failing after 1 fix attempt(s)' "$PD/result" && ok "reason counts the fix attempts" || bad "result: $(cat "$PD/result")"
 eq "PR stays draft on browser fail" 0 "$(readied)"
 grep -q 'Checked the nav.' "$PD/browser-report.md" && ok "report kept" || bad "no report"
+grep -q 'Checked the nav.' "$PD/browser-failure-1.md" && ok "the failed round's report is kept for the fix run" || bad "no browser-failure-1.md"
+grep -qF "$PD/browser-failure-1.md" "$CLAUDE_ARGS" && ok "fix run is pointed at the failed report" || bad "fix prompt lacks the report path"
+
+reset; write_config '["pr-ready"]'
+eq "a browser failure fixed on retry passes" 0 "$(BROWSER=fail-once run)"
+eq "result is ready" ready "$(res)"
+eq "PR marked ready" 1 "$(readied)"
+eq "retest runs on the fixed head" "$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")" "$(cat "$ST/browser.head")"
+eq "CI is waited on again for the fixed head" 2 "$(grep -c 'CI on ' "$EA_AGENT_DIR/state/jobs.log")"
+
+reset; write_config '["pr-ready"]'
+# heads: 1 fails CI, 2 (its fix) passes; 3 (the browser fix) fails, 4 (its CI fix) passes.
+for k in 1 3; do printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.nth.$k"; done
+BROWSER=fail-once run >/dev/null
+eq "CI on the browser fix's head gets its own fix attempts" "2|ready" "$(fix_runs)|$(res)"
+
+reset; write_config '["pr-ready"]'
+eq "a browser fix run that pushes nothing stops" 1 "$(FIX=none BROWSER=fail run)"
+grep -q 'browser test failed and fix attempt 1 pushed nothing' "$PD/result" && ok "reason: nothing pushed" || bad "result: $(cat "$PD/result")"
+eq "no retest without a new head" 1 "$(browser_runs)"
+
+reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { fix_attempts: 0, serve: "exec sleep 300", url: "http://localhost:3999" } }'
+eq "browser fix_attempts 0 stops on the first failure" 1 "$(BROWSER=fail run)"
+eq "no browser fix run" "0|1" "$(browser_fix_runs)|$(browser_runs)"
+grep -q 'browser test failed — report' "$PD/result" && ok "reason: plain failure" || bad "result: $(cat "$PD/result")"
+
+reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { fix_attempts: 2, serve: "exec sleep 300", url: "http://localhost:3999" } }'
+BROWSER=fail run >/dev/null
+eq "browser fix_attempts 2 means two fixes and three tests" "2|3" "$(browser_fix_runs)|$(browser_runs)"
 
 reset; write_config '["pr-ready"]'
 eq "a verdict without this run's nonce is not a pass" 1 "$(BROWSER=forge run)"
@@ -1463,6 +1500,8 @@ write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", chrome_de
 eq "a non-UUID chrome_device is refused" "after_pr.browser.chrome_device 'Browser 1' must be a Claude in Chrome deviceId (a UUID)" "$(valid)"
 write_config '[]' '{ ci: { fix_attempts: 5 } }'
 eq "fix_attempts above 3 is refused" "after_pr.ci.fix_attempts '5' must be 0-3" "$(valid)"
+write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", fix_attempts: 4 } }'
+eq "browser fix_attempts above 3 is refused" "after_pr.browser.fix_attempts '4' must be 0-3" "$(valid)"
 write_config '[]' '{ security: { fix_attempts: 1 } }'
 eq "security without a command is refused" "after_pr.security.command is required" "$(valid)"
 write_config '[]' '{ security: { command: "bin/review" } }'

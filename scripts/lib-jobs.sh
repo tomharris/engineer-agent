@@ -284,7 +284,7 @@ jobs_validate_after_pr() {
   [ -n "$(_ar_children "$p")" ] || return 0
   _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce" "after_pr" || return 1
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
-  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout" "after_pr.browser" || return 1
+  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts" "after_pr.browser" || return 1
   _ar_check_keys "$p.security" "command fix_attempts review_last_fix timeout" "after_pr.security" || return 1
   _ar_check_keys "$p.qa" "document server auth unit repl script instructions" "after_pr.qa" || return 1
   _ar_check_keys "$p.qa.server" "setup serve url ready_timeout setup_timeout insecure lock lock_timeout" "after_pr.qa.server" || return 1
@@ -305,6 +305,8 @@ jobs_validate_after_pr() {
   done
   v="$(_arc "$p.ci.fix_attempts")"
   [ -z "$v" ] || [[ "$v" =~ ^[0-3]$ ]] || { echo "after_pr.ci.fix_attempts '${v}' must be 0-3"; return 1; }
+  v="$(_arc "$p.browser.fix_attempts")"
+  [ -z "$v" ] || [[ "$v" =~ ^[0-3]$ ]] || { echo "after_pr.browser.fix_attempts '${v}' must be 0-3"; return 1; }
   v="$(_arc "$p.mark_ready")"
   _ar_bool "$v" || { echo "after_pr.mark_ready '${v}' must be true or false"; return 1; }
   if [ -n "$(_ar_children "$p.security")" ]; then
