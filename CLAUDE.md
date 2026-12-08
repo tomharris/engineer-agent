@@ -5,7 +5,8 @@
 engineer-agent — a Claude Code plugin that automates senior-engineer tasks behind an approval gate.
 It drafts PR reviews, Slack answers, ticket implementations, doc reviews and standups; a human
 approves via `/engineer-agent review-queue` or remotely via ntfy before anything is posted.
-`/engineer-agent uat-plan` is outside the queue (read-only, writes `uat-plans/`).
+`/engineer-agent uat-plan` is outside the queue (read-only, writes `uat-plans/`), and so is the
+interactive `/engineer-agent vet-feedback` (fixes and replies to review comments on your own PR).
 
 This repo IS the plugin. Dev: `claude --plugin-dir /path/to/engineer-agent`.
 
@@ -48,7 +49,9 @@ docs/architecture/          detailed design rationale (read before changing that
   verbs live behind the gate. New source ⇒ add its read verbs (and read-only preflights) only.
 - **`execute-item` is the single definition of approval** for both `review-queue` and remote
   `execute`. Exceptions: `qa-test-plan` is interactive-only; remote `ticket-investigation` runs the
-  listener's confined read-only investigation. `ticket` is NOT an exception.
+  listener's confined read-only investigation. `ticket` is NOT an exception. `vet-feedback` is
+  outside the queue: it pushes and replies only in-session after the user confirms, so it never
+  joins the queue, a job, the listener or `lib-poll-allowlist.sh`.
 - **Sandbox shape is decided in bash before `claude` starts** (worktree, allowlist, budget, env).
   Never `Bash(*)`, `Bash(git *)`, `Bash(gh *)`, or `bypassPermissions` in confined runs. Pushes go
   only through `scripts/confined-push.sh`, which also refuses stray local files the branch adds;
