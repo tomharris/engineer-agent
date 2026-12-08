@@ -17,6 +17,8 @@ ea_runtime_ref()    { _ea_runtime check; }
 ea_runtime_redact() { _ea_runtime redact; }
 _ea_runtime() {
   awk -v mode="$1" -v a="${EA_AGENT_DIR:-}" -v p="${PLUGIN_ROOT:-}" '
+    # Trailing , . : ! ? end the sentence, not the path.
+    function keep(str, n) { while (n > 0 && substr(str, n, 1) ~ /[,.:!?]/) n--; return n }
     BEGIN {
       M = "[engineer-agent path removed]"; T = "[^[:space:]\"\047`()<>|;]*"
       n = 0; if (length(a) > 1) lit[++n] = a; if (length(p) > 1) lit[++n] = p
@@ -32,7 +34,7 @@ _ea_runtime() {
         out = ""
         while ((i = index(s, lit[k])) > 0) {
           out = out substr(s, 1, i - 1) M; s = substr(s, i + length(lit[k])); hit = 1
-          match(s, "^" T); s = substr(s, RLENGTH + 1)
+          match(s, "^" T); s = substr(s, keep(s, RLENGTH) + 1)
         }
         s = out s
       }
@@ -41,7 +43,7 @@ _ea_runtime() {
         while (match(s, re[k])) {
           t = substr(s, RSTART, RLENGTH); lead = ""
           if (k == 4 && substr(t, 1, 9) != "adapters/") lead = substr(t, 1, 1)
-          out = out substr(s, 1, RSTART - 1) lead M; s = substr(s, RSTART + RLENGTH); hit = 1
+          out = out substr(s, 1, RSTART - 1) lead M; s = substr(s, RSTART + keep(t, RLENGTH)); hit = 1
         }
         s = out s
       }
