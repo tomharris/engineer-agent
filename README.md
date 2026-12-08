@@ -472,7 +472,7 @@ Generate a QA test plan for a feature branch.
 
 Cross-references ticket acceptance criteria, PR testing notes, and branch code changes to produce a hybrid test plan: a curl script for API changes, unit tests in the project's framework (run with `qa.test_command`, e.g. `uv run pytest -q`) for service/model/library changes, REPL scripts (piped to `qa.repl_command`) for behavior that needs the app's runtime, for a public API used the way a consumer would, and for consumer repos (another configured project, run in a worktree with the dependency redirected to the branch), plus a manual checklist for items requiring human judgment. Unit and REPL tests run in a worktree of the branch; curl checks run when the app is reachable at `qa.base_url`. It **runs the generated tests and fixes failing ones in place** — correcting test defects (wrong path, bad expected status, malformed request) while leaving genuine code-bug failures intact and surfacing them as findings (it never rewrites an expectation just to go green). If the app is unreachable, it keeps the generated script and reports that tests weren't executed. Approve via `/engineer-agent review-queue qa`. On completion, if `qa.document_to: slite` is configured, the full plan — manual checklist, the inlined `qa-test.sh` script, and the execution results — is published to Slite as a single note (under `qa.document_parent`, or your private personal channel when unset). Leave `document_to` empty to disable.
 
-### `/engineer-agent uat-plan <ticket-or-issue> [more refs...] [--project <slug>]`
+### `/engineer-agent uat-plan <ticket-or-issue> [more refs...] [--project <slug>] [--audit <artifact> [--compare <artifact>]]`
 
 Generate a User Acceptance Testing checklist from a list of issues/tickets.
 
@@ -482,9 +482,13 @@ Generate a User Acceptance Testing checklist from a list of issues/tickets.
 /engineer-agent uat-plan https://github.com/org/repo/issues/42
 /engineer-agent uat-plan org/repo#42 #43 ENG-9            # mixed GitHub + Jira
 /engineer-agent uat-plan EPIC-1                           # Jira epic → expands to all descendants
+/engineer-agent uat-plan EPIC-1 --audit https://github.com/org/repo/pull/88   # audit a QA kit's AC coverage
+/engineer-agent uat-plan EPIC-1 --audit ./qa --compare https://org.slite.com/p/note/abc  # cross-check two kits
 ```
 
 Accepts a list of GitHub issues and/or Jira tickets (mixing trackers is allowed). A Jira parent (epic/story) is expanded to all its descendants, which replace the parent as the testable units. Working purely from ticket text — title, description, acceptance criteria — it derives concrete user-facing tests, clusters them into inferred feature areas, and emits a single markdown checklist table (`☐ | Feature Area | Test | Expected Result | Source`). Unlike `qa`, this is multi-ticket, code-agnostic, and bypasses the review queue: the table is printed to the terminal and saved under `~/.local/share/engineer-agent/uat-plans/`.
+
+`--audit <artifact>` checks an existing QA kit (GitHub PR URL, Slite doc, or local path) instead of generating one. After expansion, `scripts/uat-audit-scope.sh` drops cancelled/won't-do tickets and non-build ones (the ticket-kind ladder: spikes, decisions) and lists each exclusion with its reason. ACs are extracted from each ticket's description **and comments**, numbered `KEY-ACn`, and mapped to the kit's checks (its runbook and the scripts it runs, read at the PR head). Each AC is classified `covered`, `partial`, `unit-only` (exercised only by a configured project's own tests), `not-testable` at the kit's level (with why), or `missing`. Above 6 tickets the mapping fans out to parallel read-only `uat-auditor` subagents. `--compare <artifact>` maps a second kit and lists every disagreement with a verdict. The report is saved as `uat-plans/{timestamp}-uat-audit-{first-ref}.md`; nothing else is written.
 
 ### `/engineer-agent vet-feedback [pr-url-or-number] [--project <slug>]`
 
@@ -1330,6 +1334,7 @@ scripts/
   poll-github-prs.sh           Deterministic GitHub PR collector
   queue-status.sh              Queue counts / per-source last-checked / job health
   queue-list.sh                Sorted review-queue table
+  uat-audit-scope.sh           Which expanded tickets uat-plan --audit audits (drops cancelled / non-build)
   draft-lint.sh                Flags AI-writing tells in a draft's postable text (review-queue)
   pr-feedback.sh               Lists a PR's open reviewer comments (vet-feedback; read-only)
   queue-dedup-check.sh         Asserts (and with --heal, resolves) the one-item-per-(type, source_id) invariant
@@ -1357,6 +1362,7 @@ skills/
   execute-item/SKILL.md        Shared approve/reject action logic (terminal + remote)
 agents/
   adversarial-reviewer.md      Read-only challenger used by every review
+  uat-auditor.md               Read-only AC-to-check mapper for uat-plan --audit
 references/
   adversarial-review.md        When reviews dispatch it and how challenges are resolved
   routing-ladder.md            Shared ticket→project routing logic (collectors, jobs-draft, add-ticket)

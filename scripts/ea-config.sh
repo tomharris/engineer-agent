@@ -19,6 +19,8 @@
 #   ea-config.sh get <path>           a single scalar
 #   ea-config.sh list <path>          a list, one item per line
 #   ea-config.sh sources <slug>       "<source>\t<configured|skipped:<reason>>" per source
+#   ea-config.sh kind-list <key> [slug]  effective investigation list (jira_types, github_labels,
+#                                     title_keywords); agent-level when no slug
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -390,6 +392,13 @@ case "${1:-}" in
   get)      _get "${2:-}" ;;
   list)     _list "${2:-}" ;;
   sources)  [ -n "${2:-}" ] || { echo "ea-config.sh sources <slug>" >&2; exit 2; }; cmd_sources "$2" ;;
+  kind-list)
+    case "${2:-}" in
+      jira_types)     _effective_kind_list "${3:-}" jira_types     "$DEFAULT_JIRA_TYPES" ;;
+      github_labels)  _effective_kind_list "${3:-}" github_labels  "$DEFAULT_GITHUB_LABELS" ;;
+      title_keywords) _effective_kind_list "${3:-}" title_keywords "$DEFAULT_TITLE_KEYWORDS" ;;
+      *) echo "ea-config.sh kind-list <jira_types|github_labels|title_keywords> [slug]" >&2; exit 2 ;;
+    esac ;;
   ""|-h|--help)
     sed -n '/^# Usage:/,/^set -uo/p' "$0" | sed 's/^# \{0,1\}//' | head -n -1 ;;
   *) echo "ea-config.sh: unknown command '$1'" >&2; exit 2 ;;

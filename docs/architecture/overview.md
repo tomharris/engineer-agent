@@ -4,7 +4,7 @@
 
 engineer-agent — A Claude Code plugin that automates senior software engineer tasks with an approval-gated workflow. The agent drafts PR reviews, Slack answers, ticket implementations, doc reviews, and standup updates. The human reviews and approves via `/engineer-agent review-queue` before anything is posted externally — or, with ntfy configured, approves remotely from a phone (see "Notifications & Remote Approval").
 
-A few commands sit outside the approval queue because they produce read-only planning artifacts rather than external posts. `/engineer-agent uat-plan <refs...>` is one: it turns a list of GitHub issues / Jira tickets (expanding any Jira parent into its descendants) into a User Acceptance Testing checklist — a markdown table of user-facing tests with expected results, grouped by feature area — then prints it and saves a copy under `~/.local/share/engineer-agent/uat-plans/`. It works from ticket text only (no repo or queue involvement).
+A few commands sit outside the approval queue because they produce read-only planning artifacts rather than external posts. `/engineer-agent uat-plan <refs...>` is one: it turns a list of GitHub issues / Jira tickets (expanding any Jira parent into its descendants) into a User Acceptance Testing checklist — a markdown table of user-facing tests with expected results, grouped by feature area — then prints it and saves a copy under `~/.local/share/engineer-agent/uat-plans/`. It works from ticket text only (no repo or queue involvement). With `--audit <artifact>` it instead audits an existing QA kit (PR, Slite doc or local path, optionally `--compare`d with a second kit): each AC of each build ticket, from descriptions and comments, is classified covered / partial / unit-only / not-testable / missing against the kit's checks. Scope (cancelled and spike/decision tickets out) is decided by `scripts/uat-audit-scope.sh` over the ticket-kind ladder, and the mapping can fan out to `uat-auditor` subagents, which are read-only by their `tools` list. Its only writes are the report and a scratch work directory, both under `uat-plans/`.
 
 `/engineer-agent vet-feedback [pr]` is the other kind of out-of-queue command: an interactive loop
 over review feedback on the user's own PR. `scripts/pr-feedback.sh` (read-only, jq-free) lists the
@@ -34,7 +34,8 @@ This repo IS the plugin.
 ```
 .claude-plugin/plugin.json    — Plugin manifest
 commands/                      — Slash commands (/engineer-agent <command>)
-agents/                        — Subagents (adversarial-reviewer: the challenge pass in every review)
+agents/                        — Subagents (adversarial-reviewer: the challenge pass in every review;
+                                 uat-auditor: AC coverage mapping for uat-plan --audit)
 skills/                        — Auto-invoked skills by task type
 references/                    — Shared procedural docs skills Read at runtime (routing-ladder.md,
                                  ticket-kind.md, queue-reconciliation.md,
@@ -85,7 +86,7 @@ of truth for this location — source it rather than hardcoding the path.
 │   ├── drafts/                — Items with drafted responses
 │   ├── completed/             — Approved and posted
 │   └── rejected/              — Rejected with reason
-├── uat-plans/                 — Saved UAT checklists from /engineer-agent uat-plan (not part of the queue)
+├── uat-plans/                 — Saved UAT checklists and --audit reports from /engineer-agent uat-plan (not part of the queue)
 ├── investigations/            — Archived findings docs from ticket-investigation items (not part of the queue)
 └── state/
     ├── claude-bin.path        — Resolved `claude` executable the last unattended run used (macOS TCC preflight)
