@@ -90,20 +90,49 @@ _cwd_inside() {
   fi
 }
 
-# agent_worktree_idle <wt> [own-inflight] — true when <wt> is an engineer-agent worktree nothing is
-# using: under worktrees/, no uncommitted or untracked work, no live inflight marker for its item
-# (other than <own-inflight>), and no process working in it. Removing such a worktree loses nothing:
-# its branch and commits stay in the repo. Run worktrees are named <item-id>[-pr]-<epoch>.
+# repo_common_dir <project_path> — the project's shared .git directory, absolute.
+repo_common_dir() {
+  local c; c="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 1
+  ( cd "$1" && cd "$c" && pwd -P )
+}
+
+# worktree_admin <common> <wt> — the admin dir (<common>/worktrees/<name>) registered for <wt>, an
+# absolute, resolved path. Read from the project's own records, never from <wt>/.git, which a model
+# run can rewrite.
+worktree_admin() {
+  local a g
+  for a in "$1"/worktrees/*; do
+    g="$(cat "$a/gitdir" 2>/dev/null)" || continue
+    [ "$(cd "$(dirname "$g")" 2>/dev/null && pwd -P)" = "$2" ] && { echo "$a"; return 0; }
+  done
+  return 1
+}
+
+# remove_agent_worktree <common> <wt> — delete <wt> and drop its registration. rm, not
+# `git worktree remove`, which reads the worktree's own .git.
+remove_agent_worktree() {
+  rm -rf "$2" && git --git-dir="$1" worktree prune >>"${LOG_FILE:-/dev/null}" 2>&1
+}
+
+# agent_worktree_idle <wt> <common> [own-inflight] — true when <wt> is a worktree of the repo whose
+# shared .git is <common>, under worktrees/, that nothing is using: no uncommitted or untracked
+# work, no live inflight marker for its item (other than <own-inflight>), and no process working in
+# it. Removing it loses nothing: its branch and commits stay in the repo. Run worktrees are named
+# <item-id>[-pr]-<epoch>.
 agent_worktree_idle() {
-  local root wt st id f pid
+  local root wt st id f pid admin
   root="$(cd "${EA_AGENT_DIR}/worktrees" 2>/dev/null && pwd -P)" || return 1
   wt="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
   case "$wt" in "$root"/?*) ;; *) return 1 ;; esac
-  st="$(git -C "$wt" status --porcelain 2>/dev/null)" || return 1
+  admin="$(worktree_admin "$2" "$wt")" || return 1
+  # An explicit --git-dir, so a rewritten <wt>/.git is never read. No submodules: git would run
+  # status inside each one, through its own model-writable .git and that repo's config (filters).
+  st="$(git --git-dir="$admin" --work-tree="$wt" -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+          status --porcelain --ignore-submodules=all 2>/dev/null)" || return 1
   [ -z "$st" ] || return 1
   id="$(basename "$wt" | sed -E 's/-[0-9]+$//; s/-pr$//')"
   for f in "${INFLIGHT_DIR}/${id}.md" "${INFLIGHT_DIR}/${id}.pipeline"; do
-    [ -f "$f" ] && [ "$(basename "$f")" != "${2:-}" ] || continue
+    [ -f "$f" ] && [ "$(basename "$f")" != "${3:-}" ] || continue
     IFS="	" read -r pid _ < "$f"
     ! kill -0 "$pid" 2>/dev/null || return 1
   done
