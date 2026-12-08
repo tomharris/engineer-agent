@@ -415,7 +415,7 @@ handle_line() {
   # frontmatter can at worst pick among THREE fixed constants, never inflate spend past
   # TICKET_BUDGET_USD. The comparisons are exact (case globs, not prefixes), so a near-miss
   # type like `ticket-plan` correctly gets the default.
-  local item_type budget
+  local item_type budget ap_rc=0
   item_type="$(grep -m1 '^type:' "${AGENT_DIR}/queue/drafts/${item}" 2>/dev/null \
     | sed 's/^type:[[:space:]]*//; s/["'\'' ]//g')"
   case "$item_type" in
@@ -457,7 +457,7 @@ handle_line() {
     # An item the implement-next job picked (per the bash-owned ledger, never frontmatter) is
     # claimed in Jira first; this tap is the human Approve that authorizes the claim.
     if autopilot_lookup "$item" >/dev/null; then
-      autopilot_implement "$item" "$budget" --approved || true
+      autopilot_implement "$item" "$budget" --approved; ap_rc=$?
     else
       run_ticket_implementation "$item" "$budget" || true
     fi
@@ -471,7 +471,11 @@ handle_line() {
   # regardless of whether execute-item actually performed the action). execute-item moves
   # the file out of drafts/ on success and leaves it on failure, so its location is the
   # authoritative done/failed signal.
-  if [ ! -e "${AGENT_DIR}/queue/drafts/${item}" ]; then
+  # A failed autopilot run deletes its draft along with the claim, so its rc decides.
+  if [ "$ap_rc" = 1 ]; then
+    log "WARN: approve ${item} did not complete; claim rolled back. See log above."
+    push_ack urgent "⚠️ Failed: approve ${item} — claim rolled back"
+  elif [ ! -e "${AGENT_DIR}/queue/drafts/${item}" ]; then
     log "done: ${decision} ${item}"
     push_ack normal "✅ Done: ${decision} ${item}"
   else

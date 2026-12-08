@@ -957,7 +957,7 @@ Jira `implement-next` picks the next ticket by its `rules` and implements it. Dr
 4. Otherwise claims it, implements it in the same confined worktree an approved ticket uses (it
    needs `exec.allowed_commands`), and opens a draft PR. An unattended run cannot read issue or PR
    text through `gh` and skips the QA follow-on; it pushes only through `scripts/confined-push.sh`. On failure the claim is rolled back and the
-   item stays in `drafts/` until you act on it.
+   draft is deleted, so a later pick starts fresh; if the rollback itself fails, the draft stays.
 5. If the run finds the ticket's code lives in another project that has its own `implement-next`
    job for the same tracker, it hands the ticket off: the same item is re-run once in that
    project's worktree and sandbox, and that job's `after_pr` follows. The claim stays with the
@@ -1183,8 +1183,8 @@ since the stop, you get one urgent push with the command to run the pipeline you
 Claiming a ticket (assign to you, transition by status name) needs either a human Approve or
 `jira-claim` in `agent.autonomy.auto_execute`. The ticket is re-read before and after the assignment,
 and the run backs off if someone else got there first. On a failed implementation, `on_fail` undoes only
-what the run itself changed, and only if nobody has changed it since. If that rollback fails, you get
-an urgent push.
+what the run itself changed, and only if nobody has changed it since. A successful rollback also deletes the
+draft; if the rollback fails, you get an urgent push and the draft stays.
 
 How it behaves:
 
