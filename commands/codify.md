@@ -27,8 +27,9 @@ Read `~/.local/share/engineer-agent/engineer.yaml`. If missing, tell the user to
 ### 2. Generate Candidates
 
 Follow the `codify-learnings` skill behavior: scan the queue since the cutoff, cluster
-recurring signals into candidate learnings, and draft each as a `codify-candidate` queue item
-in `~/.local/share/engineer-agent/queue/drafts/`.
+recurring signals into candidate learnings, run the review-miss pass over human review feedback
+on pipeline-produced PRs, and draft each as a `codify-candidate` queue item in
+`~/.local/share/engineer-agent/queue/drafts/`.
 
 ### 3. Report
 

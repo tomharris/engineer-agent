@@ -302,6 +302,13 @@ reader will otherwise "fix" back:
   reviews the PR can see why the run did what it did without reading `jobs.log`. Rows are bash
   facts, never the model's account; text from outside bash (check names, stop reasons) goes through
   `_neutral`, because `codify` runs read completed items. Append-only: a resumed run adds rows.
+- **`codify`'s review-miss pass reads these records** (`scripts/review-misses.sh`, read verbs
+  only). A pipeline PR is a ledger row with a recorded `branch`, never frontmatter. The handoff
+  is the first `result` row in `decisions.tsv`, or the PR's creation if there is none. Commits
+  whose sha is in `decisions.tsv` are the pipeline's own fixes and are dropped. The gh user's own
+  reviews and comments are dropped too, because the pipeline posts as that user. The gh user's
+  commits are kept: a fix you push after review is the signal. If the gh user can't be read, the
+  collector exits 3 rather than mistaking pipeline posts for reviewer findings.
 - **A stop leaves the claim.** Unlike a failed implementation, the PR exists, so `on_fail` does not
   apply.
 - **A stop resumes on new commits.** A stop after the run has started writes two files under
