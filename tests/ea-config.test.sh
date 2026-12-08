@@ -178,6 +178,36 @@ for key in jira_types github_labels title_keywords; do
   eq "example matches script: $key" "$want" "$have"
 done
 
+echo "== jobs: default window and pr-watch keys reach the dump =="
+W="$TMP/window-agent"; mkdir -p "$W"
+cat > "$W/engineer.yaml" <<'YAML'
+agent:
+  jobs:
+    default_window:
+      hours: "8-18"
+      days: [mon, fri]
+      hour: "typo"
+projects:
+  web:
+    path: "/tmp/web"
+    jobs:
+      - id: prs
+        integration: github
+        action: pr-watch
+        every: 10m
+        window: always
+        stuck_after: 2h
+        ignore_authors: [ci-user]
+YAML
+wd="$(EA_AGENT_DIR="$W" bash "$EA" dump)"
+eq "default_window copied verbatim, unknown keys included" \
+  "agent.jobs.default_window{} agent.jobs.default_window.hours=8-18 agent.jobs.default_window.days[]=mon agent.jobs.default_window.days[]=fri agent.jobs.default_window.hour=typo" \
+  "$(printf '%s\n' "$wd" | grep '^agent\.jobs\.' | paste -sd' ' -)"
+eq "a job's window" "always" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.0.window"{print $2}')"
+eq "pr-watch is a supported pair" "1" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.0.supported"{print $2}')"
+eq "stuck_after" "2h" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.0.stuck_after"{print $2}')"
+eq "ignore_authors" "ci-user" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.0.ignore_authors[]"{print $2}')"
+
 echo "== dump cache: reused while its inputs are unchanged, rebuilt when any changes"
 C="$TMP/cache-agent"; mkdir -p "$C/state/jobs"
 cat > "$C/engineer.yaml" <<'YAML'

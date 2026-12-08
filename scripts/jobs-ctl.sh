@@ -38,7 +38,7 @@ pause_note() {
 fmt_epoch() { [ -n "$1" ] && _jobs_local "$1" '%Y-%m-%d %H:%M' || printf -- '-'; }
 
 cmd_list() {
-  local rows slug idx id integ action every hours days watch sup budget pause key state next last rstat
+  local rows slug idx id integ action every hours days watch sup budget pause key state next last rstat wsrc
   rows="$(jobs_enumerate)"
   [ -n "$rows" ] || { echo "No scheduled jobs configured."; return 0; }
   printf '%-32s %-16s %-6s %-12s %-26s %s\n' JOB KIND EVERY STATE "LAST RUN" "NEXT DUE"
@@ -58,13 +58,17 @@ cmd_list() {
     if [ "$state" = idle ] || [ "$state" = running ]; then
       next="$(fmt_epoch "$(( ${last:-$(jobs_now)} + $(jobs_duration_seconds "$every") ))")"
       [ -n "$last" ] || next="next tick"
-      [ -z "$hours$days" ] || next="${next} (window ${hours:-any}h ${days:-any day})"
     else
       next="-"
     fi
     printf '%-32s %-16s %-6s %-12s %-26s %s\n' "$key" "${integ}:${action}" "$every" "$state" \
       "$(fmt_epoch "$last")${rstat:+ ($rstat)}" "$next"
     [ "$state" = invalid ] && printf '    invalid: %s\n' "$reason"
+    wsrc="$(jobs_window_source "$slug" "$idx")"
+    case "$wsrc" in
+      always) printf '    window: always (job)\n' ;;
+      job|default) printf '    window: %s %s (%s)\n' "${hours:+${hours}h}" "${days:-every day}" "$wsrc" | sed 's/:  /: /' ;;
+    esac
     [ "$state" = paused ] && printf '    %s\n' "$(pause_note "$key" "$(job_auto_resume_hours "$slug" "$idx")")"
     if [ "$state" != invalid ] && [ "$action" = watch ] && ! reason="$(jobs_watch_preflight "$integ")"; then
       printf '    unavailable: %s\n' "$reason"

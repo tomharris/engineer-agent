@@ -11,6 +11,14 @@ agent:
   standup_channel: "C98765432"
   digest_channel: "C98765432"
 
+  # Default run window for every scheduled job without its own hours/days (machine-local time,
+  # same format as a job's). A job's own hours/days replace it whole; `window: always` on a job
+  # opts out and runs around the clock. Absent = jobs without a window run around the clock.
+  # jobs:
+  #   default_window:
+  #     hours: "8-18"
+  #     days: [mon, tue, wed, thu, fri]
+
   # Which tickets deliver a DOCUMENT instead of code. A Spike/Decision/research-shaped ticket gets a
   # `## Findings` comment posted on the ticket plus a local archive under
   # ~/.local/share/engineer-agent/investigations/ — no branch, no PR, no QA. Everything else is code
@@ -381,7 +389,9 @@ projects:
     #     every: 5m                      # 30s | 5m | 2h | 1d; minimum 1m
     #     hours: "8-18"                  # optional; machine-local hours, start inclusive, end exclusive
     #     days: [mon, tue, wed, thu, fri]  # optional
-    #     watch: [channels]              # any of: channels, mentions (needs agent.slack.user_id),
+    #                                    # no hours/days => agent.jobs.default_window, if set;
+    #                                    # `window: always` ignores the default (runs 24/7)
+    #     watch: [channels]            # any of: channels, mentions (needs agent.slack.user_id),
     #                                    #   my-threads (threads you answered via engineer-agent)
     #     thread_ttl: 7d                 # my-threads: stop watching a thread this long after you answered
     #     budget_usd: 2.00               # optional; cap for the drafting run (default 2.00)
@@ -396,6 +406,16 @@ projects:
     #     integration: github
     #     action: watch
     #     every: 10m
+    #
+    #   # Opt-in, read-only: pushes once when a PR an implement-next job opened starts failing CI,
+    #   # has a check stuck past stuck_after, or gets a new review/comment from a person (not a
+    #   # bot, not you). Stops watching a PR once it is merged or closed. Needs github.repos.
+    #   - id: pr-watch
+    #     integration: github
+    #     action: pr-watch
+    #     every: 10m
+    #     stuck_after: 1h                # default 1h
+    #     ignore_authors: [ci-bot-user]  # optional; human-typed accounts to treat as bots
     #
     #   # Reviews and QAs PRs requested in a channel ("CR/QA <PR url> <Jira url>"). Needs tiers
     #   # slack-react, slack-post, pr-comment, jira-comment, jira-transition, security-review.

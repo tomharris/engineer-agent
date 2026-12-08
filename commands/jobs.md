@@ -30,7 +30,9 @@ Print the output. **Do not recompute any of it.**
 
 - `list`: each job's kind, interval, state (`idle` / `running` / `paused` / `invalid`), last run with
   its receipt status, and next due time. An `invalid` job prints its reason; a job whose last receipt
-  is not `ok` prints its first error. Both are worth pointing out.
+  is not `ok` prints its first error. Both are worth pointing out. A `window:` line shows the
+  job's effective run window and where it comes from: `(job)` for its own `hours`/`days` or
+  `window: always`, `(default)` for `agent.jobs.default_window`. No line means no window.
 - `run`: runs the job now in the foreground, ignoring `every` and `hours`/`days` but not pause,
   validation or the lock, and prints the receipt. A `slack` / `watch` run may start a drafting model
   session if it finds anything. A `jira` / `implement-next` run may queue a ticket and, with both

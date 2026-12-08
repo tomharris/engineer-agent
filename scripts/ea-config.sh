@@ -117,7 +117,7 @@ _source_state() {
 # --- Scheduled jobs (scripts/jobs-tick.sh) -----------------------------------------------------
 # The (integration:action) pairs the dispatcher has a handler for. Single source of truth: jobs
 # naming anything else are reported unsupported and never run.
-JOBS_SUPPORTED="slack:watch github:watch github-issues:watch jira:watch slite:watch slack:cr-qa jira:implement-next github-issues:implement-next github-issues:address-feedback"
+JOBS_SUPPORTED="slack:watch github:watch github-issues:watch jira:watch slite:watch slack:cr-qa jira:implement-next github-issues:implement-next github-issues:address-feedback github:pr-watch"
 
 # _emit_jobs <slug> — shape only; semantic validation lives in lib-jobs.sh.
 # Keyed by index, not id: a duplicate or malformed id must still reach the validator to be reported.
@@ -135,12 +135,14 @@ _emit_jobs() {
     printf 'projects.%s.job.%s.action=%s\n'      "$slug" "$i" "$action"
     printf 'projects.%s.job.%s.every=%s\n'       "$slug" "$i" "$(_get "${p}.every")"
     printf 'projects.%s.job.%s.hours=%s\n'       "$slug" "$i" "$(_get "${p}.hours")"
+    printf 'projects.%s.job.%s.window=%s\n'      "$slug" "$i" "$(_get "${p}.window")"
     printf 'projects.%s.job.%s.budget_usd=%s\n'  "$slug" "$i" "$(_get "${p}.budget_usd")"
     printf 'projects.%s.job.%s.pause_after_failures=%s\n' "$slug" "$i" "$(_get "${p}.guards.pause_after_failures")"
     printf 'projects.%s.job.%s.auto_resume_after_hours=%s\n' "$slug" "$i" "$(_get "${p}.guards.auto_resume_after_hours")"
     printf 'projects.%s.job.%s.max_in_flight=%s\n' "$slug" "$i" "$(_get "${p}.guards.max_in_flight")"
     printf 'projects.%s.job.%s.daily_cap=%s\n'     "$slug" "$i" "$(_get "${p}.guards.daily_cap")"
     printf 'projects.%s.job.%s.thread_ttl=%s\n'    "$slug" "$i" "$(_get "${p}.thread_ttl")"
+    printf 'projects.%s.job.%s.stuck_after=%s\n'   "$slug" "$i" "$(_get "${p}.stuck_after")"
     _emit_subtree "$slug" "$i" board
     _emit_subtree "$slug" "$i" after_pr
     printf 'projects.%s.job.%s.channel=%s\n'        "$slug" "$i" "$(_get "${p}.channel")"
@@ -159,6 +161,7 @@ _emit_jobs() {
     _emit_list "projects.${slug}.job.${i}.watch" "${p}.watch"
     _emit_list "projects.${slug}.job.${i}.trusted_authors" "${p}.trusted_authors"
     _emit_list "projects.${slug}.job.${i}.trusted_slack_users" "${p}.trusted_slack_users"
+    _emit_list "projects.${slug}.job.${i}.ignore_authors" "${p}.ignore_authors"
     _emit_rules "$slug" "$i"
     i=$((i+1))
   done
@@ -222,6 +225,10 @@ _dump_uncached() {
     printf 'agent.slack.reactions.%s=%s\n' "$v" "$(_get "agent.slack.reactions.${v}")"
   done
   _emit_list agent.autonomy.auto_execute agent.autonomy.auto_execute
+  # Verbatim, so lib-jobs.sh can reject an unknown key (a mistyped `hour:` would otherwise leave
+  # every job without its own window running around the clock).
+  printf '%s\n' "$YAML_DUMP_CACHE" | awk -v p="agent.jobs.default_window" '
+    index($0, p) == 1 && substr($0, length(p) + 1, 1) ~ /^[.{]$/'
 
   # --- Jira / Slite REST access (scripts/poll-jira.sh, scripts/poll-slite.sh) ----------------
   # POINTERS ONLY, never the credential itself. The token lives in the Keychain, a 0600 file, or an

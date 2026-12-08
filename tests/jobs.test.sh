@@ -162,6 +162,83 @@ eq "Monday is not in sat,sun"          out "$(w '' sat,sun "$T0")"
 eq "window follows TZ (10:00Z is 03:00 in Denver)" out "$(TZ=America/Denver w 9-17 '' "$T0")"
 
 # --------------------------------------------------------------------------------------------
+echo "== 3b. agent.jobs.default_window: applied, overridden per job, opted out with window: always =="
+window_config() {  # window_config <default_window block lines> <extra job lines>
+  cat > "$CFG" <<YAML
+agent:
+  jobs:
+    default_window:
+${1}
+projects:
+  alpha:
+    path: "/tmp/alpha"
+    tracker: "none"
+    slack:
+      channels: ["C1"]
+    jobs:
+      - id: plain
+        integration: slack
+        action: watch
+        every: 5m
+      - id: own
+        integration: slack
+        action: watch
+        every: 5m
+        hours: "9-17"
+      - id: always
+        integration: slack
+        action: watch
+        every: 5m
+        window: always
+${2:-}
+YAML
+}
+enum() { ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"; jobs_enumerate ); }
+vjob() {  # vjob <id> — the job's validation reason, empty if valid
+  ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"; rows="$(jobs_enumerate)"
+    jobs_validate "$(awk -F'|' -v i="$1" '$3==i' <<< "$rows")" "$rows" )
+}
+reset_state; window_config '      hours: "12-13"
+      days: [mon, tue, wed, thu, fri]'
+eq "a job without a window gets the default" "alpha|0|plain|slack|watch|5m|12-13|mon,tue,wed,thu,fri||1||" \
+  "$(enum | awk -F'|' '$3=="plain"')"
+eq "a job's own hours replace the whole default (days included)" "alpha|1|own|slack|watch|5m|9-17|||1||" \
+  "$(enum | awk -F'|' '$3=="own"')"
+eq "window: always runs around the clock" "alpha|2|always|slack|watch|5m||||1||" \
+  "$(enum | awk -F'|' '$3=="always"')"
+tick
+eq "outside the default window the job does not run" 0 "$(calls alpha.plain)"
+eq "inside its own window the job runs" 1 "$(calls alpha.own)"
+eq "the opted-out job runs" 1 "$(calls alpha.always)"
+out="$(bash "$CTL" list)"
+has "list shows the default as the source" "window: 12-13h mon,tue,wed,thu,fri (default)" "$out"
+has "list shows the job's own window" "window: 9-17h every day (job)" "$out"
+has "list shows the opt-out" "window: always (job)" "$out"
+
+reset_state; window_config '      hours: "18-9"'
+has "a bad default invalidates the jobs that use it" "agent.jobs.default_window.hours '18-9' must be start-end" "$(vjob plain)"
+eq "a job with its own window ignores a bad default" "" "$(vjob own)"
+eq "an opted-out job ignores a bad default" "" "$(vjob always)"
+reset_state; window_config '      days: [monday]'
+has "a bad default day names the default" "agent.jobs.default_window.days entry 'monday'" "$(vjob plain)"
+reset_state; window_config '      hour: "9-17"'
+has "a mistyped default key is rejected, not ignored" "agent.jobs.default_window: unknown key 'hour'" "$(vjob plain)"
+reset_state; window_config '      hours: "9-17"' '      - id: odd
+        integration: slack
+        action: watch
+        every: 5m
+        window: weekdays
+      - id: both
+        integration: slack
+        action: watch
+        every: 5m
+        window: always
+        days: [mon]'
+has "window accepts only always" "window 'weekdays' must be 'always'" "$(vjob odd)"
+has "window: always plus hours/days is ambiguous" "window 'always' cannot be combined with hours/days" "$(vjob both)"
+reset_state
+
+# --------------------------------------------------------------------------------------------
 echo "== 4. due: first tick runs, then every N =="
 reset_state; base_config
 tick
