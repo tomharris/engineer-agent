@@ -1602,6 +1602,13 @@ run >/dev/null
 eq "a contract check that cannot be found stops without a fix run" \
   "stopped	contract check runner-validator could not run (exit 127)|0" "$(cat "$PD/result")|$(fix_runs)"
 
+reset; rm -f "$CCW"/*; echo LOCAL-SECRET > "$CCW/secret"; write_config '["pr-ready"]' "$CC_AFTER"
+printf 'fail\tcontract: evil\t%s\n' "$CCW/secret" > "$ST/checks.$(head_sha)"
+run >/dev/null
+grep -q LOCAL-SECRET "$PD/ci-failure.log" && bad "a remote check named 'contract: ...' read a local file into the fix log" \
+  || ok "a remote check named 'contract: ...' cannot read a local file into the fix log"
+grep -q 'cross-repo contract check' "$CLAUDE_ARGS" && bad "a remote check name added the contract note" || ok "a remote check name adds no contract note"
+
 reset; rm -f "$CCW"/*
 printf '%s\tweb.auto\tready\tENG-7\tjira\n' "$ITEM" > "$EA_AGENT_DIR/state/autopilot-items.tsv"
 AGENT_EXTRA="$JIRA_AGENT" PROJ_EXTRA="$QA_PROJ

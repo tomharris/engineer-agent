@@ -272,10 +272,12 @@ ci_logs() {
     fi
     printf '=== FAILED CHECK: %s (%s)%s\n' "$name" "$link" "${desc:+: $desc}" >> "$D/ci-failure.log"
   done < "$D/ci.fail"
-  awk -F'\t' '$2 ~ /^contract: /' "$D/ci.fail" | while IFS="	" read -r _ name link _; do
-    printf '\n=== OUTPUT of %s (last 200 lines; full output: %s)\n' "$name" "$link" >> "$D/ci-failure.log"
-    tail -n 200 "$link" >> "$D/ci-failure.log" 2>/dev/null
-  done
+  # Names from contract.fail only: ci.fail also holds remote check names and links.
+  while IFS= read -r name; do
+    [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || continue
+    printf '\n=== OUTPUT of contract: %s (last 200 lines; full output: %s)\n' "$name" "$D/contract/${name}.out" >> "$D/ci-failure.log"
+    tail -n 200 "$D/contract/${name}.out" >> "$D/ci-failure.log" 2>/dev/null
+  done < <(cat "$D/contract.fail" 2>/dev/null)
   sed -nE 's#.*/actions/runs/([0-9]+).*#\1#p' "$D/ci.fail" | sort -u | while IFS= read -r run; do
     printf '\n=== LOG (failed steps) for run %s\n' "$run" >> "$D/ci-failure.log"
     with_timeout "$GH_TIMEOUT" gh run view "$run" --repo "$REPO" --log-failed 2>&1 | tail -n 400 >> "$D/ci-failure.log"
@@ -287,12 +289,12 @@ ci_logs() {
 # file the branch changes against origin/<base>. Bash runs the config's command, never model text,
 # from a detached worktree at $sha under `env -i` (as qa.unit), with the check's timeout. A failing
 # check becomes a "contract: <name>" row in $D/ci.fail and sets ci=fail, so the CI fix loop takes
-# it. A timeout or a missing command (124/126/127) stops instead: no branch change fixes those.
+# it; its name also goes to $D/contract.fail, the only source ci_logs reads output paths from. A timeout or a missing command (124/126/127) stops instead: no branch change fixes those.
 # Sets CONTRACT to the line the QA comment shows.
 CONTRACT=""
 contract_stage() {
   local n i p name cmd secs g f hit tmp rc results="" failed=0
-  CONTRACT=""
+  CONTRACT=""; rm -f "$D/contract.fail"
   n="$(_arc "projects.${SLUG}.contract_check_count")"
   [ "${n:-0}" -gt 0 ] || return 0
   git -C "$PROJECT_PATH" fetch --quiet origin "$BASE" >>"$LOG_FILE" 2>&1 || true
@@ -332,7 +334,8 @@ contract_stage() {
       126|127) decide contract "${name} could not run" "the branch changes ${hit}" "${sha:0:7} ${D}/contract/${name}.out" "exit ${rc}"
            stop "contract check ${name} could not run (exit ${rc})" ;;
       *) results="${results}${results:+, }${name} failed (exit ${rc})"; failed=1
-         printf 'fail\tcontract: %s\t%s\texit %s\n' "$name" "$D/contract/${name}.out" "$rc" >> "$D/ci.fail" ;;
+         printf '%s\n' "$name" >> "$D/contract.fail"
+         printf 'fail\tcontract: %s\tlocal\texit %s\n' "$name" "$rc" >> "$D/ci.fail" ;;
     esac
     decide contract "${name} $([ "$rc" = 0 ] && echo passed || echo failed)" "the branch changes ${hit}" "${sha:0:7} ${D}/contract/${name}.out" "exit ${rc}"
   done
@@ -1083,6 +1086,7 @@ while :; do
   [ "$SEC" = 1 ] && [ "$sha" != "$REVIEWED_SHA" ] && security_stage
   while :; do
     ci="$(ci_wait "$sha")"
+    rm -f "$D/contract.fail"
     [ "$ci" = pass ] && contract_stage
     log "CI on ${sha:0:7}: ${ci}"
     decide ci "CI ${ci}" "checks on the PR head" "${sha:0:7}" \
@@ -1098,7 +1102,7 @@ while :; do
     logless=""
     [ -z "$CI_LOGLESS" ] || logless=" No failure output is available for: ${CI_LOGLESS}. Their CI does not expose logs to gh, so reproduce them: run the project's check command, which may cover them. For a check it does not cover (a suite that needs services this worktree lacks), search the tests for expectations the change made stale (versions, constants, messages, fixtures this branch changed) and fix those. Push only a fix you can tie to this branch's diff."
     contract=""
-    grep -q $'\tcontract: ' "$D/ci.fail" && contract=" A check named 'contract: <name>' is a cross-repo contract check: a command from the project's config that validates what this branch produces against the consuming repo's validator. Make this branch's output satisfy that validator; do not change the consumer or the check."
+    [ -s "$D/contract.fail" ] && contract=" A check named 'contract: <name>' is a cross-repo contract check: a command from the project's config that validates what this branch produces against the consuming repo's validator. Make this branch's output satisfy that validator; do not change the consumer or the check."
     fix_run "CI failed on pull request #${PR} for branch ${BRANCH}. The failing checks and the tail of their logs are in ${D}/ci-failure.log — read it first.${logless}${contract}"
     decide ci "fix ${n} of ${attempts}" "CI failed" "${sha:0:7} ${D}/ci-failure.log" "$(pushed_desc)"
     MERGE_BASE=0

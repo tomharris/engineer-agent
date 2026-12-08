@@ -344,8 +344,11 @@ security → CI → browser → QA → ready → transition → announce. Things
   `origin/<base>...<head>` (bash `[[ == ]]`, so `*` also matches `/`), in one detached worktree at
   the head (after `exec.worktree_setup`), under `with_timeout` and `env -i` (`PATH`, `HOME`,
   `USER`, `LANG`, a private `TMPDIR`). The command is config, like `browser.serve`, so it is not a
-  new residual. A non-zero exit appends a `contract: <name>` row to `ci.fail` with the output path,
-  so `ci_logs`, the fix run and `ci.fix_attempts` are the CI ones, and a fix head goes back
+  new residual. A non-zero exit appends a `contract: <name>` row to `ci.fail`, so `ci_logs`, the fix
+  run and `ci.fix_attempts` are the CI ones. The output path is never read from `ci.fail`, which
+  also holds remote check names and links (a CI check named `contract: x` with a local path would
+  otherwise read any local file into the fix log): `ci_logs` takes names from `contract.fail`, which
+  only `contract_stage` writes, and reads `contract/<name>.out` for a slug name. A fix head goes back
   through CI first. Exit 124 (timeout) and 126/127 stop instead: no branch change fixes a missing
   validator. Each run is a `contract` decision-log row; the QA comment and note carry
   `Contract checks: …`. Only `after_pr` runs them: the implementation run has no bash-side check
