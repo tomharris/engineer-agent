@@ -524,7 +524,8 @@ convention — and drafts each as a `codify-candidate` queue item.
 It also runs a **review-miss pass**: for PRs the autopilot pipeline produced (from the
 `state/autopilot-items.tsv` ledger), `scripts/review-misses.sh` reads (read verbs only) the human
 reviews, inline comments and fix commits that arrived after the pipeline handed the PR off,
-skipping bots and the pipeline's own posts. Each substantive finding is traced to the step that
+skipping bots and the pipeline's own posts. Review and comment bodies from authors who are not an
+owner, member or collaborator of the repo are withheld. Each substantive finding is traced to the step that
 should have caught it (ticket ingestion, implementation/tests, self-review, adversarial pass,
 checks, QA, AC guard), labelled confirmed or inferred, and drafted as a candidate citing the PR.
 One review miss with a clear, generalizable cause is enough; it is still deduped against
