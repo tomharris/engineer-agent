@@ -99,7 +99,8 @@ case "$method $path" in
   "GET /issue/"*) cur "$key" > "$out" ;;
   "PUT /issue/"*"/assignee")
     code=204; : > "$out"
-    if [ -f "$ST/race_on_put" ]; then echo acc-other > "$ST/$key.assignee"
+    if [ -f "$ST/fail_unassign" ] && [ -z "$(printf '%s' "$body" | jq -r '.accountId // ""')" ]; then code=500
+    elif [ -f "$ST/race_on_put" ]; then echo acc-other > "$ST/$key.assignee"
     else printf '%s' "$body" | jq -r '.accountId // ""' > "$ST/$key.assignee"; fi ;;
   "POST /issue/"*"/transitions")
     code=204; : > "$out"
@@ -248,13 +249,16 @@ eq "unattended run starts no QA follow-on" "0" "$(grep -c "Generate a QA test pl
 reset; write_config "[implement, jira-claim]"
 FAKE_IMPL=fail run_job; eq "failed implementation exits 1" "1" "$?"
 eq "claim rolled back" "|To Do" "$(state BILL-1)"
-case "$(drafts)" in *-ticket-BILL-1.md) ok "item left in drafts/" ;; *) bad "drafts/ holds [$(drafts)]" ;; esac
+eq "the rolled-back draft is deleted" "" "$(drafts)"
 grep -q "urgent.*Autopilot failed on BILL-1\|Autopilot failed on BILL-1.*urgent" "$NOTIFY_LOG" && ok "urgent failure push" || bad "urgent failure push"
 grep -q "did not complete; claim rolled back" "$TMP/errors" && ok "error recorded for the receipt" || bad "error recorded"
-F="$(drafts)"
+F="$(ls "$EA_AGENT_DIR/state/pr-pipeline")"
 eq "decision log: a run with no completed/ record is logged as failed" "failed" \
-  "$(awk -F'\t' 'END { print $6 }' "$EA_AGENT_DIR/state/pr-pipeline/${F%.md}/decisions.tsv" 2>/dev/null)"
-eq "decision log: nothing attached to the draft" 0 "$(grep -c '^## Decision Log$' "$Q/drafts/$F")"
+  "$(awk -F'\t' 'END { print $6 }' "$EA_AGENT_DIR/state/pr-pipeline/${F}/decisions.tsv" 2>/dev/null)"
+
+reset; write_config "[implement, jira-claim]"; touch "$ST/fail_unassign"
+FAKE_IMPL=fail run_job; eq "failed implementation with a failed release exits 1" "1" "$?"
+eq "a claim that could not be released keeps its draft" "acc-me|1" "$(state BILL-1 | cut -d'|' -f1)|$(drafts | grep -c ticket-BILL-1)"
 
 reset; write_config "[implement, jira-claim]"; touch "$ST/race_on_put"
 run_job; eq "lost race exits ok" "0" "$?"
@@ -308,7 +312,7 @@ grep -q "Autopilot implemented BILL-1" "$NOTIFY_LOG" && ok "success push after h
 
 refused_handoff() {  # refused_handoff <name> <log fragment>
   eq "$1: no second run" 1 "$(grep -c . "$CLAUDE_LOG")"
-  eq "$1: claim rolled back, item left in drafts/" "|To Do|1" "$(state BILL-1)|$(ls "$Q/drafts" | grep -c ticket-BILL-1)"
+  eq "$1: claim rolled back, draft deleted" "|To Do|0" "$(state BILL-1)|$(ls "$Q/drafts" | grep -c ticket-BILL-1)"
   grep -qF "$2" "$EA_AGENT_DIR/state/jobs.log" && ok "$1: reason logged" || bad "$1: reason logged"
   eq "$1: no pipeline job recorded" 0 "$(find "$EA_AGENT_DIR/state" -name handoff_job | wc -l | tr -d ' ')"
 }
@@ -415,7 +419,7 @@ hp=$!
 for _ in $(seq 1 100); do [ -e "$EA_AGENT_DIR/hanging" ] && break; sleep 0.1; done
 ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"; jobs_kill_tree "$hp" )
 wait "$hp" 2>/dev/null
-eq "a watchdog kill releases the claim" "|To Do" "$(state BILL-1)"
+eq "a watchdog kill releases the claim and deletes the draft" "|To Do|" "$(state BILL-1)|$(drafts)"
 
 echo "== killed after the run wrote completed/"
 reset; write_config "[implement, jira-claim]"

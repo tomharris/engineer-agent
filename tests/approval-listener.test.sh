@@ -955,27 +955,52 @@ test_repeated_failure_stop_rule() {
   teardown
 }
 
-# --- Case 7l: a killed autopilot run stamps the draft it leaves behind ---
-test_interrupted_run_stamps_draft() {
-  echo "test_interrupted_run_stamps_draft:"
+# --- Case 7l: a killed autopilot run releases its claim and deletes its draft ---
+test_interrupted_run_deletes_draft() {
+  echo "test_interrupted_run_deletes_draft:"
   setup
   local item="20260716-000000-ticket-gh-killed.md" wt="$TMP/wt-killed"
   mkdir -p "$wt"
   printf -- '---\ntype: ticket\nstatus: "drafted"\n---\n\n## Draft Response\nx\n' > "$EA_AGENT_DIR/queue/drafts/$item"
-  # The claim lives on GitHub/Jira; releasing it is not what this case is about.
-  autopilot_release() { :; }
-  IMPL_WT="$wt"
-  ( autopilot_interrupted "$item" ); local rc=$?
+  # The tracker call is the boundary; its rc is the release outcome.
+  ( _autopilot_claim_cmd() { return 0; }; IMPL_WT="$wt"; autopilot_interrupted "$item" ); local rc=$?
 
   [ "$rc" = 1 ] && ok "reports that it released" || bad "expected rc 1, got $rc"
-  local f="$EA_AGENT_DIR/queue/drafts/$item"
-  [ -f "$f" ] && ok "draft stays in drafts/" || bad "draft moved"
-  grep -qE '^interrupted_at: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"$' "$f" \
-    && ok "interrupted_at stamped" || bad "interrupted_at missing ($(cat "$f"))"
-  grep -qxF "interrupted_worktree: \"$wt\"" "$f" \
-    && ok "worktree recorded" || bad "worktree missing ($(cat "$f"))"
-  grep -qxF 'status: "drafted"' "$f" && ok "status untouched" || bad "status changed"
-  unset IMPL_WT
+  [ -e "$EA_AGENT_DIR/queue/drafts/$item" ] && bad "draft left in drafts/" || ok "draft deleted"
+  grep -qF "uncommitted work, if any, is in $wt" "$LOG_FILE" \
+    && ok "worktree logged" || bad "worktree not logged ($(tail -3 "$LOG_FILE"))"
+  teardown
+}
+
+# --- Case 7m: a release that fails keeps the draft, since the claim may still be held ---
+test_failed_release_keeps_draft() {
+  echo "test_failed_release_keeps_draft:"
+  setup
+  local item="20260716-000000-ticket-gh-stuck.md"
+  printf -- '---\ntype: ticket\n---\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  ( _autopilot_claim_cmd() { return 1; }; autopilot_release "$item" ); local rc=$?
+  [ "$rc" = 1 ] && ok "release failure reported" || bad "expected rc 1, got $rc"
+  [ -f "$EA_AGENT_DIR/queue/drafts/$item" ] && ok "draft kept" || bad "draft deleted"
+  ( _autopilot_claim_cmd() { return 3; }; autopilot_release "$item" ); rc=$?
+  local got="$rc|$(ls "$EA_AGENT_DIR/queue/drafts")"
+  [ "$got" = "0|" ] && ok "no claim held: draft deleted" || bad "expected 0|, got $got"
+  teardown
+}
+
+# --- Case 7n: an approved autopilot run that fails is reported as failed, not done ---
+test_approved_autopilot_failure_reported() {
+  echo "test_approved_autopilot_failure_reported:"
+  setup
+  write_ticket_config with-allowlist
+  local item="20260716-000000-ticket-gh-apfail.md"
+  printf 'type: ticket\nproject: wayfinder-api\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  # Stands in for a failed run whose rollback deleted the draft.
+  ( autopilot_lookup() { return 0; }
+    autopilot_implement() { rm -f "$EA_AGENT_DIR/queue/drafts/$1"; return 1; }
+    handle_line "$(msg_event id-apfail "approve|$item")" )
+  grep -q "urgent.*Failed: approve $item\|Failed: approve $item.*urgent" "$NOTIFY_LOG" \
+    && ok "urgent failure push" || bad "no failure push ($(cat "$NOTIFY_LOG"))"
+  grep -q "Done: approve" "$NOTIFY_LOG" && bad "reported as done" || ok "not reported as done"
   teardown
 }
 
@@ -1050,7 +1075,9 @@ test_validate_command_rejected
 test_focused_test_command_in_prompt
 test_focused_test_command_rejected
 test_repeated_failure_stop_rule
-test_interrupted_run_stamps_draft
+test_interrupted_run_deletes_draft
+test_failed_release_keeps_draft
+test_approved_autopilot_failure_reported
 test_receipt_explains_quiet_window
 test_receipt_terse_for_short_item
 

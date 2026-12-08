@@ -356,7 +356,7 @@ unset EA_PR_PIPELINE_BIN EA_PR_PIPELINE_FOREGROUND
 reset; write_config "[implement, github-claim]"
 FAKE_IMPL=fail run_job; eq "failed implementation exits 1" "1" "$?"
 eq "claim rolled back" "|Ready" "$(state 1)"
-case "$(drafts)" in *-ticket-gh-1.md) ok "item left in drafts/" ;; *) bad "drafts/ holds [$(drafts)]" ;; esac
+eq "the rolled-back draft is deleted" "" "$(drafts)"
 grep -q "did not complete; claim rolled back" "$TMP/errors" && ok "error recorded for the receipt" || bad "error recorded"
 
 reset; write_config "[implement, github-claim]"; touch "$ST/race_on_assign"

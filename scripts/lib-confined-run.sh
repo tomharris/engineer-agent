@@ -673,7 +673,17 @@ _autopilot_claim_cmd() {
     --item "${AGENT_DIR}/queue/drafts/${item}" --run-id "${item%.md}" "$@" >>"$LOG_FILE" 2>&1
 }
 autopilot_claim()   { _autopilot_claim_cmd claim "$@"; }
-autopilot_release() { _autopilot_claim_cmd release "$1"; }
+# autopilot_release <item> — undo the claim and delete the draft, so the next pick of the ticket
+# starts from a fresh one. rc 3 means this run holds no claim, so there is nothing to undo. Any
+# other failure may leave the claim held: the draft stays as the human's handle on it.
+autopilot_release() {
+  local rc
+  _autopilot_claim_cmd release "$1"; rc=$?
+  case "$rc" in
+    0|3) rm -f "${AGENT_DIR}/queue/drafts/$1"; log "autopilot: deleted the draft for ${1}"; return 0 ;;
+  esac
+  return "$rc"
+}
 
 # autopilot_interrupted <item> — a job's TERM/INT path. The watchdog can fire after the run wrote
 # completed/<item> but before it exited: its PR exists, so finish the queue move and start the
@@ -689,12 +699,7 @@ autopilot_interrupted() {
   fi
   log "interrupted; releasing the claim for ${item}"
   autopilot_release "$item"
-  # The draft stays for a human, so say the run died and where its uncommitted work is.
-  local draft="${AGENT_DIR}/queue/drafts/${item}"
-  if [ -f "$draft" ]; then
-    fm_set "$draft" interrupted_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    [ -n "${IMPL_WT:-}" ] && [ -d "$IMPL_WT" ] && fm_set "$draft" interrupted_worktree "$IMPL_WT"
-  fi
+  [ -n "${IMPL_WT:-}" ] && [ -d "$IMPL_WT" ] && log "autopilot: ${item}'s uncommitted work, if any, is in ${IMPL_WT}"
   return 1
 }
 
@@ -788,7 +793,7 @@ _handoff_accept() {
 
 # autopilot_implement <item> <budget> [--approved] — claim, implement, roll back on failure.
 # rc 0 implemented, 3 someone else claimed it first (item moved to rejected/), 1 failed (claim
-# rolled back, item left in drafts/).
+# rolled back, draft deleted; see autopilot_release).
 autopilot_implement() {
   local item="$1" budget="$2" rc draft="${AGENT_DIR}/queue/drafts/$1" unattended=1 tgt from
   shift 2

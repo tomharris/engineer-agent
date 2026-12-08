@@ -237,7 +237,7 @@ run_job; eq "a PR outside the project's repos is ignored" "new|tom/issue-1-fix-t
 reset; fb_issue 1 "$OPEN_PR"; write_config "[implement, github-claim]"
 GIT_FAIL_CHECKOUT=1 run_job; eq "a branch that cannot be checked out fails the run" "1" "$?"
 eq "nothing implemented; claim rolled back without unassigning" "0|tom|Ready" "$(grep -c . "$CLAUDE_LOG")|$(state 1)"
-case "$(drafts)" in *-ticket-gh-1-feedback.md) ok "item left in drafts/" ;; *) bad "drafts/ holds [$(drafts)]" ;; esac
+eq "the rolled-back draft is deleted" "" "$(drafts)"
 
 echo "== job: feedback trust"
 untrusted_case() {  # untrusted_case <name> <reason>
