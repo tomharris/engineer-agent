@@ -131,6 +131,11 @@ projects:
                                           # confined headless coding session; omit ⇒ remote ticket approval refused
       worktree_setup: ""                  # optional shell run in each run worktree first (installs deps)
       validate: ""                        # optional check command the run must pass to report complete
+    contract_checks:                      # optional — after_pr checks output against a consumer repo's validator
+      - name: runner-validator
+        paths: ["app/**/examples/**"]     #   runs only when the PR branch changes a matching file
+        command: "~/bin/check-against-runner.sh"  # bash-run from a worktree of the PR head, env -i
+        timeout: 300                      #   seconds or 5m; default 600
     investigation:                        # optional — overrides agent.investigation for this project
       jira_types: ["Spike", "Decision"]   #   (REPLACES the list, so you can narrow it — e.g. drop Task)
       on_complete_status: ""              # Jira status to move the ticket to after a successful
@@ -1044,6 +1049,13 @@ or via Approve), `scripts/pr-pipeline.sh` runs detached:
    worktree first, and the run resolves the conflicts and commits the merge before fixing anything else.
    Security and CI must pass on the **same** head: a CI fix is reviewed again, a security fix goes
    through CI again.
+   **Contract checks:** once CI is green, each `projects.<slug>.contract_checks` entry whose
+   `paths` globs match a file the branch changes runs from a worktree of that head: bash runs its
+   `command` (config, never model text) under `env -i` with its `timeout`. Use it for a cross-repo
+   contract, so the change is checked against the consumer's validator on its latest main rather
+   than against this repo's own output. A failing check is handled like a failed CI check (its
+   output goes to the fix run, sharing `ci.fix_attempts`); a timeout or exit 126/127 stops the
+   pipeline. Results go in the decision log and the QA comment.
 3. With `browser`, serves the final head from a fresh worktree (`setup`, then `serve` in the
    background, until `url` answers within `ready_timeout`; both under `env -i` with only `PATH`,
    `HOME`, `USER`, `LANG`, `TMPDIR` and `SSL_CERT_FILE`, so put any other variable the app needs

@@ -272,10 +272,76 @@ ci_logs() {
     fi
     printf '=== FAILED CHECK: %s (%s)%s\n' "$name" "$link" "${desc:+: $desc}" >> "$D/ci-failure.log"
   done < "$D/ci.fail"
+  # Names from contract.fail only: ci.fail also holds remote check names and links.
+  while IFS= read -r name; do
+    [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || continue
+    printf '\n=== OUTPUT of contract: %s (last 200 lines; full output: %s)\n' "$name" "$D/contract/${name}.out" >> "$D/ci-failure.log"
+    tail -n 200 "$D/contract/${name}.out" >> "$D/ci-failure.log" 2>/dev/null
+  done < <(cat "$D/contract.fail" 2>/dev/null)
   sed -nE 's#.*/actions/runs/([0-9]+).*#\1#p' "$D/ci.fail" | sort -u | while IFS= read -r run; do
     printf '\n=== LOG (failed steps) for run %s\n' "$run" >> "$D/ci-failure.log"
     with_timeout "$GH_TIMEOUT" gh run view "$run" --repo "$REPO" --log-failed 2>&1 | tail -n 400 >> "$D/ci-failure.log"
   done
+}
+
+# --- contract checks (projects.<slug>.contract_checks) -----------------------------------------------
+# contract_stage — once CI passes on $sha, runs each configured contract check whose paths match a
+# file the branch changes against origin/<base>. Bash runs the config's command, never model text,
+# from a detached worktree at $sha under `env -i` (as qa.unit), with the check's timeout. A failing
+# check becomes a "contract: <name>" row in $D/ci.fail and sets ci=fail, so the CI fix loop takes
+# it; its name also goes to $D/contract.fail, the only source ci_logs reads output paths from. A timeout or a missing command (124/126/127) stops instead: no branch change fixes those.
+# Sets CONTRACT to the line the QA comment shows.
+CONTRACT=""
+contract_stage() {
+  local n i p name cmd secs g f hit tmp rc results="" failed=0
+  CONTRACT=""; rm -f "$D/contract.fail"
+  n="$(_arc "projects.${SLUG}.contract_check_count")"
+  [ "${n:-0}" -gt 0 ] || return 0
+  git -C "$PROJECT_PATH" fetch --quiet origin "$BASE" >>"$LOG_FILE" 2>&1 || true
+  git -C "$PROJECT_PATH" diff --name-only "origin/${BASE}...${sha}" > "$D/contract.changed" 2>>"$LOG_FILE" \
+    || stop "could not diff ${sha:0:7} against origin/${BASE}"
+  mkdir -p "$D/contract"
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    p="projects.${SLUG}.contract_check.${i}"; i=$((i+1))
+    name="$(_arc "$p.name")"
+    hit=""
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      # Unquoted on purpose: a glob, where * also matches /.
+      while IFS= read -r f; do [[ "$f" == $g ]] && { hit="$f"; break; }; done < "$D/contract.changed"
+      [ -z "$hit" ] || break
+    done < <(_arcl "$p.paths")
+    if [ -z "$hit" ]; then
+      results="${results}${results:+, }${name} not run (no matching change)"; continue
+    fi
+    if [ -z "$WT" ]; then
+      detached_worktree || stop "could not create a worktree at ${sha:0:7} for contract checks"
+      prepare_run_worktree "$SLUG" "$WT"
+    fi
+    cmd="$(_arc "$p.command")"
+    secs="$(contract_check_seconds "$(_arc "$p.timeout")")"
+    tmp="$(mktemp -d)" || stop "no temp dir for contract check ${name}"
+    rc=0
+    log "contract check ${name} on ${sha:0:7} (${hit} changed)"
+    ( cd "$WT" && with_timeout "$secs" env -i PATH="$PATH" HOME="$HOME" USER="$USER" LANG="${LANG:-C.UTF-8}" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} \
+        TMPDIR="$tmp" bash -c "$cmd" ) </dev/null > "$D/contract/${name}.out" 2>&1 || rc=$?
+    rm -rf "$tmp"
+    case "$rc" in
+      0) results="${results}${results:+, }${name} passed" ;;
+      124) decide contract "${name} timed out" "the branch changes ${hit}" "${sha:0:7} ${D}/contract/${name}.out" "timeout ${secs}s"
+           stop "contract check ${name} could not run (timed out after ${secs}s)" ;;
+      126|127) decide contract "${name} could not run" "the branch changes ${hit}" "${sha:0:7} ${D}/contract/${name}.out" "exit ${rc}"
+           stop "contract check ${name} could not run (exit ${rc})" ;;
+      *) results="${results}${results:+, }${name} failed (exit ${rc})"; failed=1
+         printf '%s\n' "$name" >> "$D/contract.fail"
+         printf 'fail\tcontract: %s\tlocal\texit %s\n' "$name" "$rc" >> "$D/ci.fail" ;;
+    esac
+    decide contract "${name} $([ "$rc" = 0 ] && echo passed || echo failed)" "the branch changes ${hit}" "${sha:0:7} ${D}/contract/${name}.out" "exit ${rc}"
+  done
+  cleanup
+  CONTRACT="Contract checks: ${results}"
+  [ "$failed" = 0 ] || ci=fail
 }
 
 # fix_run <task> [<decline-file>] — one confined fix attempt on the branch; sets NEW_SHA to the new
@@ -788,6 +854,7 @@ qa_note_md() {
   [ -s "$D/qa/tests.out" ] && { printf '\n```\n'; _neutral < "$D/qa/tests.out"; printf '```\n'; }
   # Only the status: raw output of model-written code stays in $D/qa/unit.out.
   [ -z "$QA_UNIT" ] || printf '\n%s\n' "$QA_UNIT"
+  [ -z "$CONTRACT" ] || printf '\n%s\n' "$CONTRACT"
   if [ -n "$QA_SCRIPT" ]; then
     printf '\n### QA Script\n\n%s\n' "$QA_SCRIPT"
     # Verbatim, inside a fence longer than any backtick run in it; qa_script_extract has already
@@ -842,6 +909,7 @@ qa_publish() {
     [ -z "$QA_UNIT" ] || printf '%s\n' "$QA_UNIT"
     [ -z "$QA_SCRIPT" ] || printf '%s\n' "$QA_SCRIPT"
     [ -z "$QA_REPL" ] || printf '%s\n' "$QA_REPL"
+    [ -z "$CONTRACT" ] || printf '%s\n' "$CONTRACT"
     printf 'Manual checks: %s skipped (unattended)\n' "$QA_MANUAL"
     skipped="$(jq length "$D/security/skipped.json" 2>/dev/null)"
     [ -z "$skipped" ] || [ "$skipped" = 0 ] || printf 'Security: %s pre-existing finding(s) skipped\n' "$skipped"
@@ -1018,6 +1086,8 @@ while :; do
   [ "$SEC" = 1 ] && [ "$sha" != "$REVIEWED_SHA" ] && security_stage
   while :; do
     ci="$(ci_wait "$sha")"
+    rm -f "$D/contract.fail"
+    [ "$ci" = pass ] && contract_stage
     log "CI on ${sha:0:7}: ${ci}"
     decide ci "CI ${ci}" "checks on the PR head" "${sha:0:7}" \
       "$([ "$ci" = fail ] && cut -f2 "$D/ci.fail" 2>/dev/null | paste -sd, - | _neutral | cut -c1-200)"
@@ -1031,7 +1101,9 @@ while :; do
     fi
     logless=""
     [ -z "$CI_LOGLESS" ] || logless=" No failure output is available for: ${CI_LOGLESS}. Their CI does not expose logs to gh, so reproduce them: run the project's check command, which may cover them. For a check it does not cover (a suite that needs services this worktree lacks), search the tests for expectations the change made stale (versions, constants, messages, fixtures this branch changed) and fix those. Push only a fix you can tie to this branch's diff."
-    fix_run "CI failed on pull request #${PR} for branch ${BRANCH}. The failing checks and the tail of their logs are in ${D}/ci-failure.log — read it first.${logless}"
+    contract=""
+    [ -s "$D/contract.fail" ] && contract=" A check named 'contract: <name>' is a cross-repo contract check: a command from the project's config that validates what this branch produces against the consuming repo's validator. Make this branch's output satisfy that validator; do not change the consumer or the check."
+    fix_run "CI failed on pull request #${PR} for branch ${BRANCH}. The failing checks and the tail of their logs are in ${D}/ci-failure.log — read it first.${logless}${contract}"
     decide ci "fix ${n} of ${attempts}" "CI failed" "${sha:0:7} ${D}/ci-failure.log" "$(pushed_desc)"
     MERGE_BASE=0
     [ -n "$NEW_SHA" ] || stop "CI failed and fix attempt ${n} pushed nothing"

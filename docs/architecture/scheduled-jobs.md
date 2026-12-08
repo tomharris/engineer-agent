@@ -337,6 +337,23 @@ security → CI → browser → QA → ready → transition → announce. Things
   `security.review_last_fix: false` is the one exception: the last fix attempt's head counts as
   reviewed (logged as not re-reviewed), trading a final check for not stopping on a reviewer
   that keeps finding something. A later CI fix is still re-reviewed.
+- **Contract checks run in the CI stage, after CI passes, and fail like a CI check.** A test suite
+  that checks a producer against its own output passes while the consumer (another repo's
+  validator) would refuse it; a reviewer caught one. `contract_stage` runs each
+  `projects.<slug>.contract_checks` entry whose `paths` glob matches a file in
+  `origin/<base>...<head>` (bash `[[ == ]]`, so `*` also matches `/`), in one detached worktree at
+  the head (after `exec.worktree_setup`), under `with_timeout` and `env -i` (`PATH`, `HOME`,
+  `USER`, `LANG`, a private `TMPDIR`). The command is config, like `browser.serve`, so it is not a
+  new residual. A non-zero exit appends a `contract: <name>` row to `ci.fail`, so `ci_logs`, the fix
+  run and `ci.fix_attempts` are the CI ones. The output path is never read from `ci.fail`, which
+  also holds remote check names and links (a CI check named `contract: x` with a local path would
+  otherwise read any local file into the fix log): `ci_logs` takes names from `contract.fail`, which
+  only `contract_stage` writes, and reads `contract/<name>.out` for a slug name. A fix head goes back
+  through CI first. Exit 124 (timeout) and 126/127 stop instead: no branch change fixes a missing
+  validator. Each run is a `contract` decision-log row; the QA comment and note carry
+  `Contract checks: …`. Only `after_pr` runs them: the implementation run has no bash-side check
+  step, so `implement-ticket`'s self-review asks the model to run it (only if its allowlist covers
+  the command) or to say it was not run.
 - **A red CI on a head that conflicts with its base is fixed by merging the base.** CI that merges
   the base first (cihub) fails with only "Failed to merge", which a log-reading fix run can't act
   on. Bash checks with `git merge-tree` and, on a conflict, runs `git merge origin/<base>` in the
