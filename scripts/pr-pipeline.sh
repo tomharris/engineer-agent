@@ -186,10 +186,10 @@ branch_worktree() {
   mkdir -p "$(dirname "$WT")"
   git -C "$PROJECT_PATH" fetch --quiet origin "$BRANCH" >>"$LOG_FILE" 2>&1 || true
   HELD_BY="$(branch_holder "$PROJECT_PATH" "$BRANCH")"
-  if [ -n "$HELD_BY" ] && agent_worktree_idle "$HELD_BY" "${ITEM%.md}.pipeline"; then
+  local common; common="$(repo_common_dir "$PROJECT_PATH")"
+  if [ -n "$HELD_BY" ] && [ -n "$common" ] && agent_worktree_idle "$HELD_BY" "$common" "${ITEM%.md}.pipeline"; then
     log "removing idle agent worktree ${HELD_BY}, which had ${BRANCH} checked out"
-    git -C "$PROJECT_PATH" worktree remove --force "$HELD_BY" >>"$LOG_FILE" 2>&1 \
-      && git -C "$PROJECT_PATH" worktree prune >>"$LOG_FILE" 2>&1 && HELD_BY=""
+    remove_agent_worktree "$common" "$HELD_BY" && HELD_BY=""
   fi
   [ -z "$HELD_BY" ] || { WT=""; return 1; }
   # A push from elsewhere leaves the local branch behind. Fast-forward it to the head this run

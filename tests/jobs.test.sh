@@ -859,7 +859,7 @@ EA_NOW="$((T0 + 60))" tick
 [ -f "$EA_AGENT_DIR/queue/drafts/20260801-090000-ticket-ENG-7.md" ] \
   && ok "next tick after the lock frees runs hygiene" || bad "hygiene not retried after the lock freed"
 
-reset_state; base_config
+reset_state; base_config; sed -i.bak "s#\"/tmp/alpha\"#\"$TMP/wt-repo\"#" "$CFG"
 git init -q "$TMP/wt-repo" && git -C "$TMP/wt-repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
 git -C "$TMP/wt-repo" worktree add -q --detach "$EA_AGENT_DIR/worktrees/leaked-1794000000"
 touch -t 202601010000 "$TMP/wt-repo/.git/worktrees/leaked-1794000000/gitdir"

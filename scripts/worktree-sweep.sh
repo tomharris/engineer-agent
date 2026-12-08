@@ -25,17 +25,21 @@ AGE="${EA_WORKTREE_SWEEP_AGE:-3600}"
 
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo "$NOW"; }
 
-for wt in "${EA_AGENT_DIR}/worktrees"/*; do
-  [ -f "$wt/.git" ] || continue
-  # .git is "gitdir: <repo>/.git/worktrees/<name>"; its gitdir file is written once, at `worktree add`.
-  admin="$(sed -n 's/^gitdir: //p' "$wt/.git")"
-  [ -n "$admin" ] && [ -f "$admin/gitdir" ] || continue
-  [ $((NOW - $(mtime "$admin/gitdir"))) -ge "$AGE" ] || continue
-  agent_worktree_idle "$wt" || continue
-  common="$(dirname "$(dirname "$admin")")"
-  if git --git-dir="$common" worktree remove --force "$wt" >>"$LOG_FILE" 2>&1; then
-    git --git-dir="$common" worktree prune >>"$LOG_FILE" 2>&1
-    echo "worktree-sweep: removed idle ${wt}" >> "$LOG_FILE"
-  fi
+# Worktrees come from each configured project's own registrations (<common>/worktrees/*), never
+# from a .git file inside a worktree, which a model run can rewrite.
+"${PLUGIN_ROOT}/scripts/ea-config.sh" dump 2>/dev/null \
+  | sed -nE 's/^projects\.[^.]+\.path=//p' | sort -u | while IFS= read -r proj; do
+  proj="${proj/#\~/$HOME}"
+  [ -d "$proj" ] || continue
+  common="$(repo_common_dir "$proj")" || continue
+  for admin in "$common"/worktrees/*; do
+    [ -f "$admin/gitdir" ] || continue
+    # gitdir is written once, at `worktree add`: its age is the worktree's.
+    [ $((NOW - $(mtime "$admin/gitdir"))) -ge "$AGE" ] || continue
+    wt="$(dirname "$(cat "$admin/gitdir")")"
+    agent_worktree_idle "$wt" "$common" || continue
+    wt="$(cd "$wt" && pwd -P)"
+    remove_agent_worktree "$common" "$wt" && echo "worktree-sweep: removed idle ${wt}" >> "$LOG_FILE"
+  done
 done
 exit 0

@@ -1529,6 +1529,15 @@ run >/dev/null
 eq "a leaked, clean agent worktree is removed and the fix run goes ahead" "ready|1" "$(res)|$(fix_runs)"
 [ ! -e "$leak" ] && ok "the leaked worktree is gone" || bad "leaked worktree still at $leak"
 
+reset; write_config '["pr-ready"]'; ci_fails_once; hold "$leak"
+# The leaked run rewrote its .git to a gitdir whose config runs a command on `git status`.
+git init -q "$TMP/evil"; git -C "$TMP/evil" config core.fsmonitor "touch $TMP/pwned"
+printf 'gitdir: %s/evil/.git\n' "$TMP" > "$leak/.git"
+run >/dev/null
+[ -e "$TMP/pwned" ] && bad "the pipeline ran a leaked worktree's rewritten gitdir config" || ok "a rewritten .git in a leaked worktree is never followed"
+eq "and the worktree is still cleared by the repo's own record" "ready|removed" "$(res)|$([ -e "$leak" ] && echo kept || echo removed)"
+rm -rf "$TMP/evil"; git -C "$TMP/repo" worktree prune
+
 reset; write_config '["pr-ready"]'; ci_fails_once; hold "$leak"; echo wip > "$leak/wip.txt"
 run >/dev/null
 eq "an agent worktree with uncommitted work is left alone" "stopped|0|wip" "$(res)|$(fix_runs)|$(cat "$leak/wip.txt" 2>/dev/null)"
