@@ -39,7 +39,17 @@ text can influence code *inside* the sandbox but never the *shape* of it:
    `HEAD:main`, `--force` and `--delete`, so the wrapper pushes one local branch under
    `agent.branch_prefix/` to the same name, never the base, never forced. Verbs that act on refs
    shared with the user's checkout (`git branch`, `stash`, `fetch`, plain `checkout`/`switch`) are
-   absent; only `checkout -b`/`switch -c` create a branch. An **unattended** run
+   absent; only `checkout -b`/`switch -c` create a branch. **Stray files:** `Bash(git add:*)` is a
+   prefix rule, so it also admits `git add -A`; an implementation branch once committed a local
+   `.cbf.sh` helper into a product PR that way. The prompts (`STAGING_RULE`) and `implement-ticket`
+   require staging by explicit path, and `confined-push.sh` refuses (exit 2) a branch whose diff
+   against `origin/<base>` *adds* a root-level dotfile script (`.*.sh|bash|zsh|py|rb|pl`), a
+   merge/editor leftover (`*.orig`, `*.rej`, `*.bak`, `*.swp`, `*~`, `.DS_Store`) or a file matching
+   an ignore rule (repo `.gitignore`, `.git/info/exclude`, global excludes), naming each so the run
+   can `git rm --cached` it and push again. A hard refusal rather than a warning because its output
+   reaches only the model, and the patterns are narrow enough that a legitimate file is rare
+   (`.eslintrc.js`, `.envrc`, nested `*.sh` all pass); a ticket that really needs one is pushed by
+   hand. Untracked files the branch doesn't add are never inspected. An **unattended** run
    (`implement-next` without an Approve) also loses `gh issue view` / `gh pr view` / `gh pr list`
    — they read text the trust check never saw — and gets no QA follow-on, whose Jira read and
    `curl` sit outside that check. The QA run gets read-only `git`/`gh` only. Unattended QA happens

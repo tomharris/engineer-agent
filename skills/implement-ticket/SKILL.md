@@ -154,6 +154,12 @@ Drive the work from the queue item:
   vendor), do not hand-write the file or invent what the command would produce (a timestamp, a
   hash). Leave it out, record it as `deferred` in the ledger, and say in the PR body which command
   the human must run.
+- **Stage by explicit path.** Commit with `git add -- <path>...` naming each file the change
+  needs. Never `git add -A`, `git add .`, `git add --all`, `git add -u` or `git commit -a`: they
+  sweep in whatever else is in the tree (a local `.cbf.sh` helper once reached a product PR this
+  way). Run `git status --porcelain` before each commit; untracked files that aren't part of the
+  change (helper scripts, scratch notes, logs) stay unstaged. Leave them alone: don't delete them
+  or add them to `.gitignore`.
 - **Changes the repo requires in a separate PR.** When the repo's rules say a kind of change ships
   in its own PR (database migrations commonly do), keep it out of this branch: the PR's CI rejects
   the mix. Record it as `deferred` and list it under Remaining Work for the human.
@@ -218,6 +224,12 @@ Review the diff for (scoped-to-self-review version of `review-pr`'s checklist):
 - **Tests** — is the new behavior actually covered? Are assertions meaningful, not vacuous?
 - **Scope & conventions** — follows the repo's CLAUDE.md patterns; no unrelated refactors; no
   leftover debug output, dead code, or secrets in the diff
+- **Stray files** — list what the branch adds with
+  `git diff --name-status --diff-filter=A "origin/${base}...HEAD"`. Every added file must belong
+  to the ticket; a local helper, scratch file or editor/merge leftover (`.cbf.sh`, `notes.txt`,
+  `*.orig`) is an Important finding: `git rm --cached -- <path>` and commit. In a confined run
+  `confined-push.sh` refuses the obvious ones (root dotfile scripts, `*.orig`/`*.rej`/`*~`,
+  anything matching an ignore rule) anyway.
 
 **Cross-repo contracts.** When the change produces data another repo consumes (a definition, an
 event, a published schema or API shape), tests that check the producer against its own output do

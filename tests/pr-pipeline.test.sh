@@ -1174,6 +1174,7 @@ grep -q 'FAILED CHECK: cihub build (https://ci.example/p/9): Code and migrations
 grep -q 'No failure output is available' "$CLAUDE_ARGS" \
   && bad "a check with a description is reported as having no output" || ok "a described check is not reported as logless"
 grep -q 'confined-push.sh:\*' "$CLAUDE_ARGS" && ok "fix run may push only via confined-push" || bad "no confined-push rule"
+grep -qF 'Never git add -A, git add ., git add --all' "$CLAUDE_ARGS" && ok "fix run is told to stage files by path" || bad "fix run lacks the staging rule"
 grep -q 'Bash(make \*)' "$CLAUDE_ARGS" && ok "fix run gets the project's build rules" || bad "no build rules"
 eq "PR is marked ready after the fix" 1 "$(readied)"
 

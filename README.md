@@ -1330,7 +1330,9 @@ scripts/
   pr-pipeline.sh               implement-next after_pr: security review + fix, CI wait + fix, browser
                                test, QA + publish, mark ready, transition, Slack announce
   lib-slite-api.sh             Slite REST (key on curl stdin), shared by poll-slite and pr-pipeline
-  confined-push.sh             The only push a confined run may make: one prefixed branch, no force
+  confined-push.sh             The only push a confined run may make: one prefixed branch, no force,
+                               refused if the branch adds stray local files (dotfile scripts at the
+                               root, *.orig/*~ leftovers, anything matching an ignore rule)
   lib-poll-allowlist.sh        Read-only allowlist for job drafting runs
   notify.sh                    Publish a push notification to ntfy
   turn-notify-hook.sh          Hook handler: FYI push at each implement-ticket turn end
