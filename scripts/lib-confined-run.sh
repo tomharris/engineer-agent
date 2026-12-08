@@ -125,9 +125,10 @@ agent_worktree_idle() {
   wt="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
   case "$wt" in "$root"/?*) ;; *) return 1 ;; esac
   admin="$(worktree_admin "$2" "$wt")" || return 1
-  # An explicit --git-dir, so a rewritten <wt>/.git is never read.
+  # An explicit --git-dir, so a rewritten <wt>/.git is never read. No submodules: git would run
+  # status inside each one, through its own model-writable .git and that repo's config (filters).
   st="$(git --git-dir="$admin" --work-tree="$wt" -c core.fsmonitor=false -c core.hooksPath=/dev/null \
-          status --porcelain 2>/dev/null)" || return 1
+          status --porcelain --ignore-submodules=all 2>/dev/null)" || return 1
   [ -z "$st" ] || return 1
   id="$(basename "$wt" | sed -E 's/-[0-9]+$//; s/-pr$//')"
   for f in "${INFLIGHT_DIR}/${id}.md" "${INFLIGHT_DIR}/${id}.pipeline"; do

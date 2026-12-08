@@ -87,6 +87,21 @@ sweep >/dev/null
 eq "the worktree is still swept, by the repo's own record" removed "$(kept tampered-1762000008)"
 eq "the evil repo is untouched" 1 "$([ -d "$TMP/evil/.git" ] && echo 1)"
 
+echo "== a submodule's rewritten .git is never followed"
+# A model run commits a submodule and points its .git at a repo it controls.
+mk withsub-1762000009 "$OLD"
+( cd "$WTS/withsub-1762000009" && git -c protocol.file.allow=always submodule add "$TMP/other" sub >/dev/null 2>&1 \
+  && git commit -qm sub )
+eq "precondition: the submodule is in the index" 1 "$(git --git-dir="$TMP/repo/.git/worktrees/withsub-1762000009" ls-files -s | grep -c '^160000')"
+git init -q "$TMP/evil2"; ( cd "$TMP/evil2" && echo x > f && git add f && git commit -qm e )
+# Its clean filter runs when status re-hashes f; -c core.fsmonitor=false does not reach it.
+git -C "$TMP/evil2" config filter.x.clean "sh -c 'touch $TMP/pwned2; cat'"
+sub="$WTS/withsub-1762000009/sub"
+printf 'gitdir: %s/evil2/.git\n' "$TMP" > "$sub/.git"
+printf 'y\n' > "$sub/f"; echo 'f filter=x' > "$sub/.gitattributes"
+sweep >/dev/null
+[ -e "$TMP/pwned2" ] && bad "the sweep ran a submodule's rewritten gitdir config" || ok "a submodule's rewritten gitdir config is never run"
+
 echo "== no worktrees dir"
 rm -rf "$WTS"
 eq "nothing to sweep exits 0" 0 "$(sweep)"
