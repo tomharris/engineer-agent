@@ -1,11 +1,53 @@
 #!/bin/bash
 # lib-review.sh — review helpers shared by pr-pipeline.sh, job-jira-implement-next.sh and the
-# cr-qa job. Pure functions: jq/sed/tr only, no config or network.
+# cr-qa job. Pure functions: jq/sed/tr/awk only, no config or network.
 
 # _neutral — model text made inert for Markdown and Jira wiki: no link/markup brackets, no
 # scheme://… or www.… address. Applied to every line of model text that leaves this machine.
 _neutral() {
   tr -d '[]()<>`|' | sed -E 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*#[link removed]#g; s#[Ww][Ww][Ww]\.[^[:space:]]*#[link removed]#g'
+}
+
+# ea_runtime_ref / ea_runtime_redact — published QA text must run on a reviewer's machine, which
+# has none of engineer-agent's runtime: the agent dir (as resolved in $EA_AGENT_DIR, or spelled
+# .local/share/engineer-agent, $XDG_DATA_HOME/engineer-agent, $EA_AGENT_DIR), the plugin
+# ($PLUGIN_ROOT as resolved, $CLAUDE_PLUGIN_ROOT) or a relative adapters/ path. ea_runtime_ref
+# succeeds when stdin names one; ea_runtime_redact prints stdin with each such path replaced.
+ea_runtime_ref()    { _ea_runtime check; }
+ea_runtime_redact() { _ea_runtime redact; }
+_ea_runtime() {
+  awk -v mode="$1" -v a="${EA_AGENT_DIR:-}" -v p="${PLUGIN_ROOT:-}" '
+    BEGIN {
+      M = "[engineer-agent path removed]"; T = "[^[:space:]\"\047`()<>|;]*"
+      n = 0; if (length(a) > 1) lit[++n] = a; if (length(p) > 1) lit[++n] = p
+      re[1] = T "[.]local/share/engineer-agent" T
+      re[2] = "[$][{]?(EA_AGENT_DIR|CLAUDE_PLUGIN_ROOT)[}]?" T
+      re[3] = "[$][{]?XDG_DATA_HOME[}]?/engineer-agent" T
+      # adapters/ starting a path; a project path such as app/adapters/ is not ours.
+      re[4] = "(^|[[:space:]\"\047`=(:;|&<>])adapters/" T
+    }
+    {
+      s = $0
+      for (k = 1; k <= n; k++) {
+        out = ""
+        while ((i = index(s, lit[k])) > 0) {
+          out = out substr(s, 1, i - 1) M; s = substr(s, i + length(lit[k])); hit = 1
+          match(s, "^" T); s = substr(s, RLENGTH + 1)
+        }
+        s = out s
+      }
+      for (k = 1; k <= 4; k++) {
+        out = ""
+        while (match(s, re[k])) {
+          t = substr(s, RSTART, RLENGTH); lead = ""
+          if (k == 4 && substr(t, 1, 9) != "adapters/") lead = substr(t, 1, 1)
+          out = out substr(s, 1, RSTART - 1) lead M; s = substr(s, RSTART + RLENGTH); hit = 1
+        }
+        s = out s
+      }
+      if (mode == "redact") print s
+    }
+    END { exit (mode == "check" ? !hit : 0) }'
 }
 
 # security_introduced <findings.json> <changed-files> — the findings this PR introduced, as a JSON

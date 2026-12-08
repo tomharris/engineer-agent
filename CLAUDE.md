@@ -91,7 +91,8 @@ docs/architecture/          detailed design rationale (read before changing that
   runs only with opt-in `qa.unit` (`ea_qa/` in the QA worktree, bash-run, `env -i`) or `qa.script`
   (bash-run against the served branch, `env -i`, auth headers deleted first, published verbatim only
   after bash refuses any web address but the served URL); model text
-  leaves only via `_neutral`.
+  leaves only via `_neutral`. Published QA scripts must run without engineer-agent: bash refuses one
+  naming its runtime (`ea_runtime_ref`) and redacts such paths from the rest (`ea_runtime_redact`).
 
 ## Conventions
 

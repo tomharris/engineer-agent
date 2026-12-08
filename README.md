@@ -1111,14 +1111,19 @@ or via Approve), `scripts/pr-pipeline.sh` runs detached:
    may write up to 10 files `ea_repl/repl-<N>.txt`, and bash pipes each on stdin to `<command>` in
    the worktree (timeout `qa.repl.timeout` per script, default 5m) with the same env. A script
    passes when it exits 0, prints no `FAIL:` line and prints at least one `PASS:` line; one over 64 KiB or naming a web address is
-   refused. Each checked script is published verbatim in the Slite note with how to rerun it; a
+   refused. Each checked script is published verbatim in the Slite note with how to rerun it (when
+   `<command>` is an engineer-agent adapter, the note points at the project command the script's
+   opening comment names instead, since a reviewer has no adapters); a
    failure or refusal stops like a failed check. `qa.script.enabled: true` (needs a server) adds a QA script: the plan
    also holds a self-contained bash script that exercises every acceptance criterion the running app
    reaches, including behavior behind endpoints the diff does not change and multi-request flows
    (create, then publish, then read back). Bash runs it from the worktree while the branch is served
    (timeout `qa.script.timeout`, default 10m), with the same scrubbed env plus `QA_BASE_URL`, after
    the auth headers are deleted; the script signs in itself. A script over 64 KiB or naming any web
-   address but the served URL, written as the default in `${QA_BASE_URL:-<url>}`, is refused. The script is published verbatim in the Slite note and,
+   address but the served URL, written as the default in `${QA_BASE_URL:-<url>}`, is refused. A QA or REPL script naming
+   engineer-agent's runtime (`~/.local/share/engineer-agent`, the resolved agent dir, `adapters/`, `${CLAUDE_PLUGIN_ROOT}`) is
+   refused too: whoever reruns it has no engineer-agent, so published scripts must be self-contained; such paths in the
+   rest of the note and comments are redacted. The script is published verbatim in the Slite note and,
    for Jira and only when it passed, attached to the ticket as `qa-<KEY>.sh` (where `cr-qa` picks up QA scripts); its
    output stays in `state/pr-pipeline/<item>/qa/script.out`. A failed or refused script, or one
    that exits 0 with no `PASS:` line, stops like a failed check. This also executes model-written code, so it is opt-in. `qa.server` takes the same `setup`, `serve`,
