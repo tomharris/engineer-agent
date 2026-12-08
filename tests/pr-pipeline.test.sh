@@ -1562,14 +1562,14 @@ echo "== contract checks"
 # cc <paths> <command> [timeout] — one projects.web.contract_checks entry named runner-validator.
 cc() { printf '    contract_checks:\n      - name: runner-validator\n        paths: [%s]\n        command: %s\n        timeout: %s\n' "$1" "$2" "${3:-60}"; }
 CCW="$TMP/cc"; mkdir -p "$CCW"
-CC_SPY="pwd > $CCW/pwd; cat a.txt > $CCW/seen; echo \${GITHUB_TOKEN:-none} > $CCW/env; echo ran >> $CCW/runs"
+CC_SPY="pwd > $CCW/pwd; git rev-parse HEAD > $CCW/seen; echo \${GITHUB_TOKEN:-none} > $CCW/env; echo ran >> $CCW/runs"
 ccruns() { if [ -f "$CCW/runs" ]; then grep -c . "$CCW/runs"; else echo 0; fi; }
 CC_AFTER='{ mark_ready: true, ci: { fix_attempts: 1 } }'
 
 reset; rm -f "$CCW"/*; PROJ_EXTRA="$(cc '"*.txt"' "\"$CC_SPY\"")" write_config '["pr-ready"]' "$CC_AFTER"
-GITHUB_TOKEN=gh-secret run >/dev/null
+h="$(head_sha)"; GITHUB_TOKEN=gh-secret run >/dev/null
 eq "a matching contract check runs once and the PR goes ready" "1|ready|0" "$(ccruns)|$(res)|$(fix_runs)"
-eq "it runs in a worktree of the checked head" a "$(cat "$CCW/seen" 2>/dev/null)"
+eq "it runs in a worktree of the checked head" "$h" "$(cat "$CCW/seen" 2>/dev/null)"
 case "$(cat "$CCW/pwd" 2>/dev/null)" in "$(cd "$EA_AGENT_DIR" && pwd -P)"/worktrees/*) ok "its cwd is an agent worktree" ;; *) bad "cwd: $(cat "$CCW/pwd" 2>/dev/null)" ;; esac
 eq "it sees no credential env vars" none "$(cat "$CCW/env" 2>/dev/null)"
 eq "its worktree is removed" 1 "$(git -C "$TMP/repo" worktree list | grep -c .)"
@@ -1579,8 +1579,8 @@ reset; rm -f "$CCW"/*; PROJ_EXTRA="$(cc '"app/**/examples/**"' "\"$CC_SPY\"")" w
 run >/dev/null
 eq "a check whose paths the branch does not touch does not run" "0|ready" "$(ccruns)|$(res)"
 
-reset; rm -f "$CCW"/*
-PROJ_EXTRA="$(cc '"*.txt"' "'echo ran >> $CCW/runs; test -f fixed.txt || { echo branching definition refused; exit 1; }'")" write_config '["pr-ready"]' "$CC_AFTER"
+reset; rm -f "$CCW"/*; h="$(head_sha)"   # fails on the starting head, passes on the fix's
+PROJ_EXTRA="$(cc '"*.txt"' "'echo ran >> $CCW/runs; [ \"\$(git rev-parse HEAD)\" != $h ] || { echo branching definition refused; exit 1; }'")" write_config '["pr-ready"]' "$CC_AFTER"
 run >/dev/null
 eq "a failing contract check gets a fix run, then passes on the fix" "2|1|ready" "$(ccruns)|$(fix_runs)|$(res)"
 grep -qF '=== FAILED CHECK: contract: runner-validator' "$PD/ci-failure.log" && ok "the fix run's log names the contract check" || bad "log: $(cat "$PD/ci-failure.log")"
