@@ -20,6 +20,8 @@ jobs-tick.sh (every 60s; install-jobs.sh)
                            gh-claim.sh, tier github-claim
       github-issues:address-feedback  same handler: a reopened issue, keyed per reopen,
                            feedback comments in the item and the gate, branch decided by bash
+      github:pr-watch      job-github-pr-watch.sh: ledger → recorded branch → PR → one GraphQL read
+                           → push once per condition (CI failing, check stuck, new review/comment)
       slack:cr-qa          job-slack-cr-qa.sh: tiers → Slack read → crqa_candidates → status → ticket trust
                            → ledger + claim reaction → review → QA → comment / approve
 ```
@@ -103,6 +105,13 @@ Things a reader will otherwise "fix" back:
   by the tick once `guards.auto_resume_after_hours` (default 24, `0` = never) has passed. The
   failure streak survives the expiry, so one failed retry re-pauses and pushes again rather than
   waiting out another full streak.
+- **`agent.jobs.default_window` is resolved in `jobs_enumerate`.** The row's hours/days are the
+  effective window, so the tick, `jobs-ctl list` and `status` cannot disagree; `jobs_window_source`
+  says where it came from (`job` / `default` / `always` / `none`). A job's own `hours` or `days`
+  replaces the default whole (no field-by-field merge: `days: [sat]` alone must not inherit weekday
+  hours). `window: always` is the explicit opt-out; combining it with hours/days is invalid. The
+  default's keys are checked only for jobs that use it, and a bad default makes those jobs `invalid`
+  rather than unrestricted: a mistyped `hour:` must not silently run a job around the clock.
 - `JOBS_SUPPORTED` in `ea-config.sh` is the single list of runnable `integration:action` pairs.
 
 **Slack watch sources and status reactions** — things a reader will otherwise "fix" back:
@@ -572,3 +581,27 @@ Things a reader will otherwise "fix" back:
   GitHub and Slack credentials out of the run and of anything it executes.
 - **Script output stays local** (`out/<script>.log` in the run's temp dir, logged path in
   `state/jobs.log`): it can hold secrets, so the Jira comment carries names and exit codes only.
+
+## `github` / `pr-watch` (`job-github-pr-watch.sh`)
+
+Opt-in (add the job). Watches the open PRs the pipeline opened and pushes once when CI turns
+failing, a check is stuck past `stuck_after` (default `1h`), or a person posts a new review or
+comment. Things not to undo:
+- **Which PRs comes from bash-written state only.** Ledger rows (`autopilot-items.tsv`) whose
+  pipeline job (`autopilot_pipeline_job`, so a handoff counts for the target project) is in this
+  project, looked up by `state/pr-pipeline/<item>/branch` in the project's `github.repos`
+  (`gh pr list --head`, fork PRs ignored). Never queue frontmatter. An item with no PR after
+  `EA_PR_WATCH_FIND_DAYS` (14) days stops being looked up.
+- **Read-only.** `gh api user`, `gh pr list`, one `gh api graphql` query per open PR, each under
+  `with_timeout`; jq-free (`--jq`). `gh api user` failing is exit 3 (GitHub unavailable).
+- **Push once per condition.** State per PR in `state/jobs/<key>.prs/<owner>~<repo>~<n>`:
+  `ci_pushed` / `stuck_pushed` hold the head sha last pushed for (a new head can push again),
+  `seen` the newest review/comment time. State is written before the push, so a failed push is
+  not retried rather than repeated. Recoveries push nothing.
+- **Feedback excludes bots and you**: GraphQL `__typename == Bot`, logins ending `[bot]`, the
+  `gh api user` login (the pipeline posts as you) and `ignore_authors`. The job's first run only
+  records feedback already on open PRs; a PR found later counts all of its feedback, so a review
+  that lands before discovery is still pushed.
+- **A queued check with no start time counts from when the job first saw that head**, so it is
+  never stuck on first sight.
+- **Merged/closed is terminal** (`done=`); that PR is never read again.

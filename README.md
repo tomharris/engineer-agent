@@ -365,7 +365,7 @@ first error. With no jobs configured it says that nothing discovers new work.
 
 Inspect and control scheduled jobs (see [Scheduled Jobs](#scheduled-jobs)). `list` (the default)
 shows each job's interval, state (`idle` / `running` / `paused` / `invalid`), last run and next due
-time. `run` runs one now, ignoring its interval and hours. `resume` clears a pause, including the
+time, plus its effective run window and its source (`job` or `default`). `run` runs one now, ignoring its interval and hours. `resume` clears a pause, including the
 automatic one after repeated failures. `preview` dry-runs a Jira or GitHub `implement-next` job's rules
 (read-only): it fetches each rule's tickets and shows which one would be picked and why each other
 one was skipped.
@@ -822,6 +822,36 @@ projects:
         days: [mon, tue, wed, thu, fri]
         watch: [channels, mentions, my-threads]
         thread_ttl: 7d           # my-threads: how long after your answer a thread stays watched
+```
+
+**One window for all jobs.** `agent.jobs.default_window` (same `hours` / `days` format) applies to
+every job without its own `hours`/`days`. A job's own window replaces it whole; `window: always`
+opts a job out so it runs around the clock. A bad default makes the jobs that use it `invalid`.
+`/engineer-agent jobs` and `status` print each job's effective window and whether it came from the
+job or the default.
+
+```yaml
+agent:
+  jobs:
+    default_window:
+      hours: "8-18"
+      days: [mon, tue, wed, thu, fri]
+```
+
+**Watching the pipeline's own PRs** (`github` / `pr-watch`, opt-in). For each open PR an
+`implement-next` job opened (found from `state/autopilot-items.tsv` and the branch bash recorded,
+never queue frontmatter), it pushes one ntfy notification when CI turns failing (once per head
+commit), when a check has been running or queued longer than `stuck_after` (default `1h`, once per
+head), or when a person posts a new review or comment (bots, you and `ignore_authors` excluded).
+Recoveries push nothing; a merged or closed PR is dropped. Read-only: `gh pr list` and GraphQL
+queries, each with a timeout. The first run only records the feedback already on open PRs.
+
+```yaml
+      - id: pr-watch
+        integration: github
+        action: pr-watch
+        every: 10m
+        stuck_after: 1h
 ```
 
 Install the dispatcher once; it fires every minute and runs whatever is due:
@@ -1302,6 +1332,7 @@ scripts/
   jobs-draft.sh                Drafting run for a job's collected items
   job-watch.sh                 <integration>/watch job collector (github, github-issues, jira, slite, slack)
   job-slack-cr-qa.sh           slack/cr-qa job: review + QA a requested PR
+  job-github-pr-watch.sh       github/pr-watch job: push once on CI failing/stuck or new review on pipeline PRs
   lib-cr-qa.sh                 cr-qa request parsing, review, QA and comment helpers
   lib-review.sh                Review helpers shared by pr-pipeline.sh, implement-next and cr-qa
   lib-decision-log.sh          Append-only decisions.tsv for autopilot runs, copied into the completed item

@@ -82,6 +82,15 @@ session start, so an existing install needs `/plugin update engineer-agent` (or 
 the listener's own mtime self-reexec covers `approval-listener.sh` but not this.
 
 
+### PR watch pushes (`github` / `pr-watch`, opt-in)
+
+`job-github-pr-watch.sh` pushes an FYI (no buttons) when a PR an `implement-next` job opened
+starts failing CI, has a check stuck past `stuck_after`, or gets a new review/comment from a person.
+Each condition pushes once: per head commit for CI failing and stuck, per newest-seen timestamp for
+feedback (`state/jobs/<key>.prs/`). Recoveries push nothing. The PR link is built by bash from the
+repo and number; check names and logins come from GitHub, so links in them become `(link)`. See
+`scheduled-jobs.md`.
+
 (The `generate-qa` skill, when the app is reachable at `qa.base_url`, also runs its generated script and fixes failing scripted tests in place — fixing test defects but leaving genuine code-bug failures as reported findings, never demoting them to the manual checklist; best-effort, it skips execution and reports when the app is unreachable.) `scripts/lib-ntfy.sh` is the shared config reader sourced by `notify.sh` and `approval-listener.sh`.
 
 **Security:** on public `ntfy.sh` a topic name is effectively a password (the `command_topic` can trigger Slack posts / PR creation). Use high-entropy names, set `auth_token`, and/or self-host via `server`. The listener also defends in depth: it only accepts `approve`/`reject`, only item ids matching `^[A-Za-z0-9._-]+$`, and only acts on items still in `queue/drafts/` (idempotent via `state/ntfy-seen.yaml`).

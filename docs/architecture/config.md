@@ -50,6 +50,10 @@ Two `agent` subsections drive autonomy (both optional):
   / `mcp__slite__*` and needs none of this. **The credential is never in `engineer.yaml`** — these
   keys name *where* the secret is and `scripts/lib-secret.sh` resolves it (env → file → macOS
   Keychain) at use time. `scripts/setup-credentials.sh` stores and checks it.
+- `agent.jobs.default_window` — `{hours, days}` in the per-job format, applied to every scheduled
+  job without its own `hours`/`days` (a job's own window replaces it whole; `window: always` opts a
+  job out). Copied verbatim by `ea-config.sh` and validated by `jobs_validate` only for the jobs that
+  use it, so an unknown key or bad value makes those jobs `invalid`. See `scheduled-jobs.md`.
 - `agent.notify.turn_completions` — push an FYI at the end of every turn of an `implement-ticket` session (interactive and headless). Absent/false ⇒ off. Read by `yaml_agent_notify()` in `lib-paths.sh`; see "Turn-completion pushes (opt-in)".
 
 Slack access (`agent.slack`, optional) has **two selectable backends**, chosen by

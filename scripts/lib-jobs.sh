@@ -56,12 +56,29 @@ jobs_cfg_load() {
 _jcfg()  { awk -F= -v k="$1" '$1==k {sub(/^[^=]*=/,""); gsub(/\|/,"?"); print; exit}' <<< "$EA_JOBS_CFG"; }
 _jcfgl() { printf '%s\n' "$EA_JOBS_CFG" | awk -v p="$1[]=" 'index($0,p)==1 {print substr($0,length(p)+1)}' | tr '|' '?' | paste -sd, -; }
 
+JOBS_DEFAULT_WINDOW="agent.jobs.default_window"
+
+# jobs_window_source <slug> <idx> — where the job's effective hours/days come from:
+#   always   `window: always`, runs around the clock whatever the default says
+#   job      its own hours and/or days (the whole default is ignored, not merged field by field)
+#   default  agent.jobs.default_window
+#   none     no window anywhere
+jobs_window_source() {
+  local p="projects.$1.job.$2"
+  jobs_cfg_load
+  if [ "$(_jcfg "${p}.window")" = always ]; then echo always
+  elif [ -n "$(_jcfg "${p}.hours")$(_jcfgl "${p}.days")" ]; then echo job
+  elif [ -n "$(_ar_children "$JOBS_DEFAULT_WINDOW")" ]; then echo default
+  else echo none; fi
+}
+
 # jobs_enumerate — one '|'-separated row per configured job (not tab: `read` collapses empty
 # tab-separated fields, shifting every column after an unset `hours`):
 #   slug idx id integration action every hours days watch supported budget_usd pause_after
+# hours/days are the EFFECTIVE window (jobs_window_source), so every consumer applies the default.
 jobs_enumerate() {
   jobs_cfg_load
-  local slug n i p
+  local slug n i p h d
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
     n="$(_jcfg "projects.${slug}.job_count")"
@@ -69,9 +86,13 @@ jobs_enumerate() {
     i=0
     while [ "$i" -lt "$n" ]; do
       p="projects.${slug}.job.${i}"
+      h="$(_jcfg "${p}.hours")"; d="$(_jcfgl "${p}.days")"
+      if [ -z "$h$d" ] && [ "$(_jcfg "${p}.window")" != always ]; then
+        h="$(_jcfg "${JOBS_DEFAULT_WINDOW}.hours")"; d="$(_jcfgl "${JOBS_DEFAULT_WINDOW}.days")"
+      fi
       printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$slug" "$i" \
         "$(_jcfg "${p}.id")" "$(_jcfg "${p}.integration")" "$(_jcfg "${p}.action")" \
-        "$(_jcfg "${p}.every")" "$(_jcfg "${p}.hours")" "$(_jcfgl "${p}.days")" \
+        "$(_jcfg "${p}.every")" "$h" "$d" \
         "$(_jcfgl "${p}.watch")" "$(_jcfg "${p}.supported")" \
         "$(_jcfg "${p}.budget_usd")" "$(_jcfg "${p}.pause_after_failures")"
       i=$((i+1))
@@ -148,6 +169,8 @@ jobs_validate() {
       jobs_validate_implement "$slug" "$idx" github-issues || return 1 ;;
     slack:cr-qa)
       jobs_validate_cr_qa "$slug" "$idx" || return 1 ;;
+    github:pr-watch)
+      jobs_validate_pr_watch "$slug" "$idx" || return 1 ;;
     github:watch|github-issues:watch|jira:watch|slite:watch)
       jobs_validate_watch_source "$slug" "$integ" || return 1 ;;
   esac
@@ -155,17 +178,30 @@ jobs_validate() {
   secs="$(jobs_duration_seconds "$every")"
   [ -n "$secs" ] || { echo "every '${every}' must look like 30s, 5m, 2h or 1d"; return 1; }
   [ "$secs" -ge "$JOBS_MIN_EVERY" ] || { echo "every '${every}' is below the 1m floor"; return 1; }
+  jobs_cfg_load
+  local win wpre=""; win="$(_jcfg "projects.${slug}.job.${idx}.window")"
+  case "$win" in
+    "") ;;
+    always) [ -z "$(_jcfg "projects.${slug}.job.${idx}.hours")$(_jcfgl "projects.${slug}.job.${idx}.days")" ] \
+              || { echo "window 'always' cannot be combined with hours/days"; return 1; } ;;
+    *) echo "window '${win}' must be 'always' (or omitted)"; return 1 ;;
+  esac
+  case "$(jobs_window_source "$slug" "$idx")" in
+    default|none)
+      _ar_check_keys "$JOBS_DEFAULT_WINDOW" "hours days" "$JOBS_DEFAULT_WINDOW" || return 1
+      wpre="${JOBS_DEFAULT_WINDOW}." ;;
+  esac
   if [ -n "$hours" ]; then
     if [[ "$hours" =~ ^([0-9]{1,2})-([0-9]{1,2})$ ]]; then
       [ $((10#${BASH_REMATCH[1]})) -lt $((10#${BASH_REMATCH[2]})) ] && [ $((10#${BASH_REMATCH[2]})) -le 24 ] \
-        || { echo "hours '${hours}' must be start-end with 0 <= start < end <= 24"; return 1; }
+        || { echo "${wpre}hours '${hours}' must be start-end with 0 <= start < end <= 24"; return 1; }
     else
-      echo "hours '${hours}' must look like 9-17"; return 1
+      echo "${wpre}hours '${hours}' must look like 9-17"; return 1
     fi
   fi
   if [ -n "$days" ]; then
     for d in ${days//,/ }; do
-      case " $JOBS_DAYS " in *" $d "*) ;; *) echo "days entry '${d}' must be one of: ${JOBS_DAYS}"; return 1 ;; esac
+      case " $JOBS_DAYS " in *" $d "*) ;; *) echo "${wpre}days entry '${d}' must be one of: ${JOBS_DAYS}"; return 1 ;; esac
     done
   fi
   if [ -n "$budget" ] && ! [[ "$budget" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
@@ -219,6 +255,18 @@ jobs_validate_implement() {
   done < <(yaml_project_list "$slug" exec allowed_commands)
   [ "$ok" = 1 ] || { echo "${tracker}:implement-next needs projects.${slug}.exec.allowed_commands (build/test commands for the confined run)"; return 1; }
   jobs_validate_after_pr "$slug" "$idx"
+}
+
+# jobs_validate_pr_watch <slug> <idx> — the github/pr-watch job (scripts/job-github-pr-watch.sh).
+jobs_validate_pr_watch() {
+  local p="projects.$1.job.$2" v
+  jobs_cfg_load
+  [ -n "$(gr_project_repos "$1")" ] || { echo "github:pr-watch needs projects.$1.github.owner and github.repos"; return 1; }
+  v="$(_jcfg "$p.stuck_after")"
+  [ -z "$v" ] || [ -n "$(jobs_duration_seconds "$v")" ] || { echo "github:pr-watch stuck_after '${v}' must look like 30m or 2h"; return 1; }
+  while IFS= read -r v; do
+    [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || { echo "ignore_authors entry '${v}' is not a GitHub login"; return 1; }
+  done < <(_arcl "$p.ignore_authors")
 }
 
 # crqa_channels <job prefix> — the cr-qa job's channel IDs, one per line: `channel` is one ID or a list.

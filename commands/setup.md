@@ -76,6 +76,12 @@ Write the template contents to `~/.local/share/engineer-agent/engineer.yaml`, re
 - Replace `owner` and `repos` with detected GitHub values
 - Leave other integration fields as placeholder values for the user to fill in
 
+Then ask (optional): "Should scheduled jobs only run during certain hours/days by default? (e.g.
+`8-18`, mon–fri; blank = around the clock)". If they give one, set it as `agent.jobs.default_window`
+(`hours: "<start>-<end>"`, machine-local, end exclusive; `days:` a list of `mon`…`sun`). Any job
+without its own `hours`/`days` uses it; a job opts out with `window: always`. Leave it out if they
+skip.
+
 ### 5. Run install-jobs.sh
 
 Execute via Bash:
@@ -90,7 +96,8 @@ This script handles:
   LaunchAgent** (`engineer-agent-jobs`) on macOS, or a **crontab entry** on Linux
 
 Discovery is per-project `watch` jobs (`projects.<slug>.jobs`); nothing is discovered until the
-project has some. Business hours and cadence are per job (`every`, `hours`, `days`).
+project has some. Cadence is per job (`every`); business hours are per job (`hours`, `days`) or
+the `agent.jobs.default_window` asked for above.
 
 If the user runs a non-default `claude` binary, pass `CLAUDE_BIN=/abs/path bash …/install-jobs.sh`
 so it's baked into the LaunchAgent/crontab.

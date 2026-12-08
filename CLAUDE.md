@@ -43,7 +43,7 @@ docs/architecture/          detailed design rationale (read before changing that
 
 ## Core invariants
 
-- **Polling reads; only `execute-item` writes.** Collectors (`job-watch.sh`) call read verbs only and
+- **Polling reads; only `execute-item` writes.** Collectors (`job-watch.sh`, `job-github-pr-watch.sh`) call read verbs only and
   the drafting run (`jobs-draft.sh`, `lib-poll-allowlist.sh`) allowlists read verbs only; posting
   verbs live behind the gate. New source ⇒ add its read verbs (and read-only preflights) only.
 - **`execute-item` is the single definition of approval** for both `review-queue` and remote
