@@ -279,9 +279,42 @@ _crqa_validate_runners() {
 
 # jobs_validate_after_pr <slug> <idx> — the optional after_pr block (scripts/pr-pipeline.sh).
 # Unknown keys are errors: a mistyped `mark_redy` must not silently leave a PR in draft forever.
+# contract_check_seconds <value> — a contract check's timeout in seconds: bare seconds or a
+# duration (5m); empty for a malformed value. Absent => 600.
+contract_check_seconds() {
+  if [ -z "$1" ]; then echo 600
+  elif [[ "$1" =~ ^[1-9][0-9]{0,5}$ ]]; then echo "$1"
+  else jobs_duration_seconds "$1"; fi
+}
+
+# jobs_validate_contract_checks <slug> — projects.<slug>.contract_checks: a list of
+# {name, paths, command, timeout}. after_pr runs them, so an after_pr job validates them.
+jobs_validate_contract_checks() {
+  local slug="$1" n i p v names=" "
+  jobs_cfg_load
+  [ -z "$(_arc "projects.${slug}.contract_checks_not_list")" ] || { echo "contract_checks must be a list"; return 1; }
+  n="$(_arc "projects.${slug}.contract_check_count")"
+  i=0
+  while [ "$i" -lt "${n:-0}" ]; do
+    p="projects.${slug}.contract_check.${i}"
+    _ar_check_keys "$p" "name paths command timeout" "contract_checks[${i}]" || return 1
+    v="$(_arc "$p.name")"
+    [[ "$v" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]] || { echo "contract_checks[${i}].name '${v}' must match [a-z0-9][a-z0-9_-]*"; return 1; }
+    case "$names" in *" $v "*) echo "contract_checks: duplicate name '${v}'"; return 1 ;; esac
+    names="${names}${v} "
+    [ -n "$(_arc "$p.command")" ] || { echo "contract_checks[${i}].command is required"; return 1; }
+    [ -n "$(_arcl "$p.paths" | grep .)" ] || { echo "contract_checks[${i}].paths needs at least one glob"; return 1; }
+    v="$(_arc "$p.timeout")"
+    [ -n "$(contract_check_seconds "$v")" ] || { echo "contract_checks[${i}].timeout '${v}' must be seconds or look like 5m"; return 1; }
+    i=$((i+1))
+  done
+  return 0
+}
+
 jobs_validate_after_pr() {
   local p="projects.$1.job.$2.after_pr" k v
   [ -n "$(_ar_children "$p")" ] || return 0
+  jobs_validate_contract_checks "$1" || return 1
   _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce" "after_pr" || return 1
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
   _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts" "after_pr.browser" || return 1

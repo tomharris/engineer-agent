@@ -84,6 +84,15 @@ every call site does is resolve the **effective Slack binary**, then invoke it i
 
 To find config for a specific project, look up `projects.<slug>`. Each project entry has `path`, `tracker`, `github`, `slack`, `jira`, `slite`, `qa`, and (optional) `exec`, `investigation` and `jobs` subsections. `jobs` is a list of scheduled jobs — see "Scheduled jobs". `investigation` overrides the global kind lists for this project and carries `on_complete_status` — a Jira status to move the ticket to after a successful findings comment. Empty/absent ⇒ no transition, **and the transition MCP verbs are not added to the confined run's allowlist at all**, so capability follows config. `exec.allowed_commands` is the build/test command allowlist for confined headless ticket implementation — see "Confined headless ticket implementation" under Notifications & Remote Approval. `exec.worktree_setup` (shell string, run by bash in each run worktree with `EA_PROJECT_PATH` set) provides what a worktree lacks (dependencies, generated files); `exec.validate` (one simple command whose first word is in `allowed_commands`) is the check a code-writing run must pass to report `complete`; `exec.test` (same rules, optional) takes test paths and runs only those, for iterating between full checks. All three apply to the implementation run and to `after_pr` fix runs; see `confined-runs.md`. The `tracker` field (`"jira"` | `"github-issues"` | `"none"`) determines which ticket tracker a project uses. If absent, it's inferred: `jira` section present → `"jira"`, `github.issues` section present → `"github-issues"`, neither → `"none"`.
 
+`projects.<slug>.contract_checks` (optional) is a list of `{name, paths, command, timeout}`: checks
+that what this repo produces still passes a consuming repo's validator. `after_pr` runs each one
+whose `paths` globs match a file the PR branch changes, after CI passes; bash runs `command` (a
+config shell string) from a worktree of the PR head under `env -i`, and a failure feeds the CI fix
+loop. `ea-config.sh` copies the list verbatim (`contract_check.<i>.*`, plus
+`contract_checks_not_list` for a mapping or scalar) and `jobs_validate_contract_checks` rejects an
+unknown key, a missing `command` or `paths`, a non-slug or duplicate `name` and a bad `timeout`
+(seconds or `5m`), which makes every `after_pr` job of the project invalid. See `scheduled-jobs.md`.
+
 ### Jira Multi-Source Config
 
 The `jira` section supports watching multiple Jira projects per engineer-agent project via a `sources` array:

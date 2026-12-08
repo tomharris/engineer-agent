@@ -83,6 +83,12 @@ projects:
       title_keywords: []                      # explicitly DISABLES the title tier
     slite:
       doc_labels: ["needs-review"]
+    contract_checks:
+      - name: runner-validator
+        paths: ["app/**/examples/**", "lib/*.json"]
+        command: "~/bin/check 'a b'"
+        timeout: 300
+        comand: typo
 YAML
 
 D="$("$EA" dump)"
@@ -132,6 +138,18 @@ eq "slite absent"            "skipped:no slite section configured" "$(g projects
 eq "slite configured"        "configured" "$(g projects.overridden.source.slite)"
 # A project with no github section at all must skip PR review, not error.
 eq "no github -> skip PRs"   "skipped:no github section configured" "$(g projects.explicit-jira.source.github)"
+
+echo "== contract_checks: copied verbatim for the validator =="
+eq "count"                "1" "$(g projects.overridden.contract_check_count)"
+eq "name"                 "runner-validator" "$(g projects.overridden.contract_check.0.name)"
+eq "paths keep their globs" "app/**/examples/** lib/*.json" "$(gl projects.overridden.contract_check.0.paths)"
+eq "command kept whole"   "~/bin/check 'a b'" "$(g projects.overridden.contract_check.0.command)"
+eq "timeout"              "300" "$(g projects.overridden.contract_check.0.timeout)"
+eq "unknown key reaches the validator" "typo" "$(g projects.overridden.contract_check.0.comand)"
+eq "absent: count 0, not flagged" "0|" "$(g projects.inferred-gh.contract_check_count)|$(g projects.inferred-gh.contract_checks_not_list)"
+mkdir -p "$TMP/cc"; printf 'projects:\n  p:\n    path: /tmp/f\n    contract_checks: { name: x }\n' > "$TMP/cc/engineer.yaml"
+eq "a mapping is flagged" "projects.p.contract_check_count=0 projects.p.contract_checks_not_list=1" \
+   "$(EA_AGENT_DIR="$TMP/cc" "$EA" dump | grep contract_check | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== security: secrets must never reach the normalized view =="
 # On public ntfy.sh the command_topic is effectively a password for remote approval. A poller has

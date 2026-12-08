@@ -1558,6 +1558,58 @@ run >/dev/null
 eq "an agent worktree a process is working in is left alone" "stopped|0" "$(res)|$(fix_runs)"
 kill "$busy" 2>/dev/null; wait "$busy" 2>/dev/null; unhold "$leak"
 
+echo "== contract checks"
+# cc <paths> <command> [timeout] — one projects.web.contract_checks entry named runner-validator.
+cc() { printf '    contract_checks:\n      - name: runner-validator\n        paths: [%s]\n        command: %s\n        timeout: %s\n' "$1" "$2" "${3:-60}"; }
+CCW="$TMP/cc"; mkdir -p "$CCW"
+CC_SPY="pwd > $CCW/pwd; cat a.txt > $CCW/seen; echo \${GITHUB_TOKEN:-none} > $CCW/env; echo ran >> $CCW/runs"
+ccruns() { if [ -f "$CCW/runs" ]; then grep -c . "$CCW/runs"; else echo 0; fi; }
+CC_AFTER='{ mark_ready: true, ci: { fix_attempts: 1 } }'
+
+reset; rm -f "$CCW"/*; PROJ_EXTRA="$(cc '"*.txt"' "\"$CC_SPY\"")" write_config '["pr-ready"]' "$CC_AFTER"
+GITHUB_TOKEN=gh-secret run >/dev/null
+eq "a matching contract check runs once and the PR goes ready" "1|ready|0" "$(ccruns)|$(res)|$(fix_runs)"
+eq "it runs in a worktree of the checked head" a "$(cat "$CCW/seen" 2>/dev/null)"
+case "$(cat "$CCW/pwd" 2>/dev/null)" in "$(cd "$EA_AGENT_DIR" && pwd -P)"/worktrees/*) ok "its cwd is an agent worktree" ;; *) bad "cwd: $(cat "$CCW/pwd" 2>/dev/null)" ;; esac
+eq "it sees no credential env vars" none "$(cat "$CCW/env" 2>/dev/null)"
+eq "its worktree is removed" 1 "$(git -C "$TMP/repo" worktree list | grep -c .)"
+grep -q $'\tcontract\trunner-validator passed\t' "$PD/decisions.tsv" && ok "the decision log records the pass" || bad "decisions: $(cat "$PD/decisions.tsv")"
+
+reset; rm -f "$CCW"/*; PROJ_EXTRA="$(cc '"app/**/examples/**"' "\"$CC_SPY\"")" write_config '["pr-ready"]' "$CC_AFTER"
+run >/dev/null
+eq "a check whose paths the branch does not touch does not run" "0|ready" "$(ccruns)|$(res)"
+
+reset; rm -f "$CCW"/*
+PROJ_EXTRA="$(cc '"*.txt"' "'echo ran >> $CCW/runs; test -f fixed.txt || { echo branching definition refused; exit 1; }'")" write_config '["pr-ready"]' "$CC_AFTER"
+run >/dev/null
+eq "a failing contract check gets a fix run, then passes on the fix" "2|1|ready" "$(ccruns)|$(fix_runs)|$(res)"
+grep -qF '=== FAILED CHECK: contract: runner-validator' "$PD/ci-failure.log" && ok "the fix run's log names the contract check" || bad "log: $(cat "$PD/ci-failure.log")"
+grep -qF 'branching definition refused' "$PD/ci-failure.log" && ok "the fix run's log carries the check's output" || bad "no output in the log"
+grep -q 'contract check' "$CLAUDE_ARGS" && ok "the fix prompt explains the contract check" || bad "fix prompt has no contract note"
+
+reset; rm -f "$CCW"/*; PROJ_EXTRA="$(cc '"*.txt"' "'echo nope; exit 1'")" write_config '["pr-ready"]' "$CC_AFTER"
+run >/dev/null
+eq "a contract check still failing after the fix stops the pipeline" \
+  "stopped	CI still failing after 1 fix attempt(s): contract: runner-validator|0" "$(cat "$PD/result")|$(readied)"
+
+reset; rm -f "$CCW"/*; PROJ_EXTRA="$(cc '"*.txt"' "'sleep 5'" 1)" write_config '["pr-ready"]' "$CC_AFTER"
+run >/dev/null
+eq "a contract check that times out stops without a fix run" \
+  "stopped	contract check runner-validator could not run (timed out after 1s)|0" "$(cat "$PD/result")|$(fix_runs)"
+
+reset; rm -f "$CCW"/*; PROJ_EXTRA="$(cc '"*.txt"' "'no-such-validator-cmd'")" write_config '["pr-ready"]' "$CC_AFTER"
+run >/dev/null
+eq "a contract check that cannot be found stops without a fix run" \
+  "stopped	contract check runner-validator could not run (exit 127)|0" "$(cat "$PD/result")|$(fix_runs)"
+
+reset; rm -f "$CCW"/*
+printf '%s\tweb.auto\tready\tENG-7\tjira\n' "$ITEM" > "$EA_AGENT_DIR/state/autopilot-items.tsv"
+AGENT_EXTRA="$JIRA_AGENT" PROJ_EXTRA="$QA_PROJ
+$(cc '"*.txt"' true)" JOB_INTEG=jira write_config '["pr-ready", "qa-publish"]' "$QA_AFTER"
+run >/dev/null
+grep -qxF 'Contract checks: runner-validator passed' "$ST/pr-comment.md" && ok "the QA comment lists the contract check" || bad "comment: $(cat "$ST/pr-comment.md")"
+jq -r .markdown "$ST/slite-note.json" | grep -qxF 'Contract checks: runner-validator passed' && ok "the QA note lists it" || bad "note lacks contract line"
+
 echo "== validation"
 valid() { ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"
             rows="$(jobs_enumerate)"; jobs_validate "$(printf '%s\n' "$rows" | head -1)" "$rows" ); }
@@ -1648,6 +1700,23 @@ eq "qa.instructions is a valid key" "" "$(valid)"
 PROJ_EXTRA='    qa: { document_to: slite, document_parent: "P1" }' JOB_INTEG=jira write_config '[]' \
   '{ security: { command: "~/bin/review", fix_attempts: 1, timeout: 30m }, qa: { document: true }, transition: "Code Review", announce: { channel: C1 } }'
 eq "the full handoff block is valid on a jira job" "" "$(valid)"
+PROJ_EXTRA="$(cc '"a/**"' run 5m)" write_config '[]'
+eq "a contract check is valid" "" "$(valid)"
+PROJ_EXTRA="$(cc '"a/**"' run)
+        comand: x" write_config '[]'
+eq "an unknown contract_checks key is refused" "contract_checks[0]: unknown key 'comand' (allowed: name paths command timeout)" "$(valid)"
+PROJ_EXTRA="$(cc '"a/**"' '""')" write_config '[]'
+eq "a contract check without a command is refused" "contract_checks[0].command is required" "$(valid)"
+PROJ_EXTRA="$(cc '' run)" write_config '[]'
+eq "a contract check without paths is refused" "contract_checks[0].paths needs at least one glob" "$(valid)"
+PROJ_EXTRA="$(cc '"a/**"' run soon)" write_config '[]'
+eq "a bad contract check timeout is refused" "contract_checks[0].timeout 'soon' must be seconds or look like 5m" "$(valid)"
+PROJ_EXTRA="$(cc '"a/**"' run | sed 's/runner-validator/Runner Validator/')" write_config '[]'
+eq "a contract check name that is not a slug is refused" "contract_checks[0].name 'Runner Validator' must match [a-z0-9][a-z0-9_-]*" "$(valid)"
+PROJ_EXTRA="$(cc '"a/**"' run; cc '"b/**"' run | tail -n +2)" write_config '[]'
+eq "duplicate contract check names are refused" "contract_checks: duplicate name 'runner-validator'" "$(valid)"
+PROJ_EXTRA='    contract_checks: { name: x, command: y }' write_config '[]'
+eq "contract_checks as a mapping is refused" "contract_checks must be a list" "$(valid)"
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"

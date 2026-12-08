@@ -219,6 +219,14 @@ Review the diff for (scoped-to-self-review version of `review-pr`'s checklist):
 - **Scope & conventions** — follows the repo's CLAUDE.md patterns; no unrelated refactors; no
   leftover debug output, dead code, or secrets in the diff
 
+**Cross-repo contracts.** When the change produces data another repo consumes (a definition, an
+event, a published schema or API shape), tests that check the producer against its own output do
+not prove the consumer accepts it. Look up `projects.<slug>.contract_checks` in the config: if a
+check's `paths` match the diff, run its `command` exactly as written from the worktree root (in a
+confined run only if your allowlist covers it; otherwise say so, since `after_pr` runs it from bash
+once CI is green) and treat a failure as a Critical finding. If none is configured, add a
+`self-review` row saying the change feeds another repo and no contract check is configured.
+
 Then run the adversarial pass, once, on the same diff. Follow
 `${CLAUDE_PLUGIN_ROOT}/references/adversarial-review.md`
 (fall back to `{this-skill-dir}/../../references/adversarial-review.md`): a fresh agent challenges the design, assumptions, simplicity and implementation. The goal

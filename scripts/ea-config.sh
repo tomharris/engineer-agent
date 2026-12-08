@@ -185,6 +185,20 @@ _emit_rules() {
     }'
 }
 
+# _emit_contract_checks <slug> — projects.<slug>.contract_checks verbatim (contract_checks[i] ->
+# contract_check.i), so jobs_validate_contract_checks can reject an unknown or missing key. A
+# mapping or scalar where the list belongs is flagged rather than dropped.
+_emit_contract_checks() {
+  local slug="$1"
+  printf 'projects.%s.contract_check_count=%s\n' "$slug" "$(yaml_seq_len "projects.${slug}.contract_checks")"
+  printf '%s\n' "$YAML_DUMP_CACHE" | awk -v src="projects.${slug}.contract_checks" -v dst="projects.${slug}.contract_check." -v flag="projects.${slug}.contract_checks_not_list=1" '
+    index($0, src "[") == 1 {
+      rest = substr($0, length(src) + 2); n = index(rest, "]")
+      print dst substr(rest, 1, n - 1) substr(rest, n + 1)
+    }
+    (index($0, src ".") == 1 || index($0, src "=") == 1) && !bad { bad = 1; print flag }'
+}
+
 cmd_projects() { yaml_keys projects; }
 
 _dump_uncached() {
@@ -332,6 +346,7 @@ _dump_uncached() {
     for w in github github_issues slack jira slite; do
       printf 'projects.%s.source.%s=%s\n' "$slug" "$w" "$(_source_state "$slug" "$w")"
     done
+    _emit_contract_checks "$slug"
     _emit_jobs "$slug"
   done < <(yaml_keys projects)
 }

@@ -300,6 +300,19 @@ projects:
       # worktree_setup: 'cp -Rc "$EA_PROJECT_PATH/node_modules" node_modules'
       # validate: "bin/rails test"
       # test: "bin/rails test"
+    # Cross-repo contract checks — OPTIONAL. When this repo produces data another repo consumes
+    # (a definition, an event, a published schema), check it against the CONSUMER's validator, not
+    # this repo's own tests. after_pr runs each check whose `paths` (globs; * also matches /) match a
+    # file the PR branch changes, once CI is green: bash runs `command` (a shell string, never model
+    # text) from a worktree of the PR head under `env -i` (PATH, HOME, USER, LANG, TMPDIR only), with
+    # `timeout` (seconds or 5m; default 600). Exit 0 passes; any other exit is a failing check the
+    # CI fix run addresses (sharing after_pr.ci.fix_attempts); a timeout or exit 126/127 stops the
+    # pipeline. Point `command` at the consumer's checkout on its latest main.
+    # contract_checks:
+    #   - name: runner-validator
+    #     paths: ["app/Workflows/**/examples/**"]
+    #     command: "~/bin/check-against-runner.sh"
+    #     timeout: 300
     # Investigation deliverable — OPTIONAL. Overrides agent.investigation.* for this project (per
     # key, REPLACING the list rather than merging), and says what happens to the ticket after the
     # findings comment is posted. Omit the whole block and the global lists apply with no transition.
