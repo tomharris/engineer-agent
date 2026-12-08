@@ -218,7 +218,8 @@ After the three QA phases complete, update the file's frontmatter `status` to `c
      code block with `mcp__slite__append-blocks` (one call per script or test file) under its
      heading.
   5. Read the note back with `mcp__slite__get-note` (format `md`). If it contains
-     `~/.local/share/engineer-agent`, `/Users/`, `{scratchpad}` or `repl-` file names, or is
+     `~/.local/share/engineer-agent` (or any other path into engineer-agent's runtime: its
+     `adapters/`, `${CLAUDE_PLUGIN_ROOT}`), `/Users/`, `{scratchpad}` or `repl-` file names, or is
      missing any script or test file from step 3, fix it in place before reporting.
   6. On success, print: `QA plan documented to Slite: {note_url}`.
      On any failure (channel resolution or note creation), print a warning with the error

@@ -390,6 +390,18 @@ security → CI → browser → QA → ready → transition → announce. Things
   checked (name `repl-<N>.txt`, at most 64 KiB, no web address) and kept in memory before it runs,
   and only that text is published, in a fence longer than any backtick run in it. A refused
   script never runs and is never published. Its output stays in `qa/repl-<N>.out`.
+- **Published QA text names nothing of engineer-agent's runtime.** A plan once told the QA
+  developer to run `bash ~/.local/share/engineer-agent/adapters/main/qa-repl.sh < repl-1.txt`; they
+  have no engineer-agent, so it was unusable. `ea_runtime_ref` (`lib-review.sh`, the one pattern
+  list: the resolved `EA_AGENT_DIR` and plugin root, `.local/share/engineer-agent` however `HOME` is
+  spelled, `$XDG_DATA_HOME/engineer-agent`, `$EA_AGENT_DIR`, `$CLAUDE_PLUGIN_ROOT`, a path starting
+  `adapters/`) refuses a QA or REPL script that names one, before it runs, like a web address.
+  Published scripts stay verbatim, so the rest of the note and the PR/Jira comments go through
+  `ea_runtime_redact`, which then changes only prose. A `qa.repl.command` that is itself an adapter
+  still runs every script (adapters, `qa.auth`, `serve` and `security.command` are the pipeline's
+  own execution and are unaffected); the note then tells the reviewer to pipe the script to the
+  command its opening comment names, which the prompt asks for. `cr-qa` publishes no scripts; its QA
+  comment is redacted the same way.
 - **`qa.script` is a second opt-in for model-written code: a QA script a reviewer can run.** JSON
   checks are single requests, so a change that only alters what an existing endpoint accepts (a
   validator behind publish, say) or needs a flow (create, then publish, then read back) left the

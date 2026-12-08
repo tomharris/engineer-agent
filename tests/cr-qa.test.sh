@@ -372,6 +372,11 @@ has "could-not-run reason names the script" "ENG-7-qa.sh: could not run — no d
 crqa_qa_comment "$TMP/qw" notrun https://github.com/acme/web/pull/7 "$TMP/qw/c.md"
 eq "could-not-run comment header" "QA could not run for https://github.com/acme/web/pull/7" "$(head -1 "$TMP/qw/c.md")"
 has "could-not-run comment carries the reason" "ENG-7-qa.sh: could not run — no database in the runner" "$(cat "$TMP/qw/c.md")"
+qa_setup 255; fx verdict '{"acs":[{"ac":"AC1","result":"fail","evidence":"e"}],"not_run":[{"script":"ENG-7-qa.sh","reason":"rerun with bash ~/.local/share/engineer-agent/adapters/main/qa-php.sh, or '"$EA_AGENT_DIR"'/hooks/x.sh"}],"summary":"s","nonce":"NONCE"}'
+qa >/dev/null; crqa_qa_comment "$TMP/qw" notrun https://github.com/acme/web/pull/7 "$TMP/qw/c.md"
+grep -qE 'engineer-agent/|adapters/|'"$EA_AGENT_DIR" "$TMP/qw/c.md" && bad "the comment names engineer-agent's runtime: $(cat "$TMP/qw/c.md")" \
+  || ok "the comment names no engineer-agent runtime path"
+has "the comment says a path was removed" "rerun with bash [engineer-agent path removed], or [engineer-agent path removed]" "$(cat "$TMP/qw/c.md")"
 qa_setup 0; fx verdict '{"acs":[{"ac":"AC1","result":"pass","evidence":"ok"}],"not_run":[{"script":"ENG-7-qa.sh","reason":"r"}],"summary":"s","nonce":"NONCE"}'
 qa; eq "not_run is ignored for a script that exited 0" 0 "$?"
 qa_setup 1; fx verdict '{"acs":[{"ac":"AC1","result":"pass","evidence":"ok"}],"not_run":[{"script":"other.sh","reason":"r"}],"summary":"s","nonce":"NONCE"}'

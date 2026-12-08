@@ -13,6 +13,8 @@ Generate a hybrid QA test plan from ticket acceptance criteria and branch code c
 - **unit** — test files in the project's own framework (pytest, RSpec, Jest, ...), run by `test_command`
 - **REPL** — short self-checking scripts piped to `repl_command`, for behavior that needs the app's runtime (a Rails console with a database, a configured Django shell)
 
+**Every runnable step must be self-contained.** The plan is published for a QA developer who does not have engineer-agent installed. Inline each full command and script; never point at engineer-agent's runtime: `~/.local/share/engineer-agent` (or `$HOME/…`, the resolved agent dir), its `adapters/`, or `${CLAUDE_PLUGIN_ROOT}`. Adapters are for engineer-agent's own execution only. When `repl_command` or `test_command` is such an adapter, name the project's own command a reviewer runs instead (read the project for it). The scheduled `after_pr` pipeline enforces the same rule in bash: a script naming the runtime is refused and never published.
+
 ## Tools Needed
 
 - `Read`, `Write` — read/write queue items and project files
@@ -274,7 +276,7 @@ def test_rejects_an_unknown_duration_part():
 
 #### 2.7. Compose REPL Tests
 
-For each REPL-test AC, write a script for `repl_command` (stdin, non-interactive) that sets up what it needs, exercises the behavior, and checks the result itself: print `PASS: {description}` or `FAIL: {description} (expected X, got Y)` per check, and exit non-zero if any check failed. A REPL test that only prints a value for a person to read is not a test.
+For each REPL-test AC, write a script for `repl_command` (stdin, non-interactive), opening with a comment that names the project command a reviewer pipes it to (not an engineer-agent adapter), that sets up what it needs, exercises the behavior, and checks the result itself: print `PASS: {description}` or `FAIL: {description} (expected X, got Y)` per check, and exit non-zero if any check failed. A REPL test that only prints a value for a person to read is not a test.
 
 ```ruby
 # AC3 — run with: bin/rails runner -
@@ -431,7 +433,7 @@ Run from the branch root with `{test_command} ea_qa`.
 
 {for each REPL test, the fixed version:}
 #### AC {N}: {text} ({in-repo | consumer | cross-repo: {slug}})
-Run with `{repl_command}` from {the branch root | the {slug} worktree with {pkg} redirected to this branch}, script on stdin. {for a cross-repo test expected to fail until the consumer's change lands, say so}
+Run with `{repl_command, or the project's own command when that is an engineer-agent adapter}` from {the branch root | the {slug} worktree with {pkg} redirected to this branch}, script on stdin. {for a cross-repo test expected to fail until the consumer's change lands, say so}
 ```{language}
 {script}
 ```

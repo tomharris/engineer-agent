@@ -496,6 +496,7 @@ qa_auth_headers() {
 # QA_REPL_NAMES/TEXTS/RESULTS arrays.
 QA_UNIT_DIR=ea_qa
 QA_REPL_DIR=ea_repl
+EA_RUNTIME_RULE='~/.local/share/engineer-agent, its adapters/, ${CLAUDE_PLUGIN_ROOT}'
 QA_REPL_MAX=10
 QA_REPL="" QA_REPL_STOP="" QA_REPL_NAMES=() QA_REPL_TEXTS=() QA_REPL_RESULTS=()
 qa_stage() {
@@ -524,11 +525,11 @@ qa_stage() {
   if [ -n "$repl_cmd" ]; then
     mkdir -p "$WT/$QA_REPL_DIR"
     tools+=( "Edit(/${WT}/${QA_REPL_DIR}/**)" )
-    repl_rule="Also write REPL scripts a reviewer reruns by hand: for each acceptance criterion reachable by calling library, model or service code directly, one file ${WT}/${QA_REPL_DIR}/repl-<N>.txt (N from 1, at most ${QA_REPL_MAX}; you may write there too) holding exactly the input bash pipes on stdin to \`${repl_cmd}\` from the branch root. Each sets up what it needs, exercises its criterion through the code's public interface, prints 'PASS: <check>' or 'FAIL: <check> (expected <x>, got <y>)' per check, and names no web address (it is published, or refused if it does). "
+    repl_rule="Also write REPL scripts a reviewer reruns by hand: for each acceptance criterion reachable by calling library, model or service code directly, one file ${WT}/${QA_REPL_DIR}/repl-<N>.txt (N from 1, at most ${QA_REPL_MAX}; you may write there too) holding exactly the input bash pipes on stdin to \`${repl_cmd}\` from the branch root. Each sets up what it needs, exercises its criterion through the code's public interface, prints 'PASS: <check>' or 'FAIL: <check> (expected <x>, got <y>)' per check, and names no web address (it is published, or refused if it does). Each is published for a reviewer who does not have engineer-agent: \`${repl_cmd}\` is this pipeline's own runner, so start each script with a comment in its language naming the project's own command a reviewer pipes it to from the branch root (read the worktree for it), and name no engineer-agent path (${EA_RUNTIME_RULE}), or it is refused. "
   fi
   if qa_script_on; then
     local_curl_args "$url" "$(_arc "$srv.insecure")"; pin="${LCA[*]-}"
-    script_rule="'## QA Script' — one \`\`\`bash block: a self-contained bash script a reviewer can run on their own, which bash also runs now against the branch served at ${url}. It exercises every acceptance criterion the running app can reach, including behavior the diff changes behind an endpoint it does not touch (for example a request that saves, validates or publishes what the change now checks) and flows that need several requests in order, passing values from one response to the next. Send every request with curl${pin:+ ${pin}} to \"\${QA_BASE_URL:-${url}}\", written exactly so (no other spelling of that address); when a check needs a signed-in caller, the script signs in itself (read the worktree for how the local server's seed login works); set up any state it needs itself; use only bash, curl, jq and the tooling the local server is built with; write only under \$TMPDIR. Print 'PASS: <check>' or 'FAIL: <check> (expected <x>, got <y>)' per check and exit non-zero when any check fails. No other web address may appear in it, or it is refused. Acceptance criteria the script covers are not manual items; "
+    script_rule="'## QA Script' — one \`\`\`bash block: a self-contained bash script a reviewer can run on their own, which bash also runs now against the branch served at ${url}. It exercises every acceptance criterion the running app can reach, including behavior the diff changes behind an endpoint it does not touch (for example a request that saves, validates or publishes what the change now checks) and flows that need several requests in order, passing values from one response to the next. Send every request with curl${pin:+ ${pin}} to \"\${QA_BASE_URL:-${url}}\", written exactly so (no other spelling of that address); when a check needs a signed-in caller, the script signs in itself (read the worktree for how the local server's seed login works); set up any state it needs itself; use only bash, curl, jq and the tooling the local server is built with; write only under \$TMPDIR. Print 'PASS: <check>' or 'FAIL: <check> (expected <x>, got <y>)' per check and exit non-zero when any check fails. No other web address may appear in it, or it is refused. It is published for a reviewer who does not have engineer-agent: inline everything it runs and name no engineer-agent path (${EA_RUNTIME_RULE}), or it is refused. Acceptance criteria the script covers are not manual items; "
   fi
   qa_instr="$(_arc "$P.qa.instructions")"
   [ -z "$qa_instr" ] || qa_instr="Project guidance for the plan, its checks and scripts: ${qa_instr} "
@@ -590,7 +591,7 @@ ${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, wi
 
 # qa_repl <command> — bash pipes each $QA_REPL_DIR/repl-<N>.txt the QA run wrote to <command> in the
 # worktree, with the qa_unit env (no credentials). Each script's text is checked (size, no web
-# address) and kept in memory before it runs: it is published verbatim, and model-written code
+# address or engineer-agent runtime path) and kept in memory before it runs: it is published verbatim, and model-written code
 # could rewrite the file. Output stays in $D/qa/repl-<N>.out; a script passes when it exits 0,
 # prints no FAIL: line and at least one PASS: line.
 qa_repl() {
@@ -615,6 +616,9 @@ qa_repl() {
     text="$(cat "$f"; printf x)"; text="${text%x}"
     if printf '%s' "$text" | grep -qiE '[a-z][a-z0-9+.-]*://|www\.'; then
       QA_REPL_STOP=refused; QA_REPL_NAMES+=("$name"); QA_REPL_TEXTS+=(""); QA_REPL_RESULTS+=("refused — it names a web address"); continue
+    fi
+    if printf '%s' "$text" | ea_runtime_ref; then
+      QA_REPL_STOP=refused; QA_REPL_NAMES+=("$name"); QA_REPL_TEXTS+=(""); QA_REPL_RESULTS+=("refused — it names engineer-agent's runtime"); continue
     fi
     QA_REPL_NAMES+=("$name"); QA_REPL_TEXTS+=("$text"); QA_REPL_RESULTS+=("")
   done < <(find "$dir" -maxdepth 1 -type f -name 'repl-*.txt' 2>/dev/null | awk -F'repl-' '{ n = $NF; sub(/\.txt$/, "", n); print (n ~ /^[0-9]+$/ ? n + 0 : 999999) "\t" $0 }' | sort -n | cut -f2-)
@@ -651,9 +655,10 @@ qa_script_on() { [ "$(_arc "$P.qa.script.enabled")" = true ] && [ -n "$(qa_serve
 
 # qa_script_extract <plan> <served-url> — the first ```bash block under "## QA Script" (a "## " line
 # inside the block does not end it) to $D/qa/qa-script.sh. The script is published, so one over
-# 64 KiB, or holding any web address but the served URL as the default in ${QA_BASE_URL:-<url>}, is
-# refused and removed. Sets QA_SCRIPT_TEXT to the checked text: the script runs as
-# you and could rewrite any file, so only this in-memory copy is run and published. Sets QA_SCRIPT
+# 64 KiB, holding any web address but the served URL as the default in ${QA_BASE_URL:-<url>}, or
+# naming engineer-agent's runtime (ea_runtime_ref), is refused and removed. Sets QA_SCRIPT_TEXT to
+# the checked text: the script runs as you and could rewrite any file, so only this in-memory copy
+# is run and published. Sets QA_SCRIPT
 # and QA_SCRIPT_STOP when there is nothing to run.
 qa_script_extract() {
   local f="$D/qa/qa-script.sh"
@@ -675,6 +680,9 @@ qa_script_extract() {
          while ((i = index(s, u)) > 0) { out = out substr(s, 1, i - 1); s = substr(s, i + length(u)) }
          print out s }' "$f" | grep -qiE '[a-z][a-z0-9+.-]*://|www\.'; then
     rm -f "$f"; QA_SCRIPT="QA script: refused — it names a web address other than the served app"; QA_SCRIPT_STOP=refused; return
+  fi
+  if ea_runtime_ref < "$f"; then
+    rm -f "$f"; QA_SCRIPT="QA script: refused — it names engineer-agent's runtime"; QA_SCRIPT_STOP=refused; return
   fi
   QA_SCRIPT_TEXT="$(cat "$f"; printf x)"; QA_SCRIPT_TEXT="${QA_SCRIPT_TEXT%x}"
 }
@@ -802,13 +810,21 @@ qa_note_md() {
   fi
   if [ -n "$QA_REPL" ]; then
     printf '\n### REPL Scripts\n\n%s\n' "$QA_REPL"
-    local i=0 rfence
+    local i=0 rfence cmd own=1
+    cmd="$(_arc "$P.qa.repl.command")"
+    # The pipeline's runner may be an engineer-agent adapter a reviewer does not have.
+    printf '%s' "$cmd" | ea_runtime_ref && own=0
     while [ "$i" -lt "${#QA_REPL_NAMES[@]}" ]; do
       printf '\n#### %s — %s\n' "${QA_REPL_NAMES[$i]}" "${QA_REPL_RESULTS[$i]}"
       # Verbatim, as qa_repl checked and ran it; a refused script is never published.
       if [ -n "${QA_REPL_TEXTS[$i]}" ]; then
         rfence="$(md_fence "${QA_REPL_TEXTS[$i]}")"
-        printf '\nRun from a checkout of %s: `%s < %s`\n\n%s\n' "$BRANCH" "$(_arc "$P.qa.repl.command")" "${QA_REPL_NAMES[$i]}" "$rfence"
+        if [ "$own" = 1 ]; then
+          printf '\nRun from a checkout of %s: `%s < %s`\n\n%s\n' "$BRANCH" "$cmd" "${QA_REPL_NAMES[$i]}" "$rfence"
+        else
+          printf '\nRun from a checkout of %s: pipe %s on stdin to the command its opening comment names\n\n%s\n' \
+            "$BRANCH" "${QA_REPL_NAMES[$i]}" "$rfence"
+        fi
         printf '%s' "${QA_REPL_TEXTS[$i]}"
         case "${QA_REPL_TEXTS[$i]}" in *$'\n') ;; *) printf '\n' ;; esac
         printf '%s\n' "$rfence"
@@ -822,14 +838,15 @@ qa_note_md() {
 
 # qa_publish — Slite note (qa.document), then the same bash-composed comment on the PR and, for
 # Jira, the ticket. Model text reaches them only neutralized and capped. A failed scripted test
-# stops after publishing, so the evidence is on the PR.
+# stops after publishing, so the evidence is on the PR. Both are redacted of engineer-agent paths
+# (ea_runtime_redact); a script naming one was refused, so published scripts stay verbatim.
 qa_publish() {
   local plan="$D/qa/plan.md" c="$D/qa/comment.md" body code skipped NOTE_URL=""
   if [ "$(_arc "$P.qa.document")" = true ]; then
     slite_init "$(_arc agent.slite.api_base)" "$(_arc agent.slite.api_key_env)" "$(_arc agent.slite.api_key_file)" \
       || stop "QA: ${SLITE_ERR}"
     body="$(jq -n --arg t "QA Plan: ${KEY} (${BRANCH})" --arg p "$(_arc "projects.${SLUG}.qa.document_parent")" \
-      --arg md "$(qa_note_md)" '{title: $t, parentNoteId: $p, markdown: $md}')"
+      --arg md "$(qa_note_md | ea_runtime_redact)" '{title: $t, parentNoteId: $p, markdown: $md}')"
     TMPD="$D/qa"; code="$(slite_api "$D/qa/note.json" /notes POST "$body")"
     [[ "$code" =~ ^20[01]$ ]] || stop "QA: Slite note failed (HTTP ${code})"
     NOTE_URL="$(jq -r '.url // empty' "$D/qa/note.json")"
@@ -852,7 +869,7 @@ qa_publish() {
     [ -z "$skipped" ] || [ "$skipped" = 0 ] || printf 'Security: %s finding(s) declined by the fix run: %s\n' "$skipped" \
       "$(jq -r '[.[] | "\(.title): \(.reason)"] | join("; ")' "$D/security/declined.json" | _neutral | cut -c1-300)"
     [ -z "$NOTE_URL" ] || printf 'Full plan: %s\n' "$NOTE_URL"
-  } > "$c"
+  } | ea_runtime_redact > "$c"
   with_timeout "$GH_TIMEOUT" gh pr comment "$PR" --repo "$REPO" --body-file "$c" >>"$LOG_FILE" 2>&1 \
     || stop "QA: PR comment failed"
   if [ "$TRACKER" = jira ]; then

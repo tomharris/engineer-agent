@@ -379,6 +379,7 @@ Write ${w}/verdict.json (the only file you may write): {\"acs\": [{\"ac\": <crit
 }
 
 # crqa_qa_comment <workdir> <pass|fail|notrun> <pr url> <out.md> — the ticket comment; model text inert.
+# A reviewer has no engineer-agent runtime, so paths into it are redacted (ea_runtime_redact).
 crqa_qa_comment() {
   local w="$1" low
   {
@@ -401,5 +402,5 @@ crqa_qa_comment() {
       echo
       _neutral < "$w/qa.err" | head -c 3000
     fi
-  } > "$4"
+  } | ea_runtime_redact > "$4"
 }
