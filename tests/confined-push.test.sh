@@ -14,6 +14,9 @@ bad() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 — want [$2] got [$3]"; fi; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# Isolate from the real user's global gitignore and git config.
+export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$XDG_CONFIG_HOME/git"
 export EA_AGENT_DIR="$TMP/agent"; mkdir -p "$EA_AGENT_DIR"
 printf 'agent:\n  branch_prefix: "ea"\n' > "$EA_AGENT_DIR/engineer.yaml"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -60,6 +63,35 @@ G branch 'ea/a@b' ea/BILL-1
 push 'ea/a@b'; eq "a branch name outside the safe charset is refused" "2|invalid branch name|" "$?|$(grep -o 'invalid branch name' "$TMP/err")|$(remote_sha 'ea/a@b')"
 push ea/nope; eq "a branch that does not exist locally is refused" "2" "$?"
 G checkout --detach; push; eq "detached HEAD without a name is refused" "2|detached HEAD" "$?|$(grep -o 'detached HEAD' "$TMP/err")"
+
+echo "== stray helper files the branch adds are refused"
+G checkout main; G checkout -b ea/STRAY
+stray() {  # stray <label> <path> — commit <path> on ea/STRAY, push must refuse, then drop it
+  mkdir -p "$(dirname "$2")"; echo x > "$2"; G add -f -- "$2"; G commit -m "add $2"
+  push; eq "$1 refused" "2|$2" "$?|$(grep -oF -- "$2" "$TMP/err" | head -1)"
+  eq "$1: nothing pushed" "" "$(remote_sha ea/STRAY)"
+  G rm -q --cached -- "$2"; rm -f -- "$2"; G commit -m "drop $2"
+}
+stray "a root dotfile script" ".cbf.sh"
+stray "a root dotfile python script" ".scratch.py"
+echo '.env.local' > .git/info/exclude
+stray "a file matching .git/info/exclude" ".env.local"
+echo 'notes.txt' > "$XDG_CONFIG_HOME/git/ignore"
+stray "a file matching the global gitignore" "docs/notes.txt"
+printf 'build/\n' > .gitignore; G add .gitignore; G commit -m ignore
+stray "a file matching the repo .gitignore" "build/out.js"
+stray "a merge leftover" "src/app.js.orig"
+stray "an editor backup" "src/app.js~"
+stray "a .DS_Store" "src/.DS_Store"
+push; eq "a branch that added and then removed them pushes" "0|$(git rev-parse HEAD)" "$?|$(remote_sha ea/STRAY)"
+echo "== legitimate added files still push"
+G checkout -b ea/LEGIT main
+mkdir -p src scripts; for f in .eslintrc.js .envrc .github/workflows/ci.yml src/.keep scripts/setup.sh src/app.ts; do
+  mkdir -p "$(dirname "$f")"; echo y > "$f"; G add -- "$f"
+done; G commit -m legit
+push; eq "dot-configs, nested scripts and source files push" "0|$(git rev-parse HEAD)" "$?|$(remote_sha ea/LEGIT)"
+echo x > .tool.sh; push; eq "an untracked helper the branch does not add is left alone" "0" "$?"
+rm -f .tool.sh
 
 echo "== history is never rewritten"
 G checkout ea/BILL-1; G reset --hard HEAD~1; echo z > f; G commit -am rewrite

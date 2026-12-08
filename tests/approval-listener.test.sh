@@ -241,6 +241,8 @@ test_ticket_confined_run() {
            "Bash(git push" "Bash(git fetch" "Bash(git branch" "Bash(git stash" "Bash(git checkout:*)" "Bash(git switch:*)"; do
     grep -qF -- "$r" "$CLAUDE_ARGS_LOG" && bad "confined allowlist grants $r" || ok "confined allowlist omits $r"
   done
+  grep -qF -- "Never git add -A, git add ., git add --all" "$CLAUDE_ARGS_LOG" \
+    && ok "coding session is told to stage files by path" || bad "coding session lacks the staging rule"
   grep -qF -- "Bash(spy *)" "$CLAUDE_ARGS_LOG" \
     && bad "spy leaked into the confined ticket allowlist" || ok "confined allowlist excludes spy/slite (not the generic path)"
   grep -q "worktree add" "$GIT_LOG" && grep -q "worktree remove" "$GIT_LOG" \

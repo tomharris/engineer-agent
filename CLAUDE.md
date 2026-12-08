@@ -51,7 +51,8 @@ docs/architecture/          detailed design rationale (read before changing that
   listener's confined read-only investigation. `ticket` is NOT an exception.
 - **Sandbox shape is decided in bash before `claude` starts** (worktree, allowlist, budget, env).
   Never `Bash(*)`, `Bash(git *)`, `Bash(gh *)`, or `bypassPermissions` in confined runs. Pushes go
-  only through `scripts/confined-push.sh`.
+  only through `scripts/confined-push.sh`, which also refuses stray local files the branch adds;
+  commits stage by explicit path (`STAGING_RULE`), never `git add -A`/`.`/`commit -a`.
 - **At most one queue item per `(type, source_id)`**; `{ticket, ticket-investigation}` is one
   family. Terminal state (`completed/`, `rejected/`) is absorbing for pollers. See
   `references/queue-reconciliation.md`.

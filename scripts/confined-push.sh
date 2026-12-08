@@ -30,4 +30,32 @@ base="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | 
 [ -z "$base" ] || [ "$br" != "$base" ] || die "refusing to push the base branch"
 git show-ref --verify --quiet "refs/heads/${br}" || die "no local branch '${br}'"
 
+# Refuse files the branch ADDS vs its base that look like local leftovers swept up by a broad
+# `git add` (a root `.cbf.sh` helper once reached a product PR). Narrow on purpose: root-level
+# dotfile scripts, merge/editor leftovers, and anything matching an ignore rule (repo .gitignore,
+# .git/info/exclude, global excludes). Skipped when the base ref is unknown.
+if [ -n "$base" ] && git rev-parse --verify --quiet "refs/remotes/origin/${base}" >/dev/null; then
+  added="$(git -c core.quotePath=false diff --name-only --diff-filter=A \
+    "refs/remotes/origin/${base}...refs/heads/${br}" 2>/dev/null)"
+  stray=""
+  if [ -n "$added" ]; then
+    while IFS= read -r f; do
+      case "$f" in
+        */*) ;;
+        .*.sh|.*.bash|.*.zsh|.*.py|.*.rb|.*.pl) stray="${stray}  ${f} (root dotfile script)"$'\n'; continue ;;
+      esac
+      case "${f##*/}" in
+        *.orig|*.rej|*.bak|*.swp|*~|.DS_Store) stray="${stray}  ${f} (merge/editor leftover)"$'\n' ;;
+      esac
+    done <<< "$added"
+    while IFS= read -r f; do
+      [ -n "$f" ] && stray="${stray}  ${f} (matches an ignore rule)"$'\n'
+    done < <(printf '%s\n' "$added" | git check-ignore --no-index --stdin 2>/dev/null)
+  fi
+  if [ -n "$stray" ]; then
+    printf 'confined-push: %s adds files that look like local leftovers, not part of the change:\n%s' "$br" "$stray" >&2
+    die "remove them from the branch (git rm --cached -- <path>, then commit) and push again"
+  fi
+fi
+
 exec git push ${nv[@]+"${nv[@]}"} -u origin "refs/heads/${br}:refs/heads/${br}"

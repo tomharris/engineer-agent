@@ -23,6 +23,9 @@
 # they get a throwaway namespace — isolated only as a side effect of the path sandbox. Applied
 # uniformly here so the guarantee does not depend on that accident.)
 NO_MEMORY_RULE="MEMORY: do NOT create or update memory files, and do NOT treat any pre-existing memory as evidence about this run — a wrong conclusion recorded once would otherwise be re-read and re-confirmed by every later run instead of being retested. If a tool or command appears unavailable, establish that fresh THIS run."
+# Staging rule for every confined run that commits. confined-push.sh refuses the obvious leftovers;
+# this keeps the rest (an untracked scratch file with an ordinary name) out of the commit.
+STAGING_RULE="STAGING: stage files by explicit path only (git add -- <path>...). Never git add -A, git add ., git add --all, git add -u or git commit -a. Before each commit run git status --porcelain and stage only the files this change needs; leave other untracked files (helper scripts, scratch notes, logs) unstaged and uncommitted."
 
 # git/gh verbs for confined runs, enumerated rather than `Bash(git *)` / `Bash(gh *)`. The broad
 # prefixes also grant `git -C /elsewhere`, `git -c alias.x='!cmd' x` (arbitrary exec), `gh api -X
@@ -384,7 +387,7 @@ run_ticket_implementation() {
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
 The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs and the PR). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. \
 $(validation_prompt) \
-PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
+${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
 Read config from ${EA_CONFIG_FILE}. \
 To finalize the queue item, WRITE the completed record to ${AGENT_DIR}/queue/completed/${item} (status: completed). You do NOT need to delete the drafts/ original — the listener reconciles that afterward; do not spend effort trying to remove it. \
 Operate ONLY inside this working directory (plus writing that one completed/ queue file). \

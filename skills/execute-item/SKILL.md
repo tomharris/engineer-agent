@@ -156,7 +156,11 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
      is already implemented and pushed. Go straight to **Finish** below. This is the historical
      behavior of this case, unchanged.
   2. **Local only** (`git show-ref --verify --quiet refs/heads/{branch}` succeeds) — implemented
-     but never pushed. Push it (see **Pushing from a worktree** below), then **Finish**. Do not
+     but never pushed. List what it adds
+     (`git diff --name-status --diff-filter=A origin/{base}...{branch}`); if a file looks like a
+     local helper or scratch file rather than part of the ticket, name it at the top of the PR
+     body (the commits are the human's: don't rewrite them). Push it (see **Pushing from a
+     worktree** below), then **Finish**. Do not
      re-implement: a `git checkout -b` on an existing name fails, and the commits on that branch
      are the human's work.
   3. **Neither** — not implemented. **Invoke the `implement-ticket` skill** with this item. (If
