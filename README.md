@@ -14,6 +14,7 @@ A Claude Code plugin that automates senior software engineer tasks with an appro
 - **Design Doc Generation** — Creates engineering design docs from refined specs
 - **Ticket Breakdown** — Breaks design docs into phased implementation tickets with dependencies
 - **QA Test Plans** — Generates hybrid test plans (curl checks, unit tests, REPL scripts + manual checklists) from ticket acceptance criteria and branch code changes, then runs them and self-fixes failing tests (surfacing genuine code bugs)
+- **Review Feedback Vetting** — Checks reviewer comments on your PR against the code and the ticket's acceptance criteria, fixes the ones you pick, and replies on each thread (interactive, outside the queue)
 - **Code Audit** — Proactive bug/security scan: Sonnet finds candidates across OWASP-style security, correctness, secrets, and dependency CVEs; Opus verifies each one before it enters the queue
 - **Pipeline Gap Audit** — Bidirectional comparison of spec ↔ design doc ↔ tickets to detect mismatches
 - **Standup Generation** — Creates daily standup updates from activity history
@@ -480,6 +481,18 @@ Generate a User Acceptance Testing checklist from a list of issues/tickets.
 
 Accepts a list of GitHub issues and/or Jira tickets (mixing trackers is allowed). A Jira parent (epic/story) is expanded to all its descendants, which replace the parent as the testable units. Working purely from ticket text — title, description, acceptance criteria — it derives concrete user-facing tests, clusters them into inferred feature areas, and emits a single markdown checklist table (`☐ | Feature Area | Test | Expected Result | Source`). Unlike `qa`, this is multi-ticket, code-agnostic, and bypasses the review queue: the table is printed to the terminal and saved under `~/.local/share/engineer-agent/uat-plans/`.
 
+### `/engineer-agent vet-feedback [pr-url-or-number] [--project <slug>]`
+
+Vet the review comments on your own PR, then fix the ones you pick.
+
+```
+/engineer-agent vet-feedback                                    # PR for the current branch
+/engineer-agent vet-feedback 123
+/engineer-agent vet-feedback https://github.com/org/repo/pull/123
+```
+
+Fetches the open reviewer feedback (inline comments, review bodies and conversation comments; skips bots, your own comments and resolved threads; marks each `new` or `old` relative to the last commit) and the linked ticket (Jira or GitHub issue, from the PR's closing references, branch name, title or body), using its description and comments as acceptance criteria. Each comment is checked against the code (`file:line`) and shown in a numbered table: valid?, belongs in this PR?, conflicts with an AC (quoted)?, pre-existing issue for a follow-up ticket?, and a recommendation. Nothing is edited until you answer (e.g. "fix 2-5 and 7"). It then makes the fixes, runs the project's checks, and commits; after you confirm, it pushes and replies on each addressed thread (inline replies in-thread, review-level items in one PR comment), drafts reasons for declined items, and leaves every thread unresolved for the reviewer to close. Interactive only: it bypasses the review queue and is never run by jobs, polling or the ntfy listener.
+
 ### `/engineer-agent audit-code [subdir] [--project <slug>]`
 
 Proactively scan a registered project (or a subdirectory) for bugs and security issues. Uses a Sonnet subagent to surface candidate findings across four scopes — OWASP-style security, correctness bugs, hardcoded secrets, and known dependency vulnerabilities — then an Opus subagent to verify each one before it reaches the queue.
@@ -584,6 +597,7 @@ Skills are auto-invoked while drafting and processing queue items:
 | `create-tickets` | `/engineer-agent create-tickets` | Breaks design doc into phased tickets |
 | `audit-gaps` | `/engineer-agent audit-gaps` | Compares pipeline artifacts across boundaries, produces gap checklist |
 | `generate-qa` | `/engineer-agent qa` | Generates hybrid QA test plan (curl, unit and REPL tests + manual checklist) from ticket AC and code changes, then runs and self-fixes the scripted tests |
+| `vet-feedback` | `/engineer-agent vet-feedback` | Vets review comments on your PR against code and ticket AC, fixes the ones you pick, replies on their threads (interactive, no queue) |
 | `audit-code` | `/engineer-agent audit-code` | Scans a project for bugs and security issues; Sonnet finds, Opus verifies, verified findings become queue items |
 | `codify-learnings` | `/engineer-agent codify` | Scans recent completed/rejected work for recurring learnings, drafts memory-file / skill-note / CLAUDE.md candidates |
 | `execute-item` | Approve/reject from `review-queue` or `execute` | Performs the external action for one item; the single source of truth shared by terminal and remote approval |
@@ -1253,6 +1267,7 @@ commands/
   create-tickets.md            /engineer-agent create-tickets command
   audit-gaps.md                /engineer-agent audit-gaps command
   qa.md                        /engineer-agent qa command
+  vet-feedback.md              /engineer-agent vet-feedback command (interactive)
 scripts/
   ea-config.sh                 Normalizes engineer.yaml to a flat, greppable view
   poll-github-issues.sh        Deterministic GitHub Issues collector
@@ -1260,6 +1275,7 @@ scripts/
   queue-status.sh              Queue counts / per-source last-checked / job health
   queue-list.sh                Sorted review-queue table
   draft-lint.sh                Flags AI-writing tells in a draft's postable text (review-queue)
+  pr-feedback.sh               Lists a PR's open reviewer comments (vet-feedback; read-only)
   queue-dedup-check.sh         Asserts (and with --heal, resolves) the one-item-per-(type, source_id) invariant
   queue-heal-stranded.sh       Moves finished drafts out of incoming/, where no approval path can see them
   queue-hygiene.sh             Runs both heals under drafting.lock; pushes once per unresolved duplicate set
@@ -1281,6 +1297,7 @@ skills/
   create-tickets/SKILL.md      Ticket breakdown from design doc
   audit-gaps/SKILL.md          Pipeline gap auditing
   generate-qa/SKILL.md         QA test plan generation
+  vet-feedback/SKILL.md        Review-feedback vetting, fixes and thread replies (interactive)
   execute-item/SKILL.md        Shared approve/reject action logic (terminal + remote)
 agents/
   adversarial-reviewer.md      Read-only challenger used by every review
