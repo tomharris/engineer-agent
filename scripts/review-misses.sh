@@ -14,6 +14,11 @@
 # user's own reviews/comments (the pipeline posts as that user), merge commits, and commits whose
 # sha appears in decisions.tsv (the pipeline's own fix pushes).
 #
+# Anyone can comment on a public PR, so a review/inline/comment body is passed on only when its
+# author_association is OWNER, MEMBER or COLLABORATOR; otherwise the row is kept with
+# <body> = "[body withheld: author is <ASSOC>, not OWNER/MEMBER/COLLABORATOR]". Commit headlines are
+# kept: pushing to the pipeline's branch needs write access.
+#
 # Output, TSV on stdout (text fields single-line, truncated to 1000 chars; untrusted reviewer text):
 #   pr      <item> <project> <repo>#<n> <url> <ticket key> <handoff ts> <handoff source>
 #   review  <repo>#<n> <login> <ts> <state> -           <body>
@@ -92,26 +97,32 @@ while IFS="	" read -r -u 3 ITEM JOBKEY _ KEY _; do
   FROM="$HANDOFF"; [[ "$SINCE" > "$FROM" ]] && FROM="$SINCE"
   printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ITEM" "$SLUG" "$REF" "$PR_URL" "$KEY" "$HANDOFF" "$HSRC"
 
-  # <login>\t<type>\t<ts>\t<a>\t<b>\t<text> per record; base64 keeps multi-line bodies on one row.
+  # <login>\t<type>\t<assoc>\t<ts>\t<a>\t<b>\t<text> per record; base64 keeps multi-line bodies on
+  # one row. assoc `push` marks a commit.
   emit() {
-    local kind="$1" login typ ts a b text
-    while IFS="	" read -r login typ ts a b text; do
+    local kind="$1" login typ assoc ts a b text
+    while IFS="	" read -r login typ assoc ts a b text; do
       [ -n "$ts" ] && ! [[ "$ts" < "$FROM" ]] || continue
       _human "$login" "$typ" || continue
       text="$(printf '%s' "$text" | base64 -d 2>/dev/null | _cell)"
       [ "$kind" = review ] && [ -z "$text" ] && [ "$a" != CHANGES_REQUESTED ] && continue
+      case "$assoc" in
+        OWNER|MEMBER|COLLABORATOR|push) ;;
+        *) [[ "$assoc" =~ ^[A-Z_]{1,40}$ ]] || assoc=NONE
+           [ -z "$text" ] || text="[body withheld: author is ${assoc}, not OWNER/MEMBER/COLLABORATOR]" ;;
+      esac
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$kind" "$REF" "$login" "$ts" "$a" "$b" "$text"
     done
   }
   api() { with_timeout "$GH_TIMEOUT" gh api "repos/${REPO}/$1" --paginate --jq "$2" 2>>"$LOG_FILE"; }
-  api "pulls/${PR}/reviews" '.[] | [.user.login, .user.type, (.submitted_at // ""), .state, "-", ((.body // "") | @base64)] | @tsv' | emit review
-  api "pulls/${PR}/comments" '.[] | [.user.login, .user.type, .created_at, "-", "\(.path):\(.line // .original_line // "")", ((.body // "") | @base64)] | @tsv' | emit inline
-  api "issues/${PR}/comments" '.[] | [.user.login, .user.type, .created_at, "-", "-", ((.body // "") | @base64)] | @tsv' | emit comment
+  api "pulls/${PR}/reviews" '.[] | [.user.login, .user.type, (.author_association // "NONE"), (.submitted_at // ""), .state, "-", ((.body // "") | @base64)] | @tsv' | emit review
+  api "pulls/${PR}/comments" '.[] | [.user.login, .user.type, (.author_association // "NONE"), .created_at, "-", "\(.path):\(.line // .original_line // "")", ((.body // "") | @base64)] | @tsv' | emit inline
+  api "issues/${PR}/comments" '.[] | [.user.login, .user.type, (.author_association // "NONE"), .created_at, "-", "-", ((.body // "") | @base64)] | @tsv' | emit comment
   api "pulls/${PR}/commits" '.[] | select((.parents | length) < 2) | [(.author.login // .commit.author.name), (.author.type // ""), .commit.committer.date, "-", .sha[0:7], (.commit.message | split("\n")[0] | @base64)] | @tsv' \
     | while IFS="	" read -r login typ ts a sha text; do
         grep -qF "$sha" "$D/decisions.tsv" 2>/dev/null && continue
         [ "$(printf '%s' "$login" | tr '[:upper:]' '[:lower:]')" = "$ME" ] && typ=self   # own fixes count
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$login" "$typ" "$ts" "$a" "$sha" "$text"
+        printf '%s\t%s\tpush\t%s\t%s\t%s\t%s\n' "$login" "$typ" "$ts" "$a" "$sha" "$text"
       done | emit commit
 done 3< "$AUTOPILOT_LEDGER"
 exit 0

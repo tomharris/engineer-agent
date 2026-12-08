@@ -317,7 +317,11 @@ reader will otherwise "fix" back:
   whose sha is in `decisions.tsv` are the pipeline's own fixes and are dropped. The gh user's own
   reviews and comments are dropped too, because the pipeline posts as that user. The gh user's
   commits are kept: a fix you push after review is the signal. If the gh user can't be read, the
-  collector exits 3 rather than mistaking pipeline posts for reviewer findings.
+  collector exits 3 rather than mistaking pipeline posts for reviewer findings. Anyone can comment
+  on a public PR, so review/inline/comment bodies pass to the model only from OWNER, MEMBER or
+  COLLABORATOR authors (as `pr-feedback.sh` does); other rows keep their place with the body
+  replaced by `[body withheld: author is <ASSOC>, ...]`. Commit headlines are kept: pushing to the
+  pipeline's branch needs write access.
 - **A stop leaves the claim.** Unlike a failed implementation, the PR exists, so `on_fail` does not
   apply.
 - **A stop resumes on new commits.** A stop after the run has started writes two files under
