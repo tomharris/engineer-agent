@@ -192,10 +192,11 @@ grep -qF "The button is misaligned on mobile" "$EA_AGENT_DIR/state/pr-pipeline/$
   && ok "feedback kept in the review guard's ticket text" || bad "feedback in ticket.md"
 eq "ledger keeps the plain issue key" "${ITEM}	web.fb	reopened	acme/web#1	github" "$(cat "$EA_AGENT_DIR/state/autopilot-items.tsv")"
 eq "new branch named from the issue and reopen, original PR remembered" \
-  "new|tom/issue-1-fix-thing-1-feedback-${R1}|7" "$(branch_row "$ITEM")"
+  "new|tom/issue-1-fix-thing-1-feedback-${R1}|7|acme/web#1" "$(branch_row "$ITEM")"
 grep -qF "Create the branch 'tom/issue-1-fix-thing-1-feedback-${R1}'" "$CLAUDE_ARGS" \
   && ok "prompt names the new branch" || bad "prompt: $(cat "$CLAUDE_ARGS")"
 grep -qF "references #7" "$CLAUDE_ARGS" && ok "prompt references the original PR" || bad "prompt original PR"
+grep -qF "'Closes: acme/web#1'" "$CLAUDE_ARGS" && ok "prompt closes the issue by its full org/repo reference" || bad "prompt Closes line"
 grep -q -- "checkout --quiet -B" "$GIT_LOG" && bad "new-branch run checked out an existing branch" || ok "new-branch run stays at the base"
 eq "already mine: still assigned, moved on the board" "tom|In Progress" "$(state 1)"
 grep -q "Autopilot addressed feedback on acme/web#1" "$NOTIFY_LOG" && ok "success push" || bad "success push"
@@ -205,7 +206,7 @@ eq "the next run does not pick the same reopen" "0|0" "$(cat "$TMP/items")|$(gre
 echo "== job: open PR -> push to its branch"
 reset; fb_issue 1 "$OPEN_PR"; write_config "[implement, github-claim]"
 run_job; ITEM="$(done_item)"
-eq "open same-repo prefixed PR is reused" "reuse|tom/issue-1-fix-thing-1|9" "$(branch_row "$ITEM")"
+eq "open same-repo prefixed PR is reused" "reuse|tom/issue-1-fix-thing-1|9|acme/web#1" "$(branch_row "$ITEM")"
 grep -qF -- "checkout --quiet -B tom/issue-1-fix-thing-1 origin/tom/issue-1-fix-thing-1" "$GIT_LOG" \
   && ok "worktree checked out on the PR branch before the run" || bad "git: $(cat "$GIT_LOG")"
 grep -qF "already checked out on 'tom/issue-1-fix-thing-1'" "$CLAUDE_ARGS" && grep -qF "do NOT open a new pull request" "$CLAUDE_ARGS" \
@@ -217,7 +218,7 @@ pusher_case() {  # pusher_case <name> <activity JSON, or "" for an API error>
   reset; fb_issue 1 "$OPEN_PR"; write_config "[implement, github-claim]"
   if [ -n "$2" ]; then printf '%s\n' "$2" > "$ST/activity"; else rm -f "$ST/activity"; fi
   run_job
-  eq "$1: falls back to a new branch" "new|tom/issue-1-fix-thing-1-feedback-${R1}|9" "$(branch_row "$(done_item)")"
+  eq "$1: falls back to a new branch" "new|tom/issue-1-fix-thing-1-feedback-${R1}|9|acme/web#1" "$(branch_row "$(done_item)")"
   grep -q -- "checkout --quiet -B" "$GIT_LOG" && bad "$1: the untrusted branch was checked out" || ok "$1: the branch is never checked out"
 }
 pusher_case "pushed by someone else" '[{"actor": {"login": "tom"}}, {"actor": {"login": "stranger"}}]'
@@ -227,12 +228,12 @@ pusher_case "no activity recorded" '[]'
 pusher_case "activity truncated" "$(jq -nc '[range(100) | {actor: {login: "tom"}}]')"
 
 reset; fb_issue 1 "$OPEN_PR | .feedbackPrs.nodes[1].isCrossRepository = true"; write_config "[implement, github-claim]"
-run_job; eq "a fork PR is never reused" "new|tom/issue-1-fix-thing-1-feedback-${R1}|9" "$(branch_row "$(done_item)")"
+run_job; eq "a fork PR is never reused" "new|tom/issue-1-fix-thing-1-feedback-${R1}|9|acme/web#1" "$(branch_row "$(done_item)")"
 reset; fb_issue 1 "$OPEN_PR | .feedbackPrs.nodes[1].headRefName = \"someone/fix\""; write_config "[implement, github-claim]"
-run_job; eq "a branch outside the prefix is never reused" "new|tom/issue-1-fix-thing-1-feedback-${R1}|9" "$(branch_row "$(done_item)")"
+run_job; eq "a branch outside the prefix is never reused" "new|tom/issue-1-fix-thing-1-feedback-${R1}|9|acme/web#1" "$(branch_row "$(done_item)")"
 reset; fb_issue 1 "$OPEN_PR | .feedbackPrs.nodes[1].repository.nameWithOwner = \"evil/other\" | .feedbackPrs.nodes[1].headRepository.nameWithOwner = \"evil/other\""
 write_config "[implement, github-claim]"
-run_job; eq "a PR outside the project's repos is ignored" "new|tom/issue-1-fix-thing-1-feedback-${R1}|7" "$(branch_row "$(done_item)")"
+run_job; eq "a PR outside the project's repos is ignored" "new|tom/issue-1-fix-thing-1-feedback-${R1}|7|acme/web#1" "$(branch_row "$(done_item)")"
 
 reset; fb_issue 1 "$OPEN_PR"; write_config "[implement, github-claim]"
 GIT_FAIL_CHECKOUT=1 run_job; eq "a branch that cannot be checked out fails the run" "1" "$?"
