@@ -83,7 +83,7 @@ Find the ticket, in this order, and collect every candidate:
 1. `closingIssuesReferences` from Step 1.
 2. The branch name (same patterns as `commands/qa.md` step 3, with `agent.branch_prefix`).
 3. The PR title and body: a Jira key (`[A-Z][A-Z0-9]+-\d+`), a Jira `/browse/` URL, a GitHub issue
-   URL, `#N` after `Closes`/`Fixes`/`Resolves`.
+   URL, `#N` or `owner/repo#N` after `Closes`/`Fixes`/`Resolves` (with or without a colon).
 
 One candidate: use it. Several distinct ones: ask the user which (or "all"). None: ask for a
 ticket ref, or let the user continue without AC (then every AC column says "no ticket").
