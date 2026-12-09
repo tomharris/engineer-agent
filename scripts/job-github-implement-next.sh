@@ -132,7 +132,7 @@ if [ "$ACTION" = address-feedback ]; then
   # The branch the confined run lands on, decided here from GitHub's PR fields. Read by
   # run_ticket_implementation from state, never from the item, which a model may have written.
   mkdir -p "${PR_PIPELINE_DIR}/${ITEM%.md}"
-  printf '%s|%s|%s\n' "$FB_MODE" "$FB_BRANCH" "$FB_PR" > "${PR_PIPELINE_DIR}/${ITEM%.md}/feedback_branch"
+  printf '%s|%s|%s|%s\n' "$FB_MODE" "$FB_BRANCH" "$FB_PR" "$KEY" > "${PR_PIPELINE_DIR}/${ITEM%.md}/feedback_branch"
 fi
 fm_set "$DRAFT" status drafted
 fm_set "$DRAFT" autopilot true

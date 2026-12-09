@@ -467,21 +467,23 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
 }
 
 # --- address-feedback ------------------------------------------------------------------------------
-# state/pr-pipeline/<item>/feedback_branch is "<reuse|new>|<branch>|<original PR>", written by the
+# state/pr-pipeline/<item>/feedback_branch is "<reuse|new>|<branch>|<original PR>|<owner/repo#N>", written by the
 # job from GitHub's PR fields before any model ran. The checkout and the branch named in the prompt
 # come from it alone, so feedback text can steer the code but not where it is pushed.
 
-# feedback_branch_row <item> — "mode|branch|pr" for a valid row; rc 1 when the item is no feedback run.
+# feedback_branch_row <item> — "mode|branch|pr|issue" for a valid row; rc 1 when the item is no
+# feedback run. issue is empty on rows written before it was recorded.
 feedback_branch_row() {
-  local f="${PR_PIPELINE_DIR}/${1%.md}/feedback_branch" mode br pr prefix
+  local f="${PR_PIPELINE_DIR}/${1%.md}/feedback_branch" mode br pr issue prefix
   [ -s "$f" ] || return 1
-  IFS='|' read -r mode br pr < "$f"
+  IFS='|' read -r mode br pr issue < "$f"
   prefix="$("${PLUGIN_ROOT}/scripts/ea-config.sh" dump 2>/dev/null | awk -F= '$1=="agent.branch_prefix" {print $2; exit}')"
   case "$mode" in reuse|new) ;; *) return 1 ;; esac
   [[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$br" != *..* ]] || return 1
   case "$br" in "${prefix:-engineer-agent}/"?*) ;; *) return 1 ;; esac
   [[ "$pr" =~ ^[0-9]*$ ]] || return 1
-  printf '%s|%s|%s\n' "$mode" "$br" "$pr"
+  [ -z "$issue" ] || [[ "$issue" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+$ ]] || return 1
+  printf '%s|%s|%s|%s\n' "$mode" "$br" "$pr" "$issue"
 }
 
 # feedback_checkout <item> <project-path> <worktree> — sets FEEDBACK_PROMPT. For a reuse run, puts
@@ -489,11 +491,11 @@ feedback_branch_row() {
 # only create branches. rc 1 refuses the run (a corrupt row, or a branch that cannot be checked
 # out, e.g. because it is checked out in the user's own checkout).
 feedback_checkout() {
-  local item="$1" project_path="$2" wt="$3" row mode br pr
+  local item="$1" project_path="$2" wt="$3" row mode br pr issue
   FEEDBACK_PROMPT=""
   [ -e "${PR_PIPELINE_DIR}/${item%.md}/feedback_branch" ] || return 0
   row="$(feedback_branch_row "$item")" || { log "WARN: ${item} has an unusable feedback_branch record; refusing"; return 1; }
-  IFS='|' read -r mode br pr <<< "$row"
+  IFS='|' read -r mode br pr issue <<< "$row"
   if [ "$mode" = reuse ]; then
     if ! with_timeout 60 git -C "$project_path" fetch --quiet origin "refs/heads/${br}:refs/remotes/origin/${br}" >>"$LOG_FILE" 2>&1 \
        || ! git -C "$wt" checkout --quiet -B "$br" "origin/${br}" >>"$LOG_FILE" 2>&1; then
@@ -502,7 +504,7 @@ feedback_checkout() {
     fi
     FEEDBACK_PROMPT="FEEDBACK RUN: this ticket was reopened with feedback; the item's '## Feedback' section is the work to do, the original description is context. The worktree is already checked out on '${br}', the branch of the still-open PR #${pr}. Commit the fix ON THIS BRANCH (do not create another branch), push it with confined-push.sh, and do NOT open a new pull request: PR #${pr} picks up the push. This overrides the skill's branch probe and branch creation."
   else
-    FEEDBACK_PROMPT="FEEDBACK RUN: this ticket was reopened with feedback; the item's '## Feedback' section is the work to do, the original description is context${pr:+ (its earlier PR was #${pr})}. Create the branch '${br}' with git checkout -b (not the usual ticket branch name), implement the feedback, push it, and open a DRAFT PR from it whose body starts with 'Closes #<issue number>'${pr:+ and references #${pr} as the PR this follows up}. This overrides the skill's branch probe and branch name."
+    FEEDBACK_PROMPT="FEEDBACK RUN: this ticket was reopened with feedback; the item's '## Feedback' section is the work to do, the original description is context${pr:+ (its earlier PR was #${pr})}. Create the branch '${br}' with git checkout -b (not the usual ticket branch name), implement the feedback, push it, and open a DRAFT PR from it whose body starts with 'Closes: ${issue:-<owner>/<repo>#<issue number>}' (the issue's full org/repo reference, never a bare #N)${pr:+ and references #${pr} as the PR this follows up}. This overrides the skill's branch probe and branch name."
   fi
   log "feedback run ${item}: ${mode} ${br}${pr:+ (PR #${pr})}"
 }
