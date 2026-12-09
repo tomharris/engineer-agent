@@ -350,8 +350,11 @@ should still run. `execute-item`'s `ticket` case applies the identical rule to i
 **PR body composition.** The body **must always open with an attribution line linking the
 source ticket** — this is required, never optional, on every PR this skill creates:
 
-- tracker `github-issues`: `Closes #{number}` (GitHub's auto-close keyword; also links the PR
-  from the issue)
+- tracker `github-issues`: `Closes: {issue_ref}` (GitHub's auto-close keyword; also links the PR
+  from the issue). `{issue_ref}` is the issue's full `{issue_owner}/{issue_repo}#{number}` reference: the item's
+  `source_id` up to any `@` (e.g. `futuresinc/product-management#6397`), else parsed from
+  `source_url` (`https://github.com/{issue_owner}/{issue_repo}/issues/{number}`). Never a bare
+  `#{number}`: the issue often lives in a different repo than the PR, where `#N` links the wrong one.
 - tracker `jira`: `**Ticket:** [{ticket_key}]({source_url})`, using `source_url` from the queue
   item's frontmatter (the Jira browse URL). If `source_url` is somehow absent, fall back to the
   bare `{ticket_key}` — the body attribution line still ships.
@@ -369,7 +372,7 @@ ticket. Create the PR based on tracker type (`{base}` is the base branch from St
 
 **If tracker is `github-issues`:**
 ```bash
-gh pr create --repo {owner}/{repo} --title "#{number}: {title}" --body "{'Closes #{number}'; Intent block; changes summary; test results; Findings & Disposition ledger}" --head "{branch_prefix}/issue-{number}-{slug}" --base "{base}" --draft
+gh pr create --repo {owner}/{repo} --title "#{number}: {title}" --body "{'Closes: {issue_ref}'; Intent block; changes summary; test results; Findings & Disposition ledger}" --head "{branch_prefix}/issue-{number}-{slug}" --base "{base}" --draft
 ```
 
 **If tracker is `jira`:**

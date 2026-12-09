@@ -195,7 +195,7 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
     stripped):
     ```bash
     gh pr create --repo {owner}/{repo} --title "#{number}: {title}" \
-      --body "{body with 'Closes #{number}' as the first line}" \
+      --body "{body with 'Closes: {issue_ref}' as the first line}" \
       --head "{branch_prefix}/issue-{number}-{slug}" --base "{base}" --draft
     ```
   - tracker `jira`:
@@ -205,7 +205,8 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
       --head "{branch_prefix}/{ticket_key}" --base "{base}" --draft
     ```
   The source-ticket attribution line is **required on every PR** (same rule as
-  `implement-ticket` Step 6): `Closes #{number}` for GitHub issues, the linked ticket key
+  `implement-ticket` Step 6): `Closes: {issue_ref}` for GitHub issues (the issue's full
+  `owner/repo#N`, as defined there, never a bare `#N`), the linked ticket key
   (via the item's `source_url` frontmatter) for Jira — falling back to the bare
   `{ticket_key}` if `source_url` is absent.
 
