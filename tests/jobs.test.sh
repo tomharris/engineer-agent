@@ -119,6 +119,11 @@ eq "the job stays valid" "" \
 eq "enumeration carries no exclusive column" "alpha|0|watch|slack|watch|5m|||channels|1||" \
   "$( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"; jobs_enumerate)"
 
+base_config '        base_branch: "prototype/x"'
+eq "base_branch on a job that opens no PR is refused" "base_branch applies only to implement-next and address-feedback jobs" \
+  "$( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"; rows="$(jobs_enumerate)"; jobs_validate "$(head -1 <<< "$rows")" "$rows")"
+base_config
+
 # --------------------------------------------------------------------------------------------
 echo "== 2. validation =="
 v() {  # v <every> <hours> <days> <watch> [id] [integ:action] [pause]

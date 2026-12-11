@@ -444,6 +444,9 @@ projects:
     #     action: implement-next
     #     every: 30m
     #     budget_usd: 8.00               # implementation cap (default EA_TICKET_BUDGET_USD / 8.00)
+    #     base_branch: "prototype/steps-events-catalog"   # optional; branch from and open PRs against
+    #                                    #   this remote branch instead of the default branch. A
+    #                                    #   branch origin lacks fails the run; never falls back.
     #     trusted_authors: []            # Jira accountIds; required for unattended runs (see autonomy)
     #     guards:
     #       max_in_flight: 1             # implementations running on this project (any entry point)

@@ -198,6 +198,11 @@ projects:
         window: always
         stuck_after: 2h
         ignore_authors: [ci-user]
+      - id: proto
+        integration: jira
+        action: implement-next
+        every: 30m
+        base_branch: "prototype/steps-events-catalog"
 YAML
 wd="$(EA_AGENT_DIR="$W" bash "$EA" dump)"
 eq "default_window copied verbatim, unknown keys included" \
@@ -207,6 +212,8 @@ eq "a job's window" "always" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web
 eq "pr-watch is a supported pair" "1" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.0.supported"{print $2}')"
 eq "stuck_after" "2h" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.0.stuck_after"{print $2}')"
 eq "ignore_authors" "ci-user" "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.0.ignore_authors[]"{print $2}')"
+eq "base_branch" "prototype/steps-events-catalog|" \
+  "$(printf '%s\n' "$wd" | awk -F= '$1=="projects.web.job.1.base_branch"{a=$2} $1=="projects.web.job.0.base_branch"{b=$2} END{print a "|" b}')"
 
 echo "== dump cache: reused while its inputs are unchanged, rebuilt when any changes"
 C="$TMP/cache-agent"; mkdir -p "$C/state/jobs"

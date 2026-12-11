@@ -25,7 +25,7 @@ export PATH="$TMP/bin:$PATH"
 export TZ=America/Denver
 export EA_NOW=1762840740                 # 2025-11-10 22:59 MST
 export EA_TEST_JIRA_TOKEN="s3cr3t"
-export CLAUDE_ARGS="$TMP/claude.args"
+export CLAUDE_ARGS="$TMP/claude.args" CLAUDE_PUSH_BASE="$TMP/claude.push-base"
 export ST="$TMP/jira" REQ_LOG="$TMP/req.log" NOTIFY_LOG="$TMP/notify.log" CLAUDE_LOG="$TMP/claude.log"
 export EA_NOTIFY_BIN="$TMP/bin/notify" NOTIFY_BIN="$TMP/bin/notify" CLAUDE_BIN="$TMP/bin/claude"
 mkdir -p "$ST"
@@ -33,9 +33,19 @@ mkdir -p "$ST"
 printf '#!/bin/bash\nexit 1\n' > "$TMP/bin/security"; chmod +x "$TMP/bin/security"
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$NOTIFY_LOG"\n' > "$TMP/bin/notify"; chmod +x "$TMP/bin/notify"
 
+# GIT_LOG records every call. FAKE_MISSING_BASE: the remote has no branch by that name, so an
+# explicit fetch of it fails and `ls-remote --exit-code` exits 2.
+export GIT_LOG="$TMP/git.log"
 cat > "$TMP/bin/git" <<'EOF'
 #!/bin/bash
 args=("$@")
+printf '%s\n' "$*" >> "$GIT_LOG"
+if [ -n "${FAKE_MISSING_BASE:-}" ]; then
+  case " $* " in
+    *" fetch "*"refs/heads/${FAKE_MISSING_BASE}:"*) exit 128;;
+    *" ls-remote --exit-code "*"refs/heads/${FAKE_MISSING_BASE}"*) exit 2;;
+  esac
+fi
 for ((i=0;i<${#args[@]};i++)); do
   case "${args[i]}" in
     symbolic-ref) echo "origin/main"; exit 0;;
@@ -59,6 +69,7 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$CLAUDE_ARGS"
 printf '%s' "$*" | grep -q "Generate a QA test plan" && exit 0
+printf '%s\n' "${EA_PUSH_BASE:-}" >> "$CLAUDE_PUSH_BASE"
 item="$(printf '%s' "$*" | sed -nE "s/.*queue item '([^']+)'.*/\1/p")"
 printf '%s markers=%s\n' "$item" "$(cat "$EA_AGENT_DIR"/state/implement-inflight/* 2>/dev/null | cut -f2 | paste -sd, -)" >> "$CLAUDE_LOG"
 case "${FAKE_IMPL:-ok}" in
@@ -123,7 +134,8 @@ mkissue() {  # mkissue <KEY> <type> [creator] [changelog-json]
 ALLOW='    exec:
       allowed_commands:
         - "make"'
-write_config() {  # write_config <auto_execute flow list> [daily_cap] [allowed_commands block] [trusted_authors] [extra projects yaml]
+write_config() {  # write_config <auto_execute flow list> [daily_cap] [allowed_commands block] [trusted_authors] [extra projects yaml] [base_branch]
+  local BB_LINE=""; [ -z "${6:-}" ] || BB_LINE="        base_branch: \"$6\""
   cat > "$EA_CONFIG_FILE" <<YAML
 agent:
   autonomy:
@@ -149,6 +161,7 @@ ${3-    exec:
         integration: jira
         action: implement-next
         every: 30m
+${BB_LINE}
         trusted_authors: ${4-[acc-lead, acc-me]}
         guards: { daily_cap: ${2:-5}, max_in_flight: 1 }
         rules:
@@ -163,7 +176,7 @@ YAML
 reset() {
   rm -rf "$Q"/*/* "$EA_AGENT_DIR/state" "$ST"/*; mkdir -p "$EA_AGENT_DIR/state" "$TMP/repo" "$TMP/repo2"
   rm -f "$EA_AGENT_DIR/hanging"
-  : > "$REQ_LOG"; : > "$NOTIFY_LOG"; : > "$CLAUDE_LOG"; : > "$CLAUDE_ARGS"
+  : > "$REQ_LOG"; : > "$NOTIFY_LOG"; : > "$CLAUDE_LOG"; : > "$CLAUDE_ARGS"; : > "$CLAUDE_PUSH_BASE"; : > "$GIT_LOG"
   mkissue BILL-1 Bug; mkissue BILL-2 Bug; echo "BILL-1 BILL-2" > "$ST/search"
 }
 run_job() { bash "$HANDLER" --job bill.auto --errors "$TMP/errors" --items "$TMP/items" 2>/dev/null; }
@@ -183,6 +196,12 @@ write_config "[]" 5 "${ALLOW}" '["acc lead"]'
 eq "a malformed trusted_authors entry is refused" "trusted_authors entry 'acc lead' is not a Jira accountId" "$(valid)"
 write_config "[]"
 eq "complete job is valid" "" "$(valid)"
+write_config "[]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "prototype/steps-events-catalog"
+eq "a job with a valid base_branch is valid" "" "$(valid)"
+for b in "-rf" "feat..x" "feat/.hidden" "feat//x" "feat/" "feat.lock" "a b" 'feat$(id)' "HEAD" "feat~1" "feat:x"; do
+  write_config "[]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "$b"
+  eq "base_branch '$b' is refused" "base_branch '$b' is not a valid branch name" "$(valid)"
+done
 
 echo "== gate: implement tier absent"
 reset; write_config "[jira-claim]"
@@ -266,8 +285,39 @@ eq "lost race: item moved to rejected/, nothing implemented" "1|0|0" \
   "$(ls "$Q/rejected" | grep -c ticket-BILL-1)|$(grep -c . "$CLAUDE_LOG")|$(ls "$Q/drafts" | wc -l | tr -d ' ')"
 eq "lost race: the other person's assignment is untouched" "acc-other" "$(cat "$ST/BILL-1.assignee")"
 
+echo "== base_branch"
+worktree_base() { sed -nE 's/.* worktree add --quiet --detach [^ ]+ ([^ ]+).*/\1/p' "$GIT_LOG" | paste -sd'|' -; }
+reset; write_config "[implement, jira-claim]"
+run_job
+eq "unset: the worktree is created from the remote's default branch" "origin/main" "$(worktree_base)"
+eq "unset: the default branch is fetched by name, as before" 1 "$(grep -c -- ' fetch --quiet origin main$' "$GIT_LOG")"
+grep -qF "detached HEAD at the base branch 'main'" "$CLAUDE_ARGS" && ok "unset: the prompt names the default branch" || bad "unset: prompt base"
+eq "unset: confined-push gets the default branch as its base" "main" "$(cat "$CLAUDE_PUSH_BASE")"
+
+reset; write_config "[implement, jira-claim]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "prototype/steps-events-catalog"
+run_job; eq "set: the run exits ok" "0" "$?"
+eq "set: the configured branch is fetched into its remote-tracking ref" 1 \
+  "$(grep -c -- ' fetch --quiet origin refs/heads/prototype/steps-events-catalog:refs/remotes/origin/prototype/steps-events-catalog$' "$GIT_LOG")"
+eq "set: the worktree is created from origin/<base_branch>" "origin/prototype/steps-events-catalog" "$(worktree_base)"
+eq "set: the remote's default branch is not asked for" 0 "$(grep -c -- '--symref' "$GIT_LOG")"
+grep -qF "detached HEAD at the base branch 'prototype/steps-events-catalog'" "$CLAUDE_ARGS" \
+  && ok "set: the prompt names base_branch as the base" || bad "set: prompt base ($(head -c 600 "$CLAUDE_ARGS"))"
+grep -qF "gh pr create --base 'prototype/steps-events-catalog'" "$CLAUDE_ARGS" \
+  && ok "set: the prompt opens the PR against base_branch" || bad "set: prompt PR base"
+eq "set: confined-push gets base_branch as its base" "prototype/steps-events-catalog" "$(cat "$CLAUDE_PUSH_BASE")"
+grep -q "base prototype/steps-events-catalog @ deadbee" "$EA_AGENT_DIR/state/jobs.log" \
+  && ok "set: the log names the base" || bad "set: the log names the base"
+
+reset; write_config "[implement, jira-claim]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "prototype/gone"
+FAKE_MISSING_BASE=prototype/gone run_job; eq "missing on the remote: the run exits 1" "1" "$?"
+eq "missing on the remote: no worktree, no model run" "|0" "$(worktree_base)|$(grep -c . "$CLAUDE_LOG")"
+eq "missing on the remote: claim rolled back, draft deleted" "|To Do|" "$(state BILL-1)|$(drafts)"
+grep -qF "ERROR: base_branch 'prototype/gone' does not exist on origin" "$EA_AGENT_DIR/state/jobs.log" \
+  && ok "missing on the remote: logged" || bad "missing on the remote: logged"
+grep -q "Autopilot failed on BILL-1" "$NOTIFY_LOG" && ok "missing on the remote: failure push" || bad "missing on the remote: failure push"
+
 echo "== wrong-project handoff"
-PAY_PROJECT() {  # PAY_PROJECT [trusted_authors] [after_pr line]
+PAY_PROJECT() {  # PAY_PROJECT [trusted_authors] [after_pr line] [base_branch]
   cat <<YAML
   pay:
     path: "$TMP/repo2"
@@ -285,6 +335,7 @@ PAY_PROJECT() {  # PAY_PROJECT [trusted_authors] [after_pr line]
         every: 30m
         trusted_authors: ${1:-[acc-me, acc-lead]}
 ${2:-}
+${3:+        base_branch: $3}
         rules:
           - name: pay
             jql: 'project = PAY AND assignee is EMPTY'
@@ -309,6 +360,12 @@ eq "pipeline job recorded" "pay.auto" "$(cat "$EA_AGENT_DIR/state/pr-pipeline/${
 eq "claim kept" "acc-me|In Progress" "$(state BILL-1)"
 eq "verdict file consumed" "" "$(ls "$EA_AGENT_DIR/state/handoff")"
 grep -q "Autopilot implemented BILL-1" "$NOTIFY_LOG" && ok "success push after handoff" || bad "success push after handoff"
+
+reset; write_config "[implement, jira-claim]" 5 "$ALLOW" "[acc-lead, acc-me]" "$(PAY_PROJECT "" "" "pay/proto")"
+handoff_run pay
+eq "a handed-off run uses the target job's base_branch" "origin/main|origin/pay/proto" "$(worktree_base)"
+eq "and confined-push gets it" "main|pay/proto" "$(paste -sd'|' "$CLAUDE_PUSH_BASE")"
+grep -qF "gh pr create --base 'pay/proto'" "$CLAUDE_ARGS" && ok "and the re-run's PR targets it" || bad "and the re-run's PR targets it"
 
 refused_handoff() {  # refused_handoff <name> <log fragment>
   eq "$1: no second run" 1 "$(grep -c . "$CLAUDE_LOG")"
@@ -455,6 +512,13 @@ run_job; ITEM="$(drafts)"; : > "$REQ_LOG"
 eq "Approve claims the autopilot pick without the jira-claim tier" "acc-me|In Progress" "$(state BILL-1)"
 eq "Approve implements it" "1|" "$(ls "$Q/completed" | grep -c ticket-BILL-1)|$(drafts)"
 eq "an approved run keeps the QA follow-on" "1" "$(grep -c "Generate a QA test plan" "$CLAUDE_ARGS")"
+
+reset; write_config "[]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "prototype/steps-events-catalog"
+run_job; ITEM="$(drafts)"
+( source "$REPO_ROOT/scripts/approval-listener.sh"; handle_line "$(msg m3 "approve|$ITEM")" ) >/dev/null 2>&1
+eq "Approve of a pick from a base_branch job implements from that branch" "origin/prototype/steps-events-catalog|prototype/steps-events-catalog" \
+  "$(worktree_base)|$(cat "$CLAUDE_PUSH_BASE")"
+grep -qF "gh pr create --base 'prototype/steps-events-catalog'" "$CLAUDE_ARGS" && ok "and its PR targets it" || bad "and its PR targets it"
 
 reset; write_config "[]"
 printf -- '---\ntype: ticket\nsource: jira\nsource_id: "BILL-2"\nproject: "bill"\nautopilot: true\nautopilot_job: "bill.auto"\nautopilot_rule: "bugs"\n---\n' \

@@ -46,7 +46,11 @@ text can influence code *inside* the sandbox but never the *shape* of it:
    against `origin/<base>` *adds* a root-level dotfile script (`.*.sh|bash|zsh|py|rb|pl`), a
    merge/editor leftover (`*.orig`, `*.rej`, `*.bak`, `*.swp`, `*~`, `.DS_Store`) or a file matching
    an ignore rule (repo `.gitignore`, `.git/info/exclude`, global excludes), naming each so the run
-   can `git rm --cached` it and push again. A hard refusal rather than a warning because its output
+   can `git rm --cached` it and push again. `<base>` is `EA_PUSH_BASE` when the bash that starts
+   the run sets it (the run's base, including a job's `base_branch`; `after_pr` fix runs pass the
+   PR's base), else `origin/HEAD`; both are refused as push targets. It is set on the `claude`
+   process, not in the prompt, and an `EA_PUSH_BASE=… confined-push.sh` command from the model does
+   not match the push rule's prefix. A hard refusal rather than a warning because its output
    reaches only the model, and the patterns are narrow enough that a legitimate file is rare
    (`.eslintrc.js`, `.envrc`, nested `*.sh` all pass); a ticket that really needs one is pushed by
    hand. Untracked files the branch doesn't add are never inspected. An **unattended** run
@@ -63,7 +67,8 @@ text can influence code *inside* the sandbox but never the *shape* of it:
 3. **Draft-PR review gate** (downstream, unchanged): the output is a draft PR the human reviews.
 
 **Which base, and what the worktree is missing.** The base is the *remote's* default branch
-(`git ls-remote --symref origin HEAD`); the checkout's own `origin/HEAD` is only a fallback when
+(`git ls-remote --symref origin HEAD`), unless the item's job sets `base_branch` (see
+`scheduled-jobs.md`); the checkout's own `origin/HEAD` is only a fallback when
 the remote can't be asked, because that symref is set at clone time and a plain fetch never
 updates it. And only `origin/<base>` is checked out: the old fallback to a local branch of the
 same name is gone. Observed 2026-11-11: a `main` checkout's `origin/HEAD` still named a deleted

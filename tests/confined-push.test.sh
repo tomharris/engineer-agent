@@ -93,6 +93,25 @@ push; eq "dot-configs, nested scripts and source files push" "0|$(git rev-parse 
 echo x > .tool.sh; push; eq "an untracked helper the branch does not add is left alone" "0" "$?"
 rm -f .tool.sh
 
+echo "== a configured base (EA_PUSH_BASE)"
+G checkout -b proto/catalog main; echo p > .proto.sh; G add -f .proto.sh; G commit -m proto
+G push -u origin proto/catalog
+G checkout -b ea/PROTO-1; echo q > q.txt; G add q.txt; G commit -m q
+push; eq "unset: a stray file the configured base already has is judged against origin/HEAD" "2|.proto.sh" \
+  "$?|$(grep -oF -- ".proto.sh" "$TMP/err" | head -1)"
+EA_PUSH_BASE=proto/catalog push; rc=$?
+eq "set: the stray-file diff is against the configured base" "0|$(git rev-parse HEAD)" "$rc|$(remote_sha ea/PROTO-1)"
+G push -q origin ea/BILL-2:ea/BASE-1; G branch ea/BASE-1 ea/BILL-2; G checkout ea/BASE-1; echo r > f; G commit -am r
+before="$(remote_sha ea/BASE-1)"
+EA_PUSH_BASE=ea/BASE-1 push; eq "set: the configured base is refused" "2|refusing to push the base branch" "$?|$(grep -o 'refusing to push the base branch' "$TMP/err")"
+EA_PUSH_BASE=ea/BASE-1 push ea/BASE-1; eq "set: the configured base by name is refused" "2" "$?"
+eq "set: the configured base is untouched" "$before" "$(remote_sha ea/BASE-1)"
+G remote set-head origin ea/BILL-2
+EA_PUSH_BASE=proto/catalog push ea/BILL-2; eq "set: origin/HEAD is still refused" "2|refusing to push the base branch" "$?|$(grep -o 'refusing to push the base branch' "$TMP/err")"
+G remote set-head origin main
+G checkout ea/PROTO-1
+EA_PUSH_BASE='proto/../catalog' push; eq "an invalid EA_PUSH_BASE is refused" "2|invalid EA_PUSH_BASE" "$?|$(grep -o 'invalid EA_PUSH_BASE' "$TMP/err")"
+
 echo "== history is never rewritten"
 G checkout ea/BILL-1; G reset --hard HEAD~1; echo z > f; G commit -am rewrite
 before="$(remote_sha ea/BILL-1)"

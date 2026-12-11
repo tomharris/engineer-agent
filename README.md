@@ -965,6 +965,13 @@ Jira `implement-next` picks the next ticket by its `rules` and implements it. Dr
    sandbox only), and the target job's `trusted_authors` must include every author the picking
    job trusts; otherwise the run fails as above.
 
+`base_branch` (optional, any `implement-next` or `address-feedback` job) makes the job's runs branch
+from, and open their PRs against, that remote branch instead of the repo's default branch, e.g. a
+long-lived `prototype/...` branch. Absent, the default branch is used as before. If origin has no
+such branch the run fails (claim rolled back) rather than falling back to the default branch. An
+Approve tap on the job's pick and a handoff into the job use it too; `confined-push.sh` refuses to
+push it.
+
 Each rule's `jql` decides what is fetched; its `require` predicates are
 re-checked against every fetched ticket, the first rule with an eligible ticket wins, and a ticket
 already in the queue (including completed or rejected) is never picked. See the commented

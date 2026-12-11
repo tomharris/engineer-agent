@@ -88,6 +88,12 @@ every call site does is resolve the **effective Slack binary**, then invoke it i
 
 To find config for a specific project, look up `projects.<slug>`. Each project entry has `path`, `tracker`, `github`, `slack`, `jira`, `slite`, `qa`, and (optional) `exec`, `investigation` and `jobs` subsections. `jobs` is a list of scheduled jobs — see "Scheduled jobs". `investigation` overrides the global kind lists for this project and carries `on_complete_status` — a Jira status to move the ticket to after a successful findings comment. Empty/absent ⇒ no transition, **and the transition MCP verbs are not added to the confined run's allowlist at all**, so capability follows config. `exec.allowed_commands` is the build/test command allowlist for confined headless ticket implementation — see "Confined headless ticket implementation" under Notifications & Remote Approval. `exec.worktree_setup` (shell string, run by bash in each run worktree with `EA_PROJECT_PATH` set) provides what a worktree lacks (dependencies, generated files); `exec.validate` (one simple command whose first word is in `allowed_commands`) is the check a code-writing run must pass to report `complete`; `exec.test` (same rules, optional) takes test paths and runs only those, for iterating between full checks. All three apply to the implementation run and to `after_pr` fix runs; see `confined-runs.md`. The `tracker` field (`"jira"` | `"github-issues"` | `"none"`) determines which ticket tracker a project uses. If absent, it's inferred: `jira` section present → `"jira"`, `github.issues` section present → `"github-issues"`, neither → `"none"`.
 
+`projects.<slug>.jobs[].base_branch` (optional, `implement-next` / `address-feedback` jobs only) is
+the remote branch the job's confined runs branch from and open PRs against, instead of the remote's
+default. `ea-config.sh` copies it as `projects.<slug>.job.<i>.base_branch`; `jobs_validate` rejects
+it on any other action and rejects a name `base_branch_valid` (`lib-jobs.sh`: a narrow charset plus
+git's ref-format rules) refuses, which makes the job `invalid`. See `scheduled-jobs.md`.
+
 `projects.<slug>.contract_checks` (optional) is a list of `{name, paths, command, timeout}`: checks
 that what this repo produces still passes a consuming repo's validator. `after_pr` runs each one
 whose `paths` globs match a file the PR branch changes, after CI passes; bash runs `command` (a

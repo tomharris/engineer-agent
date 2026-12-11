@@ -186,16 +186,38 @@ project_build_rules() {
 # the old fallback detached at a LOCAL `stage` branch 22 months behind master. The local symref
 # is used only when the remote can't be asked, and only `origin/<base>` is ever checked out —
 # never a local branch of the same name, which nothing keeps current.
+#
+# <base> (optional) is a job's configured base_branch (run_base_branch). It replaces the remote's
+# default and is fetched into origin/<base> by an explicit refspec. A branch the remote does not
+# have fails the run: falling back to the default branch would open the PR against the wrong base.
+# A fetch that fails for any other reason is the same transient case as above.
 create_run_worktree() {
-  local project_path="$1" item="$2"
+  local project_path="$1" item="$2" configured="${3:-}" fetched=1
   WT_STALE=0
-  WT_BASE="$(with_timeout 30 git -C "$project_path" ls-remote --symref origin HEAD 2>/dev/null \
-    | awk '$1=="ref:" { sub(/^refs\/heads\//,"",$2); print $2; exit }')"
-  [ -n "$WT_BASE" ] || WT_BASE="$(git -C "$project_path" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@')"
-  WT_BASE="${WT_BASE:-main}"
+  if [ -n "$configured" ]; then
+    WT_BASE="$configured"
+  else
+    WT_BASE="$(with_timeout 30 git -C "$project_path" ls-remote --symref origin HEAD 2>/dev/null \
+      | awk '$1=="ref:" { sub(/^refs\/heads\//,"",$2); print $2; exit }')"
+    [ -n "$WT_BASE" ] || WT_BASE="$(git -C "$project_path" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@')"
+    WT_BASE="${WT_BASE:-main}"
+  fi
   WT_PATH="${AGENT_DIR}/worktrees/${item%.md}-$(date +%s)"
   mkdir -p "$(dirname "$WT_PATH")"
-  if ! git -C "$project_path" fetch --quiet origin "$WT_BASE" >>"$LOG_FILE" 2>&1; then
+  if [ -n "$configured" ]; then
+    with_timeout 60 git -C "$project_path" fetch --quiet origin \
+      "refs/heads/${WT_BASE}:refs/remotes/origin/${WT_BASE}" >>"$LOG_FILE" 2>&1 || fetched=0
+  else
+    git -C "$project_path" fetch --quiet origin "$WT_BASE" >>"$LOG_FILE" 2>&1 || fetched=0
+  fi
+  if [ "$fetched" = 0 ]; then
+    if [ -n "$configured" ]; then
+      with_timeout 30 git -C "$project_path" ls-remote --exit-code --heads origin "refs/heads/${WT_BASE}" >/dev/null 2>&1
+      if [ $? = 2 ]; then
+        log "ERROR: base_branch '${WT_BASE}' does not exist on origin; refusing to fall back to the default branch for ${item}"
+        return 1
+      fi
+    fi
     WT_STALE=1
     log "WARN: git fetch origin ${WT_BASE} failed for ${item} — proceeding from the LOCAL origin/${WT_BASE} ref, which may be behind"
   fi
@@ -340,8 +362,9 @@ run_ticket_implementation() {
     return 1
   fi
 
+  run_base_branch "$item" || return 1
   # Path isolation: throwaway worktree at the base branch (detached HEAD).
-  if ! create_run_worktree "$project_path" "$item"; then
+  if ! create_run_worktree "$project_path" "$item" "$RUN_BASE_BRANCH"; then
     log "WARN: could not create worktree for ${item} at ${WT_PATH}; cannot implement"
     return 1
   fi
@@ -385,7 +408,7 @@ run_ticket_implementation() {
   # notify.sh FYI on top of the listener's own outcome ack.
   local prompt="Execute the approved engineer-agent queue item '${item}' (decision: approve). \
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
-The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs and the PR). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. \
+The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs, and open the PR against it with gh pr create --base '${base}'). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. \
 $(validation_prompt) \
 ${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
 Read config from ${EA_CONFIG_FILE}. \
@@ -414,7 +437,9 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
 
   # Always pass 0|1 rather than conditionally building an array: `set -u` plus an empty-array
   # expansion is an unbound-variable error on bash 3.2, which macOS still ships.
-  ( cd "$wt" && env "EA_TURN_NOTIFY=${turn_notify}" "EA_TURN_NOTIFY_LABEL=${item%.md}" \
+  # EA_PUSH_BASE is the base confined-push.sh refuses to push and diffs stray files against. The
+  # model cannot reset it: `EA_PUSH_BASE=x confined-push.sh` does not match the push rule's prefix.
+  ( cd "$wt" && env "EA_TURN_NOTIFY=${turn_notify}" "EA_TURN_NOTIFY_LABEL=${item%.md}" "EA_PUSH_BASE=${base}" \
       "$CLAUDE_BIN" -p \
       --plugin-dir "$PLUGIN_ROOT" \
       --model sonnet \
@@ -463,6 +488,27 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
   # move grants no new capability.)
   reconcile_queue_move "$item"
   inflight_end "$item"
+  return 0
+}
+
+# run_base_branch <item> — sets RUN_BASE_BRANCH to the base_branch of the job the item runs under
+# (autopilot_pipeline_job: a handoff's target job, else the ledger's). Empty, meaning the remote's
+# default branch, for an item with no ledger row or a job that sets none. Read from the ledger and
+# config only, never from the queue item, which a model may have written. rc 1 for an invalid name.
+run_base_branch() {
+  local job slug idx EA_JOBS_CFG=""   # fresh config: the listener is long-lived
+  RUN_BASE_BRANCH=""
+  job="$(autopilot_pipeline_job "$1")" || return 0
+  command -v jobs_enumerate >/dev/null 2>&1 || . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"
+  jobs_cfg_load
+  IFS='|' read -r slug idx _ <<< "$(_job_locate "$job")"
+  [ -n "${slug:-}" ] || return 0
+  RUN_BASE_BRANCH="$(_jcfg "projects.${slug}.job.${idx}.base_branch")"
+  if [ -n "$RUN_BASE_BRANCH" ] && ! base_branch_valid "$RUN_BASE_BRANCH"; then
+    log "ERROR: job ${job} has an invalid base_branch '${RUN_BASE_BRANCH}'; refusing to implement $1"
+    RUN_BASE_BRANCH=""
+    return 1
+  fi
   return 0
 }
 

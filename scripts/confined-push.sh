@@ -5,6 +5,9 @@
 # after it (`HEAD:main --force`, `--delete`). This pushes exactly one local branch to the SAME
 # name on origin, only under agent.branch_prefix, never the base branch, never forced: a
 # non-fast-forward is refused by git. Exit 2 = refused here; otherwise git's own exit code.
+#
+# EA_PUSH_BASE, set by the bash that starts a confined run (a job's base_branch, a PR's base), is
+# also refused, and is the base the stray-file check diffs against instead of origin/HEAD.
 set -uo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,8 +29,12 @@ prefix="$("${PLUGIN_ROOT}/scripts/ea-config.sh" dump 2>/dev/null | awk -F= '$1==
 prefix="${prefix:-engineer-agent}"
 [[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] || die "invalid branch name '${br}'"
 case "$br" in "${prefix}/"?*) ;; *) die "'${br}' is not under agent.branch_prefix '${prefix}/'" ;; esac
-base="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@')"
-[ -z "$base" ] || [ "$br" != "$base" ] || die "refusing to push the base branch"
+default="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@')"
+base="${EA_PUSH_BASE:-$default}"
+[[ "$base" =~ ^[A-Za-z0-9._/-]*$ ]] && [[ "$base" != *..* ]] || die "invalid EA_PUSH_BASE '${base}'"
+for b in "$default" "$base"; do
+  [ -z "$b" ] || [ "$br" != "$b" ] || die "refusing to push the base branch"
+done
 git show-ref --verify --quiet "refs/heads/${br}" || die "no local branch '${br}'"
 
 # Refuse files the branch ADDS vs its base that look like local leftovers swept up by a broad
