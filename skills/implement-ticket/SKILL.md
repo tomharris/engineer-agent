@@ -208,7 +208,8 @@ Before gathering results or opening any PR, review the complete branch diff with
 one quick, deliberate pass, not an open-ended loop (on the headless path this shares the
 ticket's budget cap).
 
-Use the base branch the run prompt names (the listener resolves it from the remote). Without
+Use the base branch the run prompt names (bash resolves it: the job's `base_branch`, else the
+remote's default branch). Without
 one, fall back to `origin/HEAD`, which can be stale (it is set at clone time), then diff:
 
 ```bash

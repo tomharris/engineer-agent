@@ -194,6 +194,18 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   The ledger row is not rewritten: the claim and its `on_fail` stay the source rule's.
   `state/pr-pipeline/<item>/handoff_job` names the job whose `after_pr` and project run the
   pipeline (`autopilot_pipeline_job`); the queue item's `project` is rewritten for the re-run.
+- **`base_branch` is resolved from the ledger, never the item** (`run_base_branch`, called by
+  `run_ticket_implementation`). The job is `autopilot_pipeline_job`: the handoff target's
+  (`handoff_job`) if handed off, else the ledger row's. So the unattended run, an Approve tap from
+  the listener and a handoff re-run each use the base of the job the item runs under, from fresh
+  config, and an item with no ledger row (a manual `add-ticket`) keeps the remote's default branch.
+  Nothing new is recorded: the ledger row already names the job. `create_run_worktree` fetches
+  `refs/heads/<base>:refs/remotes/origin/<base>` explicitly (a single-branch clone's refspec
+  wouldn't); if that fails and `ls-remote --exit-code` says origin has no such branch (exit 2) the
+  run fails like any implementation failure (claim released, draft deleted, urgent push). It never
+  falls back to the default branch: the PR would target the wrong base. Any other fetch failure is
+  the usual stale-local-ref warning. The prompt names the base for diffs and `gh pr create --base`,
+  and the run's process gets `EA_PUSH_BASE` for `confined-push.sh`.
 - **A ticket the kind ladder makes an investigation is skipped in selection** (the shipped
   `investigation.jira_types` default includes `Task`). `preview` applies the same skip.
 - **The handler traps TERM** (the dispatcher's watchdog kill) and releases the claim, so a timeout

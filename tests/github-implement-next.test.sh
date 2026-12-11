@@ -359,6 +359,13 @@ eq "claim rolled back" "|Ready" "$(state 1)"
 eq "the rolled-back draft is deleted" "" "$(drafts)"
 grep -q "did not complete; claim rolled back" "$TMP/errors" && ok "error recorded for the receipt" || bad "error recorded"
 
+reset; write_config "[implement, github-claim]"
+awk '{print} /^        every: 30m/{print "        base_branch: \"prototype/catalog\""}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
+run_job; eq "base_branch: the run exits ok" "0" "$?"
+grep -qF "detached HEAD at the base branch 'prototype/catalog'" "$CLAUDE_ARGS" && grep -qF "gh pr create --base 'prototype/catalog'" "$CLAUDE_ARGS" \
+  && ok "base_branch: the prompt names it for the worktree and the PR" || bad "base_branch: prompt base"
+grep -q "base prototype/catalog @ deadbee" "$EA_AGENT_DIR/state/jobs.log" && ok "base_branch: the worktree is created from it" || bad "base_branch: log"
+
 reset; write_config "[implement, github-claim]"; touch "$ST/race_on_assign"
 run_job; eq "lost race exits ok" "0" "$?"
 grep -qE '^rejected_at: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"$' "$Q/rejected/"*ticket-gh-1.md && ok "lost race: rejected_at recorded" || bad "lost race: rejected_at"

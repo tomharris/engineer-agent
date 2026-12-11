@@ -380,7 +380,7 @@ Never skip, delete or weaken a test, lint rule or type check, and never suppress
 ${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (plain git push is denied). Do not open, edit or comment on PRs. \
 ${NO_MEMORY_RULE} Be concise."
   log "fix run on ${BRANCH} (budget ${BUDGET})"
-  ( cd "$WT" && "$CLAUDE_BIN" -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode acceptEdits \
+  ( cd "$WT" && EA_PUSH_BASE="$BASE" "$CLAUDE_BIN" -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode acceptEdits \
       --allowedTools "${tools[@]}" --max-budget-usd "$BUDGET" "$prompt" </dev/null ) >> "$LOG_FILE" 2>&1
   cleanup
   after="$(remote_head)"

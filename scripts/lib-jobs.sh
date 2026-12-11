@@ -58,6 +58,15 @@ _jcfgl() { printf '%s\n' "$EA_JOBS_CFG" | awk -v p="$1[]=" 'index($0,p)==1 {prin
 
 JOBS_DEFAULT_WINDOW="agent.jobs.default_window"
 
+# base_branch_valid <name> — rc 0 when <name> is a branch name that is safe to fetch, check out and
+# name in a prompt: a narrow charset plus git's ref-format rules, checked in bash so validation does
+# not depend on the git binary.
+base_branch_valid() {
+  [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] || return 1
+  case "$1" in *..*|*//*|*/.*|*/-*|*/|*.|*.lock|*.lock/*|HEAD) return 1 ;; esac
+  return 0
+}
+
 # jobs_window_source <slug> <idx> — where the job's effective hours/days come from:
 #   always   `window: always`, runs around the clock whatever the default says
 #   job      its own hours and/or days (the whole default is ignored, not merged field by field)
@@ -179,6 +188,14 @@ jobs_validate() {
   [ -n "$secs" ] || { echo "every '${every}' must look like 30s, 5m, 2h or 1d"; return 1; }
   [ "$secs" -ge "$JOBS_MIN_EVERY" ] || { echo "every '${every}' is below the 1m floor"; return 1; }
   jobs_cfg_load
+  local bb; bb="$(_jcfg "projects.${slug}.job.${idx}.base_branch")"
+  if [ -n "$bb" ]; then
+    case "${integ}:${action}" in
+      jira:implement-next|github-issues:implement-next|github-issues:address-feedback)
+        base_branch_valid "$bb" || { echo "base_branch '${bb}' is not a valid branch name"; return 1; } ;;
+      *) echo "base_branch applies only to implement-next and address-feedback jobs"; return 1 ;;
+    esac
+  fi
   local win wpre=""; win="$(_jcfg "projects.${slug}.job.${idx}.window")"
   case "$win" in
     "") ;;
