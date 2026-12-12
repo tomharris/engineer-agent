@@ -1058,7 +1058,7 @@ GitHub `implement-next` (`integration: github-issues`) does the same for GitHub 
   is fuzzy, so use this when the query matches on title text). See the commented `gh-autopilot`
   example.
 - "Status" means the issue's single-select field on a Projects (v2) `board` (owner, number,
-  `status_field`, default `Status`). `claim.project_status` adds the issue to the board if needed and
+  `status_field`, default `Status`). An archived board item counts as not on the board. `claim.project_status` adds the issue to the board if needed and
   moves it; `on_fail.project_status` moves it back if nobody has moved it since. The `gh` token needs
   the `project` scope for this.
 - The unattended tier is `github-claim`, and `trusted_authors` are GitHub logins: the issue's author
