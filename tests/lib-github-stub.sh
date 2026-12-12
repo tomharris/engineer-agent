@@ -6,6 +6,7 @@
 #   issues/<N>.json   GraphQL Issue node fixture (search + fetch)
 #   <N>.assignees     comma-separated logins            <N>.status   board status ("" = not on board)
 #   <N>.state         OPEN | CLOSED                     search       issue numbers every search returns (paged by -F n)
+#   <N>.archived      present = its board item is archived (reported only if the query asks)
 #   race_on_assign    an assign also adds "other"       me           own login (default tom)
 # Writes are logged to $REQ_LOG as "<VERB> <what>".
 
@@ -25,10 +26,12 @@ while [ $# -gt 0 ]; do
 done
 me="$(cat "$ST/me" 2>/dev/null || echo tom)"
 node() {  # node <N> — the fixture with live assignees/board/state
-  jq --arg a "$(cat "$ST/$1.assignees")" --arg s "$(cat "$ST/$1.status")" --arg st "$(cat "$ST/$1.state")" '
+  local arch=null
+  case "$query" in *isArchived*) [ -f "$ST/$1.archived" ] && arch=true || arch=false ;; esac
+  jq --arg a "$(cat "$ST/$1.assignees")" --arg s "$(cat "$ST/$1.status")" --arg st "$(cat "$ST/$1.state")" --argjson arch "$arch" '
     .state = $st
     | .assignees = {totalCount: ($a | split(",") | map(select(. != "")) | length), nodes: ($a | split(",") | map(select(. != "")) | map({login: .}))}
-    | .projectItems = {nodes: (if $s == "" then [] else [{id: "PI_\(.number)", project: {id: "PVT_1", number: 3, owner: {login: "acme"}}, status: {name: $s}}] end)}' \
+    | .projectItems = {nodes: (if $s == "" then [] else [{id: "PI_\(.number)", project: {id: "PVT_1", number: 3, owner: {login: "acme"}}, status: {name: $s}} + (if $arch == null then {} else {isArchived: $arch} end)] end)}' \
     "$ST/issues/$1.json"
 }
 opt_name() { case "$1" in o1) echo Todo ;; o2) echo "In Progress" ;; o3) echo Ready ;; esac; }

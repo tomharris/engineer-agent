@@ -183,6 +183,13 @@ echo "2 1" > "$ST/search"
 eq "title_prefixes matches only the start of the title, case-insensitively" \
   "acme/web#2 skip  title_prefixes: title does not start with any|acme/web#1 PICK" "$(verdicts | paste -sd'|' -)"
 
+reset; write_config "[]" "{ project_statuses: [Ready] }"
+mkissue 1; touch "$ST/1.archived"
+mkissue 2
+echo "1 2" > "$ST/search"
+eq "an archived board item counts as not on the board" \
+  "acme/web#1 skip  project_statuses: none set|acme/web#2 PICK" "$(verdicts | paste -sd'|' -)"
+
 echo "== pagination"
 reset; write_config "[]"
 GH_STUB_STATUS=Todo mkissue 1; GH_STUB_STATUS=Todo mkissue 2; mkissue 3

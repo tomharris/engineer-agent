@@ -498,7 +498,7 @@ projects:
     #           labels_none: [blocked, needs-design]   #   case-insensitive
     #           milestones: ["v2.1"]
     #           issue_types: [Bug]       # GitHub issue types
-    #           project_statuses: [Ready]  # status on the job's board; not on the board fails
+    #           project_statuses: [Ready]  # status on the job's board; not on the board, or archived, fails
     #           min_age: 2h
     #           min_quiet: 30m
     #           no_open_blockers: true   # no open "blocked by" issue dependency

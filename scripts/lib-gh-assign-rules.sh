@@ -157,7 +157,7 @@ _gr_fields() {
     labels(first: 50) { nodes { name } }
     milestone { title }'
   [ "$types" = 1 ] && printf '%s' ' issueType { name }'
-  [ -n "$board" ] && printf '%s' ' projectItems(first: 20) { nodes { project { number owner { ... on Organization { login } ... on User { login } } } status: fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
+  [ -n "$board" ] && printf '%s' ' projectItems(first: 20) { nodes { isArchived project { number owner { ... on Organization { login } ... on User { login } } } status: fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
   [ "$linked" = 1 ] && printf '%s' ' closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount } linkedBranches(first: 1) { totalCount } xrefs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) { totalCount nodes { ... on CrossReferencedEvent { source { ... on PullRequest { state } } } } }'
   [ "$blockers" = 1 ] && printf '%s' ' blockedBy(first: 50) { totalCount nodes { state closedAt } }'
   [ "$reopen" = 1 ] && printf '%s' " $GR_REOPEN_FIELDS comments(last: 100) { totalCount nodes { createdAt } }"
@@ -192,7 +192,7 @@ _gr_facts() {
     l("milestone"; .milestone.title // ""),
     l("type"; .issueType.name // ""),
     l("board_status"; if $bn == "" then "" else
-        ([.projectItems.nodes[]? | select((.project.number | tostring) == $bn and ((.project.owner.login // "") | ascii_downcase) == $bo)
+        ([.projectItems.nodes[]? | select((.isArchived | not) and (.project.number | tostring) == $bn and ((.project.owner.login // "") | ascii_downcase) == $bo)
           | .status.name // ""] | first // "") end),
     l("body_len"; (.body // "" | gsub("^\\s+|\\s+$"; "") | length)),
     l("has_ac"; (.body // "" | test("acceptance criteria"; "i")
