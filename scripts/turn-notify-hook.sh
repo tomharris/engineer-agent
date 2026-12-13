@@ -48,6 +48,13 @@
 #     is not worth it, given the excerpt is the model's own summary rather than a quote.
 
 set -uo pipefail   # NOT -e: no failure here may become a non-zero exit (invariant 1)
+# Invariant 1, enforced rather than just observed. `set -u` aborts the script with status 1 on an
+# unbound variable, and an arithmetic expansion of a non-number is one; the EXIT trap turns ANY
+# such abort (and any future stray `exit N`) back into 0. Stdout goes to /dev/null for the whole
+# run, so nothing -- this file, the sourced lib, a forgotten echo -- can reach the model's context.
+# Command substitutions still capture normally: they get their own pipe.
+trap 'exit 0' EXIT
+exec >/dev/null
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib-paths.sh
@@ -59,6 +66,7 @@ DEBUG_LOG="${EA_AGENT_DIR}/state/turn-notify.log"
 # Overridable so tests can point at a stub notifier. Mirrors approval-listener.sh's NOTIFY_BIN.
 NOTIFY_BIN="${NOTIFY_BIN:-${SCRIPT_DIR}/notify.sh}"
 MAX_TURNS="${EA_TURN_NOTIFY_MAX:-40}"
+case "$MAX_TURNS" in ''|*[!0-9]*) MAX_TURNS=40;; esac   # it reaches $(( )) below
 
 # Read the payload FIRST, before any early return: Claude Code writes it to our stdin, and a hook
 # that exits without draining risks EPIPE on the writer. This is also ralph-loop's shipping
@@ -178,7 +186,13 @@ fire() {
     marker="${MARKER_DIR}/${sid}"
     [ -f "$marker" ] || return 0
     label="$(sed -n 1p "$marker")"
-    turn=$(( $(sed -n 2p "$marker" 2>/dev/null || echo 0) + 1 ))
+    # The counter goes into $(( )), which evaluates names and subscripts in its operand: a
+    # truncated or hand-edited marker ("foo", "1.5", "a[$(cmd)]") would abort under set -u or run
+    # code. Digits only (at most 9, so no overflow and no octal surprise via 10#), else restart at 0.
+    turn="$(sed -n 2p "$marker" 2>/dev/null)"
+    case "$turn" in ''|*[!0-9]*) turn=0;; esac
+    [ "${#turn}" -le 9 ] || turn=0
+    turn=$(( 10#$turn + 1 ))
     printf '%s\n%s\n' "$label" "$turn" > "$marker" 2>/dev/null
     # Runaway guard: a session that keeps re-invoking the skill can't buzz forever. One "muted"
     # push at the boundary so the silence afterwards is explained rather than mysterious.
@@ -189,7 +203,7 @@ fire() {
     fi
   fi
 
-  cwd="$(json_str cwd)"; cwdb="$(basename "${cwd:-$PWD}")"
+  cwd="$(json_str cwd)"; cwdb="$(basename -- "${cwd:-$PWD}" 2>/dev/null)"
   evt="$(json_str hook_event_name)"
 
   if [ "$evt" = "StopFailure" ]; then

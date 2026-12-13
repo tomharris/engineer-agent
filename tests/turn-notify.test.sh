@@ -197,6 +197,37 @@ test_never_blocks_or_speaks() {
   teardown
 }
 
+# --- Case 9b: invariant 1 survives a damaged marker or a bad env override ---
+# The counter on line 2 of a marker feeds $(( )). Before the guard, "foo" aborted the Stop hook
+# with exit 1 under set -u, and "a[$(cmd)]" was evaluated as code.
+test_damaged_marker_counter() {
+  echo "test_damaged_marker_counter:"
+  setup
+  local v e n out="$TMP/stdout" pwned="$TMP/pwned"
+  for v in 'foo' '1.5' '-3' '08' '99999999999999999999' "a[\$(touch $pwned)]" ''; do
+    mkdir -p "$EA_AGENT_DIR/state/turn-notify"
+    printf 'implement-ticket\n%s\n' "$v" > "$EA_AGENT_DIR/state/turn-notify/s1"
+    : > "$NOTIFY_LOG"
+    printf '%s' "$(stop_payload s1)" | bash "$HOOK" fire >"$out" 2>/dev/null
+    e=$?
+    n="$(wc -c < "$out" | tr -d ' ')"
+    [ "$e" -eq 0 ] || bad "counter '$v' exited $e"
+    [ "$n" -eq 0 ] || bad "counter '$v' wrote $n bytes to stdout"
+    [ "$(calls)" = "1" ] || bad "counter '$v' gave $(calls) pushes, expected 1"
+  done
+  ok "exit 0, zero stdout and one push for every damaged counter"
+  [ -e "$pwned" ] && bad "marker counter was evaluated as code" || ok "marker counter is never evaluated as code"
+  [ "$(sed -n 2p "$EA_AGENT_DIR/state/turn-notify/s1")" = "1" ] \
+    && ok "damaged counter restarts at turn 1" || bad "counter after reset: $(sed -n 2p "$EA_AGENT_DIR/state/turn-notify/s1")"
+
+  printf 'implement-ticket\n5\n' > "$EA_AGENT_DIR/state/turn-notify/s1"
+  printf '%s' "$(stop_payload s1)" | EA_TURN_NOTIFY_MAX=lots bash "$HOOK" fire >"$out" 2>/dev/null
+  e=$?
+  [ "$e" -eq 0 ] && [ ! -s "$out" ] && ok "non-numeric EA_TURN_NOTIFY_MAX: exit 0, no stdout" \
+    || bad "non-numeric EA_TURN_NOTIFY_MAX: exit $e, stdout $(wc -c < "$out")"
+  teardown
+}
+
 # --- Case 10: headless env-arming needs no marker and no config read ---
 test_headless_env_arming() {
   echo "test_headless_env_arming:"
@@ -312,6 +343,7 @@ test_stop_failure
 test_disarm
 test_turn_cap
 test_never_blocks_or_speaks
+test_damaged_marker_counter
 test_headless_env_arming
 test_listener_arms_ticket_run
 test_listener_does_not_arm_when_disabled
