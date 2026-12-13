@@ -86,7 +86,7 @@ fi
 printf '| # | Type | Project | Priority | Age | Item |\n'
 printf '|---|---|---|---|---|---|\n'
 n=0
-printf '%s\n' "$ROWS" | while IFS="$TAB" read -r _ _ created file typ proj prio _ title; do
+printf '%s\n' "$ROWS" | while IFS="$TAB" read -r _ _ created _file typ proj prio _ title; do
   n=$((n+1))
   [ "$proj" = "_unrouted" ] && proj="**_unrouted**"
   printf '| %d | %s | %s | %s | %s | %s |\n' \

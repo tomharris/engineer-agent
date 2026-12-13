@@ -594,7 +594,7 @@ if has_source my-threads && [ "$TOKEN_SKIP" -eq 0 ] && [ -s "$WATCHED" ]; then
   now="${EA_NOW:-$(epoch_now)}"
   awk -F'\t' -v min="$(( now - THREAD_TTL ))" -v p="$ONLY_PROJECT" '!($5 == p && $4 < min)' "$WATCHED" > "$TMPD/watched.next"
   cp "$TMPD/watched.next" "$TMPD/watched.read"
-  while IFS=$'\t' read -r ch tts seen added proj || [ -n "${ch:-}" ]; do
+  while IFS=$'\t' read -r ch tts seen _added proj || [ -n "${ch:-}" ]; do
     [ "$proj" = "$ONLY_PROJECT" ] || continue
     [[ "$ch" =~ ^[A-Z0-9]+$ ]] && [[ "$tts" =~ ^[0-9]+\.[0-9]+$ ]] || continue
     [ "$TOKEN_SKIP" -eq 0 ] || break

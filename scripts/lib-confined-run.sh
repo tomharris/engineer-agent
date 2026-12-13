@@ -339,7 +339,10 @@ wt_base_desc() {
 # for the queue item's text, so this run may read nothing else that strangers write — no `gh
 # issue/pr view` — and gets no QA follow-on, whose allowlist reads Jira live and holds curl.
 run_ticket_implementation() {
-  local item="$1" budget="$2" unattended="${3:-0}" draft="${AGENT_DIR}/queue/drafts/${item}"
+  local item="$1" budget="$2" unattended="${3:-0}"
+  # Separate `local`: one `local` expands all its words before assigning any, so ${item} here
+  # would be the caller's variable, not $1 (it only worked because every caller names it item).
+  local draft="${AGENT_DIR}/queue/drafts/${item}"
   local project project_path base wt
 
   project="$(grep -m1 '^project:' "$draft" 2>/dev/null | sed 's/^project:[[:space:]]*//; s/["'\'' ]//g')"

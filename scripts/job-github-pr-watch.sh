@@ -97,7 +97,7 @@ if [ -f "$AUTOPILOT_LEDGER" ]; then
         [ -f "$f" ] && continue
         printf 'item=%s\n' "$item" > "$f"
         [ "$BOOTSTRAP" = 1 ] && st_set "$f" bootstrap 1
-        case "$prst" in MERGED|CLOSED) st_set "$f" done "$prst" ;; esac
+        case "$prst" in MERGED|CLOSED) st_set "$f" "done" "$prst" ;; esac
         log "watching ${repo}#${n} (${item})"
       done <<< "$out"
     done <<< "$REPOS"
@@ -130,7 +130,7 @@ JQ='.data.repository.pullRequest as $p
 for f in "$SD"/*~*~*; do
   [ -f "$f" ] || continue
   case "$f" in *.tmp.*) continue ;; esac
-  [ -z "$(st_get "$f" done)" ] || continue
+  [ -z "$(st_get "$f" "done")" ] || continue
   base="${f##*/}"; owner="${base%%~*}"; rest="${base#*~}"; name="${rest%~*}"; n="${rest##*~}"
   repo="${owner}/${name}"
   item="$(st_get "$f" item)"
@@ -143,7 +143,7 @@ for f in "$SD"/*~*~*; do
   if [ "${tag:-}" != S ] || [ -z "${head:-}" ]; then err "could not read ${repo}#${n}"; continue; fi
 
   case "$prst" in
-    MERGED|CLOSED) st_set "$f" done "$prst"; log "${repo}#${n} ${prst}; no longer watched"; continue ;;
+    MERGED|CLOSED) st_set "$f" "done" "$prst"; log "${repo}#${n} ${prst}; no longer watched"; continue ;;
   esac
   if [ "$(st_get "$f" head)" != "$head" ]; then st_set "$f" head "$head"; st_set "$f" head_seen "$NOW"; fi
   head_seen="$(st_get "$f" head_seen)"

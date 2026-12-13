@@ -96,7 +96,7 @@ job_body() {
     bash "${PLUGIN_ROOT}/scripts/jobs-draft.sh" --manifest "$w/manifest.tsv" --job "$key" \
       ${budget:+--budget "$budget"} >> "$LOG_FILE" 2>&1
     case "$?" in
-      0) drafting=done ;;
+      0) drafting="done" ;;
       4) drafting=deferred ;;   # poll holds the lock; next tick's resume sweep retries
       *) drafting=incomplete
          echo "drafting incomplete — some items were not moved to drafts/ (see state/jobs.log)" >> "$w/errors"

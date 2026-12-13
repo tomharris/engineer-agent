@@ -92,8 +92,8 @@ while IFS="	" read -r -u 3 ITEM JOBKEY _ KEY _; do
   PR_URL="https://github.com/${REPO}/pull/${PR}"
   REF="${REPO}#${PR}"
 
-  HANDOFF="$(awk -F'\t' 'NR > 1 && $2 == "result" { print $1; exit }' "$D/decisions.tsv" 2>/dev/null)" HSRC=pipeline-result
-  [ -n "$HANDOFF" ] || { HANDOFF="$CREATED"; HSRC=pr-created; }
+  HANDOFF="$(awk -F'\t' 'NR > 1 && $2 == "result" { print $1; exit }' "$D/decisions.tsv" 2>/dev/null)" HSRC="pipeline-result"
+  [ -n "$HANDOFF" ] || { HANDOFF="$CREATED"; HSRC="pr-created"; }
   FROM="$HANDOFF"; [[ "$SINCE" > "$FROM" ]] && FROM="$SINCE"
   printf 'pr\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ITEM" "$SLUG" "$REF" "$PR_URL" "$KEY" "$HANDOFF" "$HSRC"
 
