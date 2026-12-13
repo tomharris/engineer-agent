@@ -62,7 +62,9 @@ if [ "$path" = graphql ]; then
     *"node(id"*)
       node "${F_id#I_}" | jq '{data: {node: {projectItems: (.projectItems | .nodes |= map(.project = {id: .project.id}))}}}' ;;
     *"repository(owner"*)
-      node "${F_n}" | jq '{data: {repository: {issue: .}}}' ;;
+      # Comments come back only if the query asks for them.
+      node "${F_n}" | jq --argjson c "$(case "$query" in *"comments("*) echo true ;; *) echo false ;; esac)" \
+        '{data: {repository: {issue: (if $c then . else del(.comments) end)}}}' ;;
     *) echo '{"errors":[{"message":"unknown query"}]}'; exit 1 ;;
   esac
   exit 0

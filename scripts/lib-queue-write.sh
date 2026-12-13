@@ -94,7 +94,7 @@ extract_acceptance_criteria() {
 #   --state <s>              issue state for the Context block (default "Open"); Jira status
 #   --components-file <f>    Jira components, one per line   (jira only)
 #   --jira-issue-type <n>    the issue type NAME             (jira only)
-#   --comments-file <f>      pre-rendered recent comments    (jira only)
+#   --comments-file <f>      pre-rendered recent comments
 #
 # ONE FUNCTION, NOT TWO. A separate write_jira_ticket_item would be ~90% identical to this, and
 # the header above records what happens to near-identical copies of this particular thing: the
@@ -212,8 +212,7 @@ write_ticket_item() {
     echo
     echo "### Acceptance Criteria"
     [ -n "$f_body" ] && [ -f "$f_body" ] && extract_acceptance_criteria "$f_body" || echo "No explicit acceptance criteria found in the issue body."
-    # Jira only, and only when there are any: poll-jira's item format includes a Recent Comments
-    # section, and on a Jira ticket the real acceptance criteria have often ended up there.
+    # Only when there are any: the real acceptance criteria have often ended up in the comments.
     if [ -n "$f_comments" ] && [ -s "$f_comments" ]; then
       echo
       echo "### Recent Comments"

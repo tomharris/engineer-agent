@@ -449,19 +449,24 @@ gr_select() {
   printf '%s\n' "$pick"
 }
 
+# Comments with their edit history, shared by both fetches below.
+GR_COMMENT_FIELDS='comments(last: 100) { totalCount nodes { createdAt body author { login }
+        userContentEdits(first: 20) { totalCount nodes { editor { login } } } } }'
+
 # gr_issue_fetch <out> <owner/repo> <number> — the issue the queue item and the trust check are
 # both built from (one fetch, so the model reads exactly the text that was checked). Includes the
-# edit history of every field written into the item: body (userContentEdits), title (renames) and
-# labels.
+# edit history of every field written into the item: body (userContentEdits), title (renames),
+# labels and comments.
 gr_issue_fetch() {
   local out="$1" repo="$2" num="$3"
-  gr_graphql "$out" 'query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { issue(number: $n) {
+  gr_graphql "$out" "query(\$o: String!, \$r: String!, \$n: Int!) { repository(owner: \$o, name: \$r) { issue(number: \$n) {
       id number title body url state repository { nameWithOwner } author { login }
       labels(first: 50) { nodes { name } }
       userContentEdits(first: 100) { totalCount nodes { editor { login } } }
       edits: timelineItems(itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT], first: 100) {
         totalCount nodes { __typename ... on RenamedTitleEvent { actor { login } } ... on LabeledEvent { actor { login } } ... on UnlabeledEvent { actor { login } } } }
-    } } }' -f "o=${repo%%/*}" -f "r=${repo#*/}" -F "n=$num"
+      ${GR_COMMENT_FIELDS}
+    } } }" -f "o=${repo%%/*}" -f "r=${repo#*/}" -F "n=$num"
 }
 
 # gr_untrusted_reason <issue-json (gr_issue_fetch)> <trusted-logins newline list> — empty when the
@@ -497,8 +502,7 @@ gr_issue_feedback_fetch() {
       edits: timelineItems(itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT], first: 100) {
         totalCount nodes { __typename ... on RenamedTitleEvent { actor { login } } ... on LabeledEvent { actor { login } } ... on UnlabeledEvent { actor { login } } } }
       ${GR_REOPEN_FIELDS}
-      comments(last: 100) { totalCount nodes { createdAt body author { login }
-        userContentEdits(first: 20) { totalCount nodes { editor { login } } } } }
+      ${GR_COMMENT_FIELDS}
       feedbackPrs: closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes {
         number state merged isCrossRepository headRefName createdAt
         repository { nameWithOwner } headRepository { nameWithOwner } } }
@@ -549,6 +553,28 @@ gr_feedback_md() {
   jq -r "$_GR_FEEDBACK_JQ"'
     | "Reopened \($r) by @\($ev.actor.login // "unknown"). Comments since it was closed (\($w)):\n",
       ($fb | sort_by(.createdAt)[] | "### @\(.author.login // "unknown") — \(.createdAt)\n\n\(.body // "")\n")' "$1"
+}
+
+# gr_trusted_comments_md <fetch-json> <trusted-logins newline list> — the issue's comments as a
+# "## Comments" markdown section: only those whose author and every editor is trusted. Untrusted and
+# unfetched comments are counted, never shown, so a reader knows context is missing. Comments that
+# gr_feedback_md prints are left out. Prints nothing when there are none.
+gr_trusted_comments_md() {
+  jq -r --arg t "$2" "$_GR_FEEDBACK_JQ"'
+    | ($t | ascii_downcase | split("\n") | map(select(. != ""))) as $ok
+    | def trusted(l): (l // "" | ascii_downcase) as $l | $l != "" and ($ok | index($l)) != null;
+      (($i.comments.nodes // []) - $fb | sort_by(.createdAt)) as $all
+    | [$all[] | select(trusted(.author.login)
+                       and (.userContentEdits.totalCount // 0) <= (.userContentEdits.nodes // [] | length)
+                       and all(.userContentEdits.nodes[]?; trusted(.editor.login)))] as $kept
+    | (($all | length) - ($kept | length)) as $untrusted
+    | (($i.comments.totalCount // 0) - ($i.comments.nodes // [] | length)) as $unfetched
+    | if ($all | length) == 0 and $unfetched <= 0 then empty else
+        "\n## Comments",
+        ($kept[] | "\n### @\(.author.login) — \(.createdAt)\n\n\(.body // "")"),
+        (if $untrusted > 0 then "\n_\($untrusted) comment(s) by accounts outside trusted_authors omitted._" else empty end),
+        (if $unfetched > 0 then "\n_\($unfetched) earlier comment(s) not fetched._" else empty end)
+      end' "$1"
 }
 
 # gr_feedback_branch <fetch-json> <slug> <branch-prefix> — "<mode>|<branch>|<original PR>|<PR repo>"

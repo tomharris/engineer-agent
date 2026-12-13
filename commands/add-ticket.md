@@ -108,10 +108,10 @@ Map Jira priority to queue priority: Highest/High → `urgent`, Medium → `norm
 **GitHub:** run via Bash:
 
 ```
-gh issue view {number} --repo {owner}/{repo} --json number,title,body,labels,url,assignees,milestone,createdAt,updatedAt
+gh issue view {number} --repo {owner}/{repo} --json number,title,body,labels,url,assignees,milestone,createdAt,updatedAt,comments
 ```
 
-Extract `number`, `title`, `body`, `labels`, `url`. GitHub Issues have no built-in priority — default to `normal`. If a label matches `priority:high` or equals `urgent`, use `urgent`. If a label matches `priority:low`, use `low`.
+Extract `number`, `title`, `body`, `labels`, `url` and the last 3–5 `comments`. GitHub Issues have no built-in priority — default to `normal`. If a label matches `priority:high` or equals `urgent`, use `urgent`. If a label matches `priority:low`, use `low`.
 
 If the fetch fails, report the error and stop.
 
@@ -234,6 +234,9 @@ ticket_kind_rationale: "{one line}"   # only when ticket_kind_method is "title-k
 
 ### Acceptance Criteria
 {extract from body if present, otherwise "No explicit acceptance criteria"}
+
+### Recent Comments
+{last 3-5 comments with author and date, if any}
 
 ### Labels
 {comma-separated label names}

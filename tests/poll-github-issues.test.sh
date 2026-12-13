@@ -43,6 +43,11 @@ cat > "$STUB/gh" <<'STUBEOF'
 printf '%s\n' "$*" >> "$GH_CALLS"
 if [ -n "${GH_FAIL:-}" ]; then echo "simulated gh failure" >&2; exit 1; fi
 repo=""; assignee=""
+if [ "$1 $2" = "issue view" ]; then   # comments JSON per issue, run through the caller's own --jq
+  n="$3"; f="$GH_COMMENTS/$n.json"; [ -f "$f" ] || { echo "no comments fixture" >&2; exit 1; }
+  while [ $# -gt 0 ]; do [ "$1" = --jq ] && { jq -r "$2" "$f"; exit; }; shift; done
+  exit 1
+fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="$2"; shift 2 ;;
@@ -57,6 +62,8 @@ STUBEOF
 chmod +x "$STUB/gh"
 export GH_CALLS="$TMP/gh.calls"
 export GH_FIXTURE="$TMP/fixture"
+export GH_COMMENTS="$TMP/comments"; mkdir -p "$GH_COMMENTS"
+jq -n '{comments: [range(1; 5) | {author: {login: "user\(.)"}, createdAt: "2025-11-0\(.)T10:00:00Z", body: "comment \(.)"}]}' > "$GH_COMMENTS/101.json"
 
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
 SEP="$(printf '\001')"
@@ -129,7 +136,7 @@ echo "== the two traps the skill documents =="
 # gh issue list --label a --label b means AND, so watchers' filters must never become query flags.
 if grep -q -- '--label' "$GH_CALLS"; then bad "--label must never be passed to gh issue list"; else ok "no --label flag passed to gh"; fi
 # The shared repo has two watchers but must be fetched ONCE (dedup is per repo, not per project).
-eq "shared repo fetched once" "1" "$(grep -c 'repo acme/shared' "$GH_CALLS")"
+eq "shared repo fetched once" "1" "$(grep -c 'issue list --repo acme/shared' "$GH_CALLS")"
 
 echo "== manifest names what still needs a model =="
 eq "manifest rows" "5" "$(wc -l < "$M" | tr -d ' ')"
@@ -147,6 +154,9 @@ eq "labels"      '["backend"]'           "$(fmv "$F" github_labels)"
 # An empty field must not shift the columns after it (IFS=tab collapses consecutive tabs).
 eq "unlabelled issue keeps its url"   "https://gh/103" "$(fmv "$(item gh-103)" source_url)"
 eq "unlabelled issue has no labels"   '[]'             "$(fmv "$(item gh-103)" github_labels)"
+eq "the last three comments, oldest first" "**user2** (2025-11-02):|comment 2|**user3** (2025-11-03):|comment 3|**user4** (2025-11-04):|comment 4" \
+  "$(sed -n '/^### Recent Comments/,$p' "$F" | sed 1d | grep . | paste -sd'|' -)"
+eq "an issue whose comments can't be read is still queued, without the section" "0" "$(grep -c '^### Recent Comments' "$(item gh-102)")"
 if grep -q '^## Context' "$F"; then ok "has Context section"; else bad "missing Context"; fi
 if grep -q '^### Acceptance Criteria' "$F"; then ok "has AC section"; else bad "missing AC"; fi
 # Undrafted by construction — the model adds this, and its absence is what the resume sweep keys on.

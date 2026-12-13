@@ -203,6 +203,12 @@ grep -q "Autopilot addressed feedback on acme/web#1" "$NOTIFY_LOG" && ok "succes
 : > "$CLAUDE_LOG"; run_job
 eq "the next run does not pick the same reopen" "0|0" "$(cat "$TMP/items")|$(grep -c . "$CLAUDE_LOG")"
 
+echo "== job: comments from before the close"
+reset; fb_issue 1 '.comments.nodes[0] |= (.author.login = "lead" | .body = "Jobs2Build only")'; write_config "[implement, github-claim]"
+run_job; ITEM="$(done_item)"
+eq "they are context under Comments; feedback appears once, under Feedback" "Comments: Jobs2Build only|Feedback: The button is misaligned on mobile" \
+  "$(awk '/^## / {h=$2} /^(Jobs2Build only|The button is misaligned on mobile)$/ {print h ": " $0}' "$Q/completed/$ITEM" | paste -sd'|' -)"
+
 echo "== job: open PR -> push to its branch"
 reset; fb_issue 1 "$OPEN_PR"; write_config "[implement, github-claim]"
 run_job; ITEM="$(done_item)"
