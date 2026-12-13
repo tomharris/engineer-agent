@@ -151,7 +151,12 @@ trap 'rm -rf "$TMPD"' EXIT; trap - TERM INT
 case "$rc" in
   0) push_ack normal "✅ Autopilot implemented ${KEY} (rule ${RULE}) — draft PR opened"; exit 0 ;;
   3) exit 0 ;;
-  *) err "implementation of ${KEY} did not complete; claim rolled back"
-     push_ack urgent "⚠️ Autopilot failed on ${KEY} — claim rolled back"
+  *) if [ -e "$DRAFT" ]; then   # release failed: see autopilot_release
+       err "implementation of ${KEY} did not complete and releasing its claim failed; the claim may still be held"
+       push_ack urgent "⚠️ Autopilot failed on ${KEY} — the claim may still be held; item left in drafts/"
+     else
+       err "implementation of ${KEY} did not complete; claim rolled back"
+       push_ack urgent "⚠️ Autopilot failed on ${KEY} — claim rolled back"
+     fi
      exit 1 ;;
 esac

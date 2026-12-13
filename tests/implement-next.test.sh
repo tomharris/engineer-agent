@@ -296,8 +296,8 @@ eq "unset: confined-push gets the default branch as its base" "main" "$(cat "$CL
 
 reset; write_config "[implement, jira-claim]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "prototype/steps-events-catalog"
 run_job; eq "set: the run exits ok" "0" "$?"
-eq "set: the configured branch is fetched into its remote-tracking ref" 1 \
-  "$(grep -c -- ' fetch --quiet origin refs/heads/prototype/steps-events-catalog:refs/remotes/origin/prototype/steps-events-catalog$' "$GIT_LOG")"
+eq "set: the configured branch is fetched, forced, into its remote-tracking ref" 1 \
+  "$(grep -c -- ' fetch --quiet origin +refs/heads/prototype/steps-events-catalog:refs/remotes/origin/prototype/steps-events-catalog$' "$GIT_LOG")"
 eq "set: the worktree is created from origin/<base_branch>" "origin/prototype/steps-events-catalog" "$(worktree_base)"
 eq "set: the remote's default branch is not asked for" 0 "$(grep -c -- '--symref' "$GIT_LOG")"
 grep -qF "detached HEAD at the base branch 'prototype/steps-events-catalog'" "$CLAUDE_ARGS" \

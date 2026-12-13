@@ -97,7 +97,8 @@ J
  {"sha":"fff1111000","parents":[{}],"author":{"login":"tom","type":"User"},"commit":{"committer":{"date":"2026-12-02T08:00:00Z"},"message":"pipeline fix"}},
  {"sha":"ccc2222000","parents":[{}],"author":{"login":"tom","type":"User"},"commit":{"committer":{"date":"2026-12-02T12:00:00Z"},"message":"Add resolved fixtures\n\nper review"}},
  {"sha":"ddd3333000","parents":[{},{}],"author":{"login":"tom","type":"User"},"commit":{"committer":{"date":"2026-12-02T12:30:00Z"},"message":"Merge main"}},
- {"sha":"eee4444000","parents":[{}],"author":{"login":"dependabot[bot]","type":"Bot"},"commit":{"committer":{"date":"2026-12-02T13:00:00Z"},"message":"bump"}}]
+ {"sha":"eee4444000","parents":[{}],"author":{"login":"dependabot[bot]","type":"Bot"},"commit":{"committer":{"date":"2026-12-02T13:00:00Z"},"message":"bump"}},
+ {"sha":"9990000000","parents":[{}],"author":null,"commit":{"author":{"name":"Alice Smith"},"committer":{"date":"2026-12-02T14:00:00Z"},"message":"human fix from an unlinked email"}}]
 J
 }
 run() { GH_ME="${GH_ME-tom}" bash "$RM" "$@" 2>"$TMP/err"; }
@@ -117,6 +118,7 @@ hasnt "bot inline dropped" "lint" "$out"
 has "conversation comment" "$(printf 'comment\tacme/web#42\tcarol\t2026-12-02T10:00:00Z\t-\t-\tThe ticket comment said X is an AC')" "$out"
 hasnt "github-actions comment dropped" "deploy preview" "$out"
 has "own fix commit after handoff kept, headline only" "$(printf 'commit\tacme/web#42\ttom\t2026-12-02T12:00:00Z\t-\tccc2222\tAdd resolved fixtures')" "$out"
+has "commit by an author with no GitHub account kept" "$(printf 'commit\tacme/web#42\tAlice Smith\t2026-12-02T14:00:00Z\t-\t9990000\thuman fix from an unlinked email')" "$out"
 hasnt "commit before handoff dropped" "aaa0000" "$out"
 hasnt "pipeline fix commit (in decisions.tsv) dropped" "fff1111" "$out"
 hasnt "merge commit dropped" "ddd3333" "$out"
@@ -158,6 +160,14 @@ reset
 eq "item older than the lookback: nothing" "" "$(EA_REVIEW_MISS_LOOKBACK_DAYS=5 run --since 2026-12-20)"
 eq "other project filtered out" "" "$(run --since 2026-11-25 --project other)"
 has "own project kept" "acme/web#42" "$(run --since 2026-11-25 --project web)"
+
+echo "== a base64 that decodes only with -D (older macOS)"
+reset; mkdir -p "$TMP/b64bin"; real_b64="$(command -v base64)"
+printf '#!/bin/bash\n[ "${1:-}" = -D ] && exec "%s" -d\n[ "${1:-}" = -d ] && exit 1\nexec "%s" "$@"\n' "$real_b64" "$real_b64" > "$TMP/b64bin/base64"
+chmod +x "$TMP/b64bin/base64"
+out="$(PATH="$TMP/b64bin:$PATH" run --since 2026-11-25)"
+has "review body decoded with -D" "Tests only check the resolver against itself." "$out"
+has "commit headline decoded with -D" "Add resolved fixtures" "$out"
 
 echo "== failure paths"
 reset; GH_ME="" run --since 2026-11-25 >/dev/null; eq "gh user unreadable: exit 3" 3 "$?"
