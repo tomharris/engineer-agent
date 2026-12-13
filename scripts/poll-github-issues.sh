@@ -325,11 +325,19 @@ EOF
     if grep -qiE '^priority:[[:space:]]*low$' "$TMPD/labels"; then prio="low"; fi
 
     if [ "$DRY_RUN" -eq 0 ]; then
+      # Fetched only for an item about to be written, as in poll-jira.sh. A failure costs the
+      # section, not the item.
+      with_timeout "$GH_TIMEOUT" gh issue view "$num" --repo "$full" --json comments \
+        --jq '.comments | sort_by(.createdAt) | .[-3:][]
+              | "**" + (.author.login // "unknown") + "** (" + (.createdAt | split("T")[0]) + "):\n" + .body + "\n"' \
+        > "$TMPD/comments" 2>"$TMPD/err" </dev/null \
+        || { : > "$TMPD/comments"; log "poll-github-issues: comments unavailable for ${sid}: $(head -1 "$TMPD/err")"; }
       write_ticket_item --path "$target" --type "$typ" --source-url "$url" --source-id "$sid" \
         --title "$title" --priority "$prio" --created-at "$RUN_TS" --project "$slug" \
         --ticket-key "#${num}" --labels-file "$TMPD/labels" --matched "$matched" \
         --routing-method "$rmethod" --routing-rationale "$rrat" \
-        --kind-method "$kmethod" --kind-rationale "$krat" --body-file "$TMPD/body"
+        --kind-method "$kmethod" --kind-rationale "$krat" --body-file "$TMPD/body" \
+        --comments-file "$TMPD/comments"
     fi
 
     CREATED=$((CREATED+1))

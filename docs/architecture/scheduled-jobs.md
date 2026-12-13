@@ -254,6 +254,10 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   every `userContentEdits` editor and every renamed/labeled/unlabeled actor must be in
   `trusted_authors` (logins, compared case-insensitively). More than 100 of either history is
   `truncated` ⇒ untrusted. Bots that label (`github-actions`) are editors.
+- **Comments are filtered, not gated**, as on Jira: `gr_trusted_comments_md` adds the `## Comments`
+  section from the same fetch. GitHub exposes each comment's edit history, so every editor must be
+  trusted, not only the last. `address-feedback` still gates on the comments since the close: those
+  are the work itself, so dropping one silently would change the task.
 - **A GitHub multi-assignee race.** For `assignee: empty`, the post-claim re-read must show me as
   the *only* assignee; otherwise the claim is lost, and only my own assignment is removed.
 - **A title that only a Form B judgment could classify is skipped**, not implemented: an unattended

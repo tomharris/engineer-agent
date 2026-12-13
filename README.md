@@ -1064,6 +1064,8 @@ GitHub `implement-next` (`integration: github-issues`) does the same for GitHub 
 - The unattended tier is `github-claim`, and `trusted_authors` are GitHub logins: the issue's author
   and every editor of its title, body or labels. A bot that labels issues (`github-actions`) counts.
   An issue with more than 100 edits is treated as untrusted.
+- The issue's comments go into the item's `## Comments` section, but only those written and edited
+  solely by `trusted_authors`. Other comments are counted, not shown, and don't force Approve.
 - An issue whose title might be an investigation (a leading `Investigate`, `Research`, …) is skipped
   rather than guessed; queue it with `add-ticket --implement` if it is code work.
 
@@ -1073,7 +1075,8 @@ needs `require.reopened_with_feedback: true` (the latest reopen has no close aft
 one comment was posted since the close it undid, which includes "Reopen with comment"); the other predicates except `no_linked_pr` still apply. Differences:
 
 - Each reopen is picked once (the item's `source_id` is `owner/repo#N@reopen-<epoch>`).
-- The comments since that close go into the item's `## Feedback` section, and for an unattended run
+- The comments since that close go into the item's `## Feedback` section (earlier ones go under
+  `## Comments`), and for an unattended run
   the reopener and every author and editor of those comments must be in `trusted_authors`.
 - If the original PR is still open (same repo, not a fork, branch under `agent.branch_prefix`, and
   every push to that branch was yours per the repository activity API) the fix is pushed to its

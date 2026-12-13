@@ -10,7 +10,8 @@
 #
 # Same sequence and trust model as job-jira-implement-next.sh. UNATTENDED needs `implement` AND
 # `github-claim` in auto_execute AND trusted authorship: the issue's author and every editor of its
-# title, body and labels must be in the job's trusted_authors (GitHub logins). The check and the
+# title, body and labels must be in the job's trusted_authors (GitHub logins). Comments by anyone
+# else are left out of the item rather than blocking the run. The check and the
 # queue item come from ONE fetch, and the unattended confined run has no GitHub text reads, so the
 # model sees exactly the text that was checked. Anything short of it falls back to Approve.
 set -uo pipefail
@@ -87,6 +88,8 @@ I='.data.repository.issue'
 [ "$(jq -r "\"\(${I}.repository.nameWithOwner // \"\")#\(${I}.number // \"\")\"" "$TMPD/issue.json")" = "$KEY" ] \
   || { err "issue response key mismatch for ${KEY}"; exit 1; }
 jq -r "${I}.body // \"\""                 "$TMPD/issue.json" > "$TMPD/body"
+# Scope decisions and answers to the issue's open questions often live only in comments.
+gr_trusted_comments_md "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")" >> "$TMPD/body"
 SID="$KEY" SHORT="gh-${NUM}"
 if [ "$ACTION" = address-feedback ]; then
   # Re-checked on this fetch, which is what the item and the trust gate are built from.
