@@ -326,10 +326,12 @@ EOF
 
     if [ "$DRY_RUN" -eq 0 ]; then
       # Fetched only for an item about to be written, as in poll-jira.sh. A failure costs the
-      # section, not the item.
+      # section, not the item. Anyone can comment on a public repo, hence the association filter.
       with_timeout "$GH_TIMEOUT" gh issue view "$num" --repo "$full" --json comments \
-        --jq '.comments | sort_by(.createdAt) | .[-3:][]
-              | "**" + (.author.login // "unknown") + "** (" + (.createdAt | split("T")[0]) + "):\n" + .body + "\n"' \
+        --jq '(.comments | sort_by(.createdAt)) as $all
+              | [$all[] | select(.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))] as $kept
+              | ($kept[-3:][] | "**" + (.author.login // "unknown") + "** (" + (.createdAt | split("T")[0]) + "):\n" + .body + "\n"),
+                (($all | length) - ($kept | length) | select(. > 0) | "_\(.) comment(s) by accounts without repo access omitted._")' \
         > "$TMPD/comments" 2>"$TMPD/err" </dev/null \
         || { : > "$TMPD/comments"; log "poll-github-issues: comments unavailable for ${sid}: $(head -1 "$TMPD/err")"; }
       write_ticket_item --path "$target" --type "$typ" --source-url "$url" --source-id "$sid" \

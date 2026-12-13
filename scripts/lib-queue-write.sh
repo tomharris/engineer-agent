@@ -216,7 +216,9 @@ write_ticket_item() {
     if [ -n "$f_comments" ] && [ -s "$f_comments" ]; then
       echo
       echo "### Recent Comments"
-      cat "$f_comments"
+      # Quoted, so a heading in a comment can't pass for an item section ("## Draft Response" marks
+      # an item as drafted).
+      tr '\r' '\n' < "$f_comments" | sed 's/^/> /'
     fi
   } > "$path"
 }
