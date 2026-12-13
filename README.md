@@ -69,7 +69,9 @@ Edit `~/.local/share/engineer-agent/engineer.yaml`:
 ```yaml
 agent:
   branch_prefix: "engineer-agent"
-  max_pr_files: 50
+  max_pr_files: 50                        # skip review requests for bigger PRs (default 50)
+  max_issue_age_days: 30                  # skip GitHub issues / Jira tickets not updated in this many
+                                          #   days; 0 or absent = no limit
   standup_channel: "C98765432"
   digest_channel: "C98765432"
   slack:                                  # Slack settings (optional)
@@ -108,18 +110,20 @@ projects:
     slack:
       channels: ["C12345678"]
       keywords: ["@myname"]
-      ignore_bots: true
+      ignore_bots: true                  # default true; best effort (skips bot B… user ids only)
       workspace: "myco"                  # optional: overrides agent.slack.workspace
     jira:
       sources:                              # watch multiple Jira projects per repo
         - project: "ENG"
-          components: ["api", "backend"]    # optional: filter by Jira component
+          components: ["api", "backend"]    # optional routing filter (see Ticket Routing)
         # - project: "PLAT"                 # add more Jira projects as needed
-        #   labels: ["infra"]              # optional: filter by Jira label
+        #   labels: ["infra"]              # optional routing filter
       assignee: "me@example.com"
       statuses: ["To Do", "In Progress"]
     slite:
       doc_labels: ["needs-review"]
+      design_doc_parent: ""              # Slite note/channel id where approved design docs are created
+      design_doc_template: ""            # optional Slite note id whose headings the design doc follows
     qa:
       base_url: "http://localhost:3000"  # base URL for curl commands in QA test scripts
       test_command: ""                   # runs generated unit tests, test dir appended: "uv run pytest -q", "bundle exec rspec" (optional; inferred)
@@ -132,6 +136,7 @@ projects:
                                           # confined headless coding session; omit ⇒ remote ticket approval refused
       worktree_setup: ""                  # optional shell run in each run worktree first (installs deps)
       validate: ""                        # optional check command the run must pass to report complete
+      test: ""                            # optional; runs only the given test paths while iterating
     contract_checks:                      # optional — after_pr checks output against a consumer repo's validator
       - name: runner-validator
         paths: ["app/**/examples/**"]     #   runs only when the PR branch changes a matching file
@@ -154,10 +159,13 @@ projects:
       ignore_labels: ["wip"]
       issues:
         assignee: "my-username"
-        labels: []                       # optional: filter to specific labels
+        labels: []                       # optional routing filter (see Ticket Routing)
 ```
 
 Only configure the integrations you use per project — the agent skips unconfigured integrations.
+This is the common subset; [`config/engineer.example.yaml`](config/engineer.example.yaml) documents
+every key, including the Jira/Slite/TypeSafe credential pointers, Slack reactions, routing hints and
+scheduled jobs.
 
 ### Ticket Routing
 
@@ -260,10 +268,12 @@ projects:
 
 **Backward compatibility:** The legacy `jira.project: "ENG"` format still works and is treated as a catch-all source.
 
-**Note on `github.issues.labels`:** these labels now decide *which* watching project owns an issue,
-not just which issues get fetched. If two projects share a repo and one has no labels set, it is a
-catch-all — so issues both projects could claim will correctly show up as **unrouted** rather than
-being silently assigned to whichever project happened to be polled first.
+**Filters route; they don't fetch.** Jira `components`/`labels` and `github.issues.labels` decide
+*which* watching project owns a ticket. They never narrow what is fetched: the collector fetches every
+ticket assigned to you in the watched key or repo, and a project that is the sole watcher gets all of
+them, whatever their components or labels. If two projects share a repo and one has no labels set, it
+is a catch-all — so issues both projects could claim will correctly show up as **unrouted** rather
+than being silently assigned to whichever project happened to be polled first.
 
 ## Usage
 
@@ -979,7 +989,7 @@ already in the queue (including completed or rejected) is never picked. See the 
 
 `slack` / `cr-qa` reviews and QAs other people's PRs on request. It watches `channel` (one channel ID, or a list of
 them; each run takes the oldest eligible request across all of them and replies in its channel) for a
-message starting with `CR/QA` (configurable) from a `trusted_slack_users` id that links one PR in the
+message starting with `CR/QA` (`trigger_prefix`) from a `trusted_slack_users` id that links one PR in the
 project's `github.repos` and one Jira ticket, and has no emoji reactions yet. With
 `require.statuses` set, a request is skipped (and retried on later runs) until its ticket is in one
 of those statuses. It claims the request with 👀, then:

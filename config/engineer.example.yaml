@@ -1,15 +1,16 @@
 # Engineer Agent Configuration
 # Location: ~/.local/share/engineer-agent/engineer.yaml
-# Run /engineer setup to create this file automatically.
+# Run /engineer-agent setup to create this file automatically.
 
 agent:
   branch_prefix: "engineer-agent"
-  max_pr_files: 50
-  max_issue_age_days: 30             # ignore GitHub issues whose last update is older than this
-                                     # many days (keeps a multi-year assigned backlog from flooding
-                                     # the queue). 0 or absent = no age limit.
-  standup_channel: "C98765432"
-  digest_channel: "C98765432"
+  max_pr_files: 50                   # skip review requests for PRs changing more files than this
+                                     # (default 50)
+  max_issue_age_days: 30             # ignore GitHub issues and Jira tickets whose last update is
+                                     # older than this many days (keeps a multi-year assigned backlog
+                                     # from flooding the queue). 0 or absent = no age limit.
+  standup_channel: "C98765432"       # Slack channel the standup draft is posted to
+  digest_channel: "C98765432"        # Slack channel the digest is posted to
 
   # Default run window for every scheduled job without its own hours/days (machine-local time,
   # same format as a job's). A job's own hours/days replace it whole; `window: always` on a job
@@ -208,10 +209,21 @@ agent:
       min_confidence: 0.70            # below this the item stays _unrouted for you to assign
 
   # Autonomy tiers — action types the agent may execute WITHOUT a human approval gate.
-  # Only "draft-pr" is supported today: a draft PR merges nothing and requests no review,
-  # so it is safe to create automatically (you review it on GitHub and mark it ready).
-  # Everything else (Slack posts, PR approve/request-changes, issue creation, non-draft PRs)
-  # always requires approval. Leave the list empty to gate everything.
+  # Deny-by-default: absent or empty gates everything. The tiers:
+  #   draft-pr         create a draft PR (merges nothing, requests no review)
+  #   implement        start an implement-next job's confined implementation without an Approve tap
+  #   jira-claim       let a jira implement-next job assign/transition its ticket
+  #   github-claim     let a github-issues implement-next job assign the issue / set its board status
+  #   pr-ready         after_pr: mark the PR ready for review
+  #   security-review  run a security.command adapter (after_pr, cr-qa)
+  #   qa-publish       after_pr: publish the QA plan (Slite note, PR and Jira comments)
+  #   jira-transition  after_pr / cr-qa: move the Jira ticket
+  #   slack-post       after_pr announce message; cr-qa verdict replies
+  #   slack-react      status emoji on the Slack message an item came from (agent.slack.reactions)
+  #   pr-comment       cr-qa: post the review verdict on the PR
+  #   jira-comment     cr-qa: post the QA result on the ticket
+  # Everything not named here (Slack answers, PR approve/request-changes, issue creation,
+  # non-draft PRs) always requires approval.
   # A jira implement-next job runs unattended only with BOTH "implement" (start the confined
   # implementation) and "jira-claim" (assign/transition the ticket), AND only for tickets whose
   # creator and every editor of summary, description, labels or components are in the job's
@@ -259,7 +271,7 @@ agent:
       auth_token: ""                         # optional ntfy access token (Bearer); recommended
 
 # Each project is registered under a short slug.
-# Run /engineer add-project from a project directory to add entries here.
+# Run /engineer-agent add-project from a project directory to add entries here.
 projects:
   my-api:                                # short slug — used in queue items and state
     path: "/home/you/Projects/my-api"    # absolute path to the project root
@@ -344,24 +356,28 @@ projects:
       ignore_labels: ["wip", "draft"]
       # issues:                          # only when tracker: github-issues
       #   assignee: "my-username"
-      #   labels: []                     # optional: only match issues carrying these labels.
-      #                                  # Also routes: when several projects watch this repo,
-      #                                  # labels decide which one an issue belongs to. Empty
-      #                                  # or absent = catch-all for the repo.
+      #   labels: []                     # optional ROUTING filter, not a fetch filter: when several
+      #                                  # projects watch this repo, an issue carrying one of these
+      #                                  # labels belongs to this project. A sole watcher gets every
+      #                                  # assigned issue whatever its labels. Empty or absent =
+      #                                  # catch-all for the repo.
     slack:
       channels: ["C12345678"]
       keywords: ["@myname"]
-      ignore_bots: true
+      ignore_bots: true                  # default true; best effort: skips only bot (B…) user ids
       workspace: "myco"                  # optional: overrides agent.slack.workspace for this project
     jira:
       sources:                              # list of Jira projects to watch (N:M mapping supported)
         - project: "ENG"                    # Jira project key (required)
-          components: ["api", "backend"]    # optional: only match tickets with these Jira components
-          labels: []                        # optional: only match tickets with these Jira labels
+          components: ["api", "backend"]    # optional ROUTING filters, not fetch filters: when several
+          labels: []                        # projects watch ENG, a ticket with one of these components
+                                            # OR labels belongs to this project. A sole watcher gets
+                                            # every matching ticket. No filters = catch-all.
         # - project: "PLAT"                 # watch a second Jira project for this repo
         #   labels: ["infra"]
       assignee: "me@example.com"            # shared across all sources
       statuses: ["To Do", "In Progress"]    # shared across all sources
+      # project: "ENG"                      # legacy single-key form; same as one source, no filters
     slite:
       doc_labels: ["needs-review"]
       design_doc_parent: ""              # Slite note ID or channel where design docs are created
@@ -391,12 +407,12 @@ projects:
     #     days: [mon, tue, wed, thu, fri]  # optional
     #                                    # no hours/days => agent.jobs.default_window, if set;
     #                                    # `window: always` ignores the default (runs 24/7)
-    #     watch: [channels]            # any of: channels, mentions (needs agent.slack.user_id),
+    #     watch: [channels]              # default [channels]; any of: channels, mentions (needs agent.slack.user_id),
     #                                    #   my-threads (threads you answered via engineer-agent)
-    #     thread_ttl: 7d                 # my-threads: stop watching a thread this long after you answered
+    #     thread_ttl: 7d                 # my-threads: stop watching a thread this long after you answered (default 7d)
     #     budget_usd: 2.00               # optional; cap for the drafting run (default 2.00)
     #     guards:
-    #       pause_after_failures: 3      # consecutive failed runs before the job pauses itself
+    #       pause_after_failures: 3      # consecutive failed runs before the job pauses itself (default 3)
     #       auto_resume_after_hours: 24  # retry a self-paused job after this many hours (0 = never);
     #                                    #   a manual `jobs pause` never expires
     #
@@ -409,7 +425,8 @@ projects:
     #
     #   # Opt-in, read-only: pushes once when a PR an implement-next job opened starts failing CI,
     #   # has a check stuck past stuck_after, or gets a new review/comment from a person (not a
-    #   # bot, not you). Stops watching a PR once it is merged or closed. Needs github.repos.
+    #   # bot, not you). Stops watching a PR once it is merged or closed. Needs github.owner and
+    #   # github.repos.
     #   - id: pr-watch
     #     integration: github
     #     action: pr-watch
@@ -427,14 +444,23 @@ projects:
     #     trusted_slack_users: [U0123ABCD]
     #     trusted_authors: ["5b10ac8d82e05b22cc7d4ef5"]   # Jira account ids
     #     transition: "Ready for Upload"
+    #     budget_usd: 3.00               # per review run (default 3.00)
     #     trigger_prefix: "CR/QA"        # default
     #     require: { statuses: ["Code Review", "QA"] }   # optional; other tickets wait
     #     reactions: { claim: eyes, approve: approve }   # defaults
     #     security:
     #       command: ~/.local/share/engineer-agent/adapters/security-review/review.sh
-    #       timeout: 30m
+    #       timeout: 30m                 # default 30m
     #     qa:
-    #       timeout: 30m                 # per attached QA script
+    #       timeout: 30m                 # per attached QA script (default 30m)
+    #       # script_runner: ~/.local/share/engineer-agent/adapters/main/qa-php.sh
+    #       #   optional; absolute or ~/ path. Each QA script runs as `<runner> <script>`; the runner
+    #       #   must also be in exec.allowed_commands. Or, exclusive with it, several runners the
+    #       #   plan picks between by description (each command must be in exec.allowed_commands):
+    #       # script_runners:
+    #       #   default: { command: ~/bin/qa-php.sh, description: "unit-test image; no database" }
+    #       #   stack:   { command: ~/bin/qa-php-stack.sh, description: "full app on a fresh database",
+    #       #              lock: cloud-agent, lock_timeout: 20m }   # lock_timeout default 20m
     #     guards: { daily_cap: 10, pause_after_failures: 2 }
     #
     #   # Needs tracker jira and exec.allowed_commands. Dry-run its rules (read-only) with
@@ -512,7 +538,7 @@ projects:
     #     after_pr:
     #       budget_usd: 3.00             # per fix / browser run
     #       max_runtime: 2h              # whole pipeline; exceeded => stop, PR stays draft
-    #       mark_ready: true             # needs "pr-ready" in autonomy.auto_execute
+    #       mark_ready: true             # default false; needs "pr-ready" in autonomy.auto_execute
     #       ci:
     #         timeout: 30m
     #         fix_attempts: 1            # 0-3 confined fix runs on red CI
@@ -520,7 +546,9 @@ projects:
     #         setup: "npm ci"            # run in a fresh worktree of the PR branch
     #         serve: "npm run dev -- --port 3100"   # started in the background, killed afterwards
     #         url: "http://localhost:3100"          # must be localhost
-    #         ready_timeout: 3m
+    #         ready_timeout: 3m          # default 3m
+    #         setup_timeout: 20m         # default 20m
+    #         lock: cloud-agent          # optional machine-wide lock while serving (lock_timeout, default 20m)
     #         fix_attempts: 1            # 0-3 fix runs on a fail verdict; each goes through CI, then a retest
     #         instructions: "Log in as the seeded demo user (password in db/seeds.rb)."  # never a secret
     #         chrome_device: ""          # Claude in Chrome deviceId on THIS machine; without it the run
@@ -537,7 +565,8 @@ projects:
     #         document: true             #   true => Slite note under projects.<slug>.qa.document_parent.
     #                                    #   Scripted checks run against qa.server, else the browser server.
     #         server:                    # optional; serves the branch for the checks without the browser test
-    #           setup: "make deps"       #   same keys as browser, plus setup_timeout (default 20m)
+    #           setup: "make deps"       #   setup, serve, url, ready_timeout, setup_timeout, lock, lock_timeout
+    #                                    #   as for browser, plus insecure
     #           serve: "exec sleep 86400"   # stays up while checks run; killed afterwards
     #           url: "https://app.test:8443"  # any host: bash pins it to 127.0.0.1
     #           insecure: true           #   -k for a self-signed local certificate
