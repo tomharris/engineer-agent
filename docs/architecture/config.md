@@ -8,9 +8,9 @@ The config has two top-level sections:
 - `agent` — global settings (branch_prefix, max_pr_files, `max_issue_age_days`, channels, `autonomy`, `notify`)
 - `projects` — a map of project slugs to per-project integration config
 
-`agent.max_issue_age_days` (optional) caps how old an assigned GitHub issue may be to enter the
-queue: `poll-github-issues.sh` drops issues whose `updatedAt` is older than that many days. `0` or
-absent ⇒ no age limit. This is the recency guard that keeps a multi-year assigned backlog in a
+`agent.max_issue_age_days` (optional) caps how old an assigned GitHub issue or Jira ticket may be to
+enter the queue: `poll-github-issues.sh` and `poll-jira.sh` drop items last updated more than that
+many days ago. `0` or absent ⇒ no age limit. This is the recency guard that keeps a multi-year assigned backlog in a
 shared tracker from flooding the queue (and exhausting the drafting run's budget) on a job's first
 run.
 
@@ -111,14 +111,18 @@ The `jira` section supports watching multiple Jira projects per engineer-agent p
 jira:
   sources:
     - project: "ENG"
-      components: ["api"]    # optional: filter by Jira component
-      labels: ["backend"]    # optional: filter by Jira label
+      components: ["api"]    # optional routing filter (component OR label)
+      labels: ["backend"]    # optional routing filter
     - project: "PLAT"
   assignee: "me@example.com"
   statuses: ["To Do", "In Progress"]
 ```
 
 - Each source has a required `project` key and optional `components`/`labels` filters
+- The filters are **routing predicates** (routing ladder Tier 2), not fetch filters: the collector
+  fetches every assigned ticket in the key, and a sole watcher gets all of them. A ticket matches a
+  source when it carries one of its components **or** one of its labels. `github.issues.labels`
+  works the same way
 - A source with no filters is a catch-all for that Jira project
 - `assignee` and `statuses` are shared across all sources
 - **Backward compat:** `jira.project` (string) is treated as `sources: [{project: <value>}]`
@@ -139,6 +143,10 @@ The `qa` subsection drives QA test plans: `base_url`, `test_command` (runs gener
 `transition` (required, target status on approve), `trigger_prefix` (default `CR/QA`),
 `reactions: {claim, approve}` (defaults `eyes`, `approve`), `require: {statuses}` (optional list;
 the ticket's status must be one of them, case-insensitive), `security: {command, timeout}`
-(`command` required, absolute or `~/`), `qa: {timeout}` (per script, default `30m`), plus the usual
-`every`/`hours`/`days`/`budget_usd`/`guards` (`daily_cap`, default 10). The project
+(`command` required, absolute or `~/`; `timeout` default `30m`), `qa: {timeout, script_runner |
+script_runners}` (`timeout` per script, default `30m`; `script_runner` is one absolute or `~/`
+runner command, `script_runners` a map of name → `{command, description, lock, lock_timeout}`,
+exclusive with it, `lock_timeout` default `20m`; every runner must be in `exec.allowed_commands`),
+plus the usual `every`/`hours`/`days`/`budget_usd` (per review run, default `3.00`)/`guards`
+(`daily_cap`, default 10). The project
 needs `tracker: jira`, `github.repos`, and `exec.allowed_commands` for the QA run.
