@@ -178,6 +178,43 @@ gr_search_query() {
   printf '%s is:issue is:open' "$q"
 }
 
+# _gr_board_ids <slug> <idx> <rule-prefix> <out> — node ids of the open issues on the job's board in
+# one of the rule's project_statuses (the board filter leaves out archived items), one per line.
+# rc 0 done, 1 no prefilter (no board or statuses, a value it cannot quote, or more than
+# GR_MAX_PAGES pages), 2 the board query failed (message printed).
+_gr_board_ids() {
+  local slug="$1" idx="$2" p="$3" out="$4" bo bn bf s f="" after="" page=0 more=true
+  local -a vars
+  IFS="	" read -r bo bn bf <<< "$(gr_board "$slug" "$idx")"
+  [ -n "${bn:-}" ] || return 1
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    case "$s" in *'"'*) return 1 ;; esac
+    f="${f:+$f,}\"$s\""
+  done < <(_arcl "$p.require.project_statuses")
+  [ -n "$f" ] || return 1
+  case "$bf" in *'"'*) return 1 ;; esac
+  f="\"$bf\":$f is:issue is:open"
+  : > "$out"
+  while [ "$more" = true ]; do
+    [ "$page" -lt "$GR_MAX_PAGES" ] || return 1
+    page=$((page+1))
+    vars=(-f "o=$bo" -F "b=$bn" -f "bq=$f" -F "n=$GR_PAGE_SIZE")
+    [ -n "$after" ] && vars+=(-f "after=$after")
+    gr_graphql "$TMPD/board.json" "query(\$o: String!, \$b: Int!, \$bq: String!, \$n: Int!, \$after: String) { repositoryOwner(login: \$o) {
+        ... on Organization { projectV2(number: \$b) { items(first: \$n, after: \$after, query: \$bq) { pageInfo { hasNextPage endCursor } nodes { content { ... on Issue { id } } } } } }
+        ... on User { projectV2(number: \$b) { items(first: \$n, after: \$after, query: \$bq) { pageInfo { hasNextPage endCursor } nodes { content { ... on Issue { id } } } } } } } }" "${vars[@]}" \
+      || { echo "board ${bo}/${bn}: query failed: $(gr_graphql_error "$TMPD/board.json")"; return 2; }
+    jq -e '.data.repositoryOwner.projectV2.items.nodes | type == "array"' "$TMPD/board.json" >/dev/null 2>&1 \
+      || { echo "board ${bo}/${bn}: unrecognised response (no such board?)"; return 2; }
+    jq -r '.data.repositoryOwner.projectV2.items.nodes[].content.id? // empty' "$TMPD/board.json" >> "$out"
+    more="$(jq -r '.data.repositoryOwner.projectV2.items.pageInfo.hasNextPage == true' "$TMPD/board.json")"
+    after="$(jq -r '.data.repositoryOwner.projectV2.items.pageInfo.endCursor // ""' "$TMPD/board.json")"
+    [ -n "$after" ] || more=false
+  done
+  return 0
+}
+
 # _gr_facts <issue-json> <board-owner> <board-number> — "name<TAB>value" lines; lists repeat the name.
 _gr_facts() {
   jq -r --arg bo "$(_gr_lower "$2")" --arg bn "$3" '
@@ -376,7 +413,7 @@ _gr_rejection_expired() {
 # eligible, or a reason (rc 2) on error. A failed search aborts rather than falling through.
 # AR_TRACE=1 logs every verdict to stderr; AR_EVAL_ALL=1 keeps evaluating after the pick.
 gr_select() {
-  local slug="$1" idx="$2" n j p name q count k sid qsid action pick="" reason need_me=0 hit fields board bo bn bf after page more
+  local slug="$1" idx="$2" n j p name q count k sid qsid action pick="" reason need_me=0 hit fields board bo bn bf after page more on_board
   local -a vars
   jobs_cfg_load
   n="$(_arc "projects.${slug}.job.${idx}.rule_count")"
@@ -398,12 +435,26 @@ gr_select() {
     p="$(ar_prefix "$slug" "$idx" "$j")"
     name="$(_arc "$p.name")"
     q="$(gr_search_query "$slug" "$p")"
+    # The board filters by status server-side; the search still decides query semantics and order.
+    on_board=0
+    if [ -n "$board" ]; then
+      reason="$(_gr_board_ids "$slug" "$idx" "$p" "$TMPD/board.ids")"
+      case $? in
+        0) on_board=1
+           _ar_trace "rule ${name}: $(grep -c . "$TMPD/board.ids") open issue(s) on the board in project_statuses"
+           [ -s "$TMPD/board.ids" ] || { j=$((j+1)); continue; } ;;
+        2) echo "rule ${name}: ${reason}"; return 2 ;;
+      esac
+    fi
     after=""; page=0; more=true
     while [ "$more" = true ] && [ "$page" -lt "$GR_MAX_PAGES" ]; do
       page=$((page+1))
       vars=(-f "q=$q" -F "n=$GR_PAGE_SIZE")
       [ -n "$after" ] && vars+=(-f "after=$after")
-      if [ -n "$board" ]; then
+      if [ "$on_board" = 1 ]; then
+        gr_graphql "$TMPD/rule.json" "query(\$q: String!, \$n: Int!, \$after: String) { search(query: \$q, type: ISSUE, first: \$n, after: \$after) { pageInfo { hasNextPage endCursor } nodes { ... on Issue { id } } } }" "${vars[@]}" \
+          || { echo "rule ${name}: search failed: $(gr_graphql_error "$TMPD/rule.json")"; return 2; }
+      elif [ -n "$board" ]; then
         vars+=(-f "field=$bf")
         gr_graphql "$TMPD/rule.json" "query(\$q: String!, \$n: Int!, \$after: String, \$field: String!) { search(query: \$q, type: ISSUE, first: \$n, after: \$after) { pageInfo { hasNextPage endCursor } nodes { ... on Issue { $fields } } } }" "${vars[@]}" \
           || { echo "rule ${name}: search failed: $(gr_graphql_error "$TMPD/rule.json")"; return 2; }
@@ -416,7 +467,18 @@ gr_select() {
       more="$(jq -r '.data.search.pageInfo.hasNextPage == true' "$TMPD/rule.json")"
       after="$(jq -r '.data.search.pageInfo.endCursor // ""' "$TMPD/rule.json")"
       [ -n "$after" ] || more=false
-      if [ "$page" = 1 ]; then _ar_trace "rule ${name}: ${count} fetched"; else _ar_trace "rule ${name}: page ${page}: ${count} fetched"; fi
+      if [ "$on_board" = 1 ]; then
+        vars=(-f "field=$bf")
+        while IFS= read -r k; do vars+=(-f "ids[]=$k"); done \
+          < <(jq -r '.data.search.nodes[].id? // empty' "$TMPD/rule.json" | grep -Fx -f "$TMPD/board.ids")
+        _ar_trace "rule ${name}: page ${page}: ${count} matched the query, $(( (${#vars[@]} - 2) / 2 )) on the board"
+        [ "${#vars[@]}" -gt 2 ] || continue
+        gr_graphql "$TMPD/rule.json" "query(\$ids: [ID!]!, \$field: String!) { nodes(ids: \$ids) { ... on Issue { $fields } } }" "${vars[@]}" \
+          || { echo "rule ${name}: issue fetch failed: $(gr_graphql_error "$TMPD/rule.json")"; return 2; }
+        jq '{data: {search: {nodes: .data.nodes}}}' "$TMPD/rule.json" > "$TMPD/rule.tmp" && mv "$TMPD/rule.tmp" "$TMPD/rule.json"
+        count="$(jq -r '.data.search.nodes | length' "$TMPD/rule.json" 2>/dev/null)"
+        [[ "$count" =~ ^[0-9]+$ ]] || { echo "rule ${name}: unrecognised issue fetch response"; return 2; }
+      elif [ "$page" = 1 ]; then _ar_trace "rule ${name}: ${count} fetched"; else _ar_trace "rule ${name}: page ${page}: ${count} fetched"; fi
       k=0
       while [ "$k" -lt "$count" ]; do
         jq ".data.search.nodes[$k]" "$TMPD/rule.json" > "$TMPD/issue.json"

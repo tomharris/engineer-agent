@@ -253,6 +253,18 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   decision). Claim adds the issue to the board if absent (`claimed_board_added`) and records
   `claimed_project_status`; release moves it back only if it still has that status and nobody else
   is assigned. A board without the named option is a warning, like a missing Jira transition.
+- **`project_statuses` is filtered on the board, server-side; the query still decides the rest.**
+  Issue search cannot filter on a board field, and `project:` search also matches archived items,
+  so a board-scoped query fetched every issue ever on the board (protopipe: ~300 per run, ~3 min, of
+  which 4 were in Todo). `_gr_board_ids` first asks the board (`projectV2.items(query:)`) for the
+  open issues in the rule's statuses (the board filter leaves out archived items); none ⇒ no
+  search. Otherwise the rule's search runs selecting only `id`, is intersected with that set, and
+  only the survivors are fetched in full (`nodes(ids:)`) and evaluated, in search order. The query
+  is not translated into board-filter syntax: the board filter silently returns nothing for a
+  qualifier it does not know (`sort:`, `in:title`), so translation would lose picks quietly.
+  `gr_eval` still re-checks the status. More than `GR_MAX_PAGES` board pages, or a status or field
+  name containing `"`, falls back to the plain search; a failed board query aborts, like a failed
+  search.
 - **The GraphQL selection set is built per job** (`_gr_fields`): `issueType`, `blockedBy`,
   linked-PR fields and `projectItems` are requested only when a rule uses them, so one unsupported
   field (GHES) breaks only the rules that need it. Truncated `blockedBy` or cross-reference lists

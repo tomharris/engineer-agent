@@ -7,6 +7,8 @@
 #   <N>.assignees     comma-separated logins            <N>.status   board status ("" = not on board)
 #   <N>.state         OPEN | CLOSED                     search       issue numbers every search returns (paged by -F n)
 #   <N>.archived      present = its board item is archived (reported only if the query asks)
+#   board_queries     board filters asked for (logged)  board_fail   board query errors
+#   board_lies        board returns every issue, whatever the filter
 #   race_on_assign    an assign also adds "other"       me           own login (default tom)
 # Writes are logged to $REQ_LOG as "<VERB> <what>".
 
@@ -19,7 +21,8 @@ method=GET; path=""; query=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -X) method="$2"; shift 2 ;;
-    -f|-F) k="${2%%=*}"; k="${k%\[\]}"; v="${2#*=}"; [ "$k" = query ] && query="$v" || printf -v "F_$k" "%s" "$v"; shift 2 ;;
+    -f|-F) k="${2%%=*}"; v="${2#*=}"
+           case "$k" in query) query="$v" ;; "ids[]") F_ids="${F_ids:+$F_ids }$v" ;; *) printf -v "F_${k%\[\]}" "%s" "$v" ;; esac; shift 2 ;;
     --jq) jqf="$2"; shift 2 ;;
     *) path="$1"; shift ;;
   esac
@@ -51,6 +54,22 @@ if [ "$path" = graphql ]; then
         | jq -s --argjson off "${F_after:-0}" --argjson size "${F_n:-100}" '
             {data: {search: {nodes: .[$off:$off+$size],
               pageInfo: {hasNextPage: (length > $off + $size), endCursor: "\($off + $size)"}}}}' ;;
+    *"items(first"*)   # board items: OPEN, unarchived fixtures whose status is in the filter, by number
+      [ -f "$ST/board_fail" ] && { echo '{"errors":[{"message":"board boom"}]}'; exit 1; }
+      printf '%s\n' "$F_bq" >> "$ST/board_queries"
+      want="${F_bq#*:}"; want="${want% is:issue is:open}"
+      for f in "$ST"/issues/*.json; do
+        n="$(basename "$f" .json)"
+        [ -f "$ST/board_lies" ] || { [ "$(cat "$ST/$n.state")" = OPEN ] && [ ! -f "$ST/$n.archived" ] \
+          && printf '%s' ",$want," | grep -qF ",\"$(cat "$ST/$n.status")\","; } || continue
+        echo "$n"
+      done | sort -n | jq -R '{content: {id: "I_\(.)"}}' \
+        | jq -s --argjson off "${F_after:-0}" --argjson size "${F_n:-100}" '
+            {data: {repositoryOwner: {projectV2: {items: {nodes: .[$off:$off+$size],
+              pageInfo: {hasNextPage: (length > $off + $size), endCursor: "\($off + $size)"}}}}}}' ;;
+    *"nodes(ids"*)
+      printf '%s\n' "$F_ids" >> "$ST/fetched_ids"
+      for i in $F_ids; do node "${i#I_}"; done | jq -s '{data: {nodes: .}}' ;;
     *"repositoryOwner"*)
       echo '{"data":{"repositoryOwner":{"projectV2":{"id":"PVT_1","field":{"id":"F_1","options":[{"id":"o1","name":"Todo"},{"id":"o2","name":"In Progress"},{"id":"o3","name":"Ready"}]}}}}}' ;;
     *"addProjectV2ItemById"*)
