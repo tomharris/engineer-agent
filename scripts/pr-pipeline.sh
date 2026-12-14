@@ -135,8 +135,7 @@ cleanup() {
   stop_server
   [ -n "$SRV_LOCK" ] && { resource_lock_release "$SRV_LOCK"; SRV_LOCK=""; }
   if [ -n "$WT" ]; then
-    git -C "$PROJECT_PATH" worktree remove --force "$WT" >>"$LOG_FILE" 2>&1 || true
-    git -C "$PROJECT_PATH" worktree prune >>"$LOG_FILE" 2>&1 || true
+    teardown_run_worktree "$PROJECT_PATH" "$WT"
     WT=""
   fi
 }

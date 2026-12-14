@@ -328,8 +328,7 @@ ${NO_MEMORY_RULE} Be concise."
       </dev/null ) >> "$LOG_FILE" 2>&1
 
   # No run_qa_generation here: QA tests a diff and there is none. Structural, not a flag.
-  git -C "$project_path" worktree remove --force "$wt" >>"$LOG_FILE" 2>&1 || true
-  git -C "$project_path" worktree prune >>"$LOG_FILE" 2>&1 || true
+  teardown_run_worktree "$project_path" "$wt"
 
   reconcile_queue_move "$item"
   return 0

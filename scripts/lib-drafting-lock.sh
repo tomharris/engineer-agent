@@ -6,21 +6,16 @@
 #
 # Requires lib-paths.sh (EA_AGENT_DIR).
 
+# shellcheck source=lib-resource-lock.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-resource-lock.sh"
+
 DRAFTING_LOCK="${EA_AGENT_DIR}/state/drafting.lock"
 
 # drafting_lock_acquire — rc 0 if taken (holds $$); else prints the holder's PID, rc 1.
-# A dead holder's lock is reclaimed once.
+# A dead holder's lock is reclaimed, safely when several waiters race (_resource_lock_try).
 drafting_lock_acquire() {
-  local f="$DRAFTING_LOCK" t pid
-  mkdir -p "$(dirname "$f")"
-  t="${f}.$$"
-  echo $$ > "$t" || return 1
-  if ln "$t" "$f" 2>/dev/null; then rm -f "$t"; return 0; fi
-  pid="$(cat "$f" 2>/dev/null)"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then rm -f "$t"; printf '%s' "$pid"; return 1; fi
-  rm -f "$f"
-  if ln "$t" "$f" 2>/dev/null; then rm -f "$t"; return 0; fi
-  rm -f "$t"; cat "$f" 2>/dev/null; return 1
+  mkdir -p "$(dirname "$DRAFTING_LOCK")"
+  _resource_lock_try "$DRAFTING_LOCK"
 }
 
 # drafting_lock_release — removes the lock only if this process holds it.

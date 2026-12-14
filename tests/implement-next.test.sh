@@ -520,6 +520,25 @@ eq "Approve of a pick from a base_branch job implements from that branch" "origi
   "$(worktree_base)|$(cat "$CLAUDE_PUSH_BASE")"
 grep -qF "gh pr create --base 'prototype/steps-events-catalog'" "$CLAUDE_ARGS" && ok "and its PR targets it" || bad "and its PR targets it"
 
+# run_base_branch re-reads config, so by the time it runs the pick's job can be gone (renamed or
+# removed since the claim) or the config dump can fail. The job's base_branch is then unknown: the
+# run must refuse, not silently implement from the default branch with a PR against the wrong base.
+rbb() {  # rbb <item> — "rc|RUN_BASE_BRANCH"
+  ( PLUGIN_ROOT="$REPO_ROOT"; . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-confined-run.sh"
+    log() { printf '%s\n' "$*" >> "$EA_AGENT_DIR/state/jobs.log"; }
+    run_base_branch "$1"; printf '%s|%s' "$?" "$RUN_BASE_BRANCH" ) 2>/dev/null
+}
+reset; write_config "[]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "prototype/steps-events-catalog"
+run_job; ITEM="$(drafts)"
+eq "run_base_branch: the pick's job's base_branch" "0|prototype/steps-events-catalog" "$(rbb "$ITEM")"
+eq "run_base_branch: an item with no ledger row keeps the default branch" "0|" "$(rbb "no-such-item.md")"
+sed -i.bak 's/- id: auto$/- id: renamed/' "$EA_CONFIG_FILE" && rm -f "$EA_CONFIG_FILE.bak"
+eq "run_base_branch: the pick's job is gone from config: refuses" "1|" "$(rbb "$ITEM")"
+grep -qF "ERROR: job bill.auto is not in config" "$EA_AGENT_DIR/state/jobs.log" \
+  && ok "run_base_branch: the refusal is logged" || bad "run_base_branch: the refusal is logged"
+printf 'not: [valid yaml\n' > "$EA_CONFIG_FILE"
+eq "run_base_branch: config cannot be read: refuses" "1|" "$(rbb "$ITEM")"
+
 reset; write_config "[]"
 printf -- '---\ntype: ticket\nsource: jira\nsource_id: "BILL-2"\nproject: "bill"\nautopilot: true\nautopilot_job: "bill.auto"\nautopilot_rule: "bugs"\n---\n' \
   > "$Q/drafts/20251110-000000-ticket-BILL-2.md"

@@ -246,7 +246,7 @@ test_ticket_confined_run() {
     && ok "coding session is told to stage files by path" || bad "coding session lacks the staging rule"
   grep -qF -- "Bash(spy *)" "$CLAUDE_ARGS_LOG" \
     && bad "spy leaked into the confined ticket allowlist" || ok "confined allowlist excludes spy/slite (not the generic path)"
-  grep -q "worktree add" "$GIT_LOG" && grep -q "worktree remove" "$GIT_LOG" \
+  grep -q "worktree add" "$GIT_LOG" && grep -q "worktree prune" "$GIT_LOG" \
     && ok "worktree created and torn down" || bad "worktree lifecycle missing (git log: $(cat "$GIT_LOG"))"
   grep -q "Done" "$NOTIFY_LOG" && ok "Done ack after successful implementation" || bad "missing Done ack"
   teardown
@@ -495,7 +495,7 @@ test_investigation_confined_run() {
     && bad "curl leaked into the investigation allowlist" || ok "no curl"
   grep -qF -- "Bash(bin/rails *)" "$CLAUDE_ARGS_LOG" \
     && bad "build rules leaked into the investigation allowlist" || ok "no build rules"
-  grep -q "worktree add" "$GIT_LOG" && grep -q "worktree remove" "$GIT_LOG" \
+  grep -q "worktree add" "$GIT_LOG" && grep -q "worktree prune" "$GIT_LOG" \
     && ok "worktree created and torn down" || bad "worktree lifecycle missing"
   [ ! -e "$EA_AGENT_DIR/queue/drafts/$item" ] \
     && ok "drafts/ stub reconciled away" || bad "drafts/ stub not reconciled"

@@ -241,6 +241,18 @@ reset; fb_issue 1 "$OPEN_PR | .feedbackPrs.nodes[1].repository.nameWithOwner = \
 write_config "[implement, github-claim]"
 run_job; eq "a PR outside the project's repos is ignored" "new|tom/issue-1-fix-thing-1-feedback-${R1}|7|acme/web#1" "$(branch_row "$(done_item)")"
 
+# A PR against a non-default base_branch: GitHub ignores its closing keyword, so it is not among the
+# closing references, only among the PRs that mention the issue.
+REF_PR='.refPrs = {nodes: [{source: {number: 9, state: "OPEN", merged: false, isCrossRepository: false, headRefName: "tom/issue-1-fix-thing-1", createdAt: "2025-11-03T10:00:00Z", repository: {nameWithOwner: "acme/web"}, headRepository: {nameWithOwner: "acme/web"}}}, {source: {}}]}'
+reset; fb_issue 1 "$REF_PR"; write_config "[implement, github-claim]"
+run_job; eq "an open PR linked only by mention (non-default base) is reused" "reuse|tom/issue-1-fix-thing-1|9|acme/web#1" "$(branch_row "$(done_item)")"
+reset; fb_issue 1 "$REF_PR | .refPrs.nodes[0].source.headRefName = \"someone/fix\""; write_config "[implement, github-claim]"
+run_job; eq "a mentioning PR on someone else's branch is neither reused nor followed up" "new|tom/issue-1-fix-thing-1-feedback-${R1}|7|acme/web#1" "$(branch_row "$(done_item)")"
+reset; fb_issue 1 "$REF_PR | .refPrs.nodes[0].source.state = \"MERGED\" | .refPrs.nodes[0].source.merged = true"; write_config "[implement, github-claim]"
+run_job; eq "a merged PR of ours linked only by mention is followed up" "new|tom/issue-1-fix-thing-1-feedback-${R1}|9|acme/web#1" "$(branch_row "$(done_item)")"
+reset; fb_issue 1 "$OPEN_PR | $REF_PR"; write_config "[implement, github-claim]"
+run_job; eq "a PR both closing and mentioning counts once" "reuse|tom/issue-1-fix-thing-1|9|acme/web#1" "$(branch_row "$(done_item)")"
+
 reset; fb_issue 1 "$OPEN_PR"; write_config "[implement, github-claim]"
 GIT_FAIL_CHECKOUT=1 run_job; eq "a branch that cannot be checked out fails the run" "1" "$?"
 eq "nothing implemented; claim rolled back without unassigning" "0|tom|Ready" "$(grep -c . "$CLAUDE_LOG")|$(state 1)"
