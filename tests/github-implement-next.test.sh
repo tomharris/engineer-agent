@@ -154,7 +154,6 @@ V="$(verdicts)"
 want="acme/web#16 skip  min_age: created only 64740s ago (< 1d)
 acme/web#15 skip  title may be an investigation (leading 'Investigate'); queue it with add-ticket --implement
 acme/web#14 skip  investigation kind (label spike); implement-next only implements
-acme/web#13 skip  project_statuses: 'Todo' not in list
 evil/other#12 skip  repo: evil/other is not one of the project's github.repos
 acme/web#11 skip  min_quiet: updated only 1740s ago (< 1h)
 acme/web#10 skip  has_acceptance_criteria: none found in body
@@ -183,22 +182,47 @@ echo "2 1" > "$ST/search"
 eq "title_prefixes matches only the start of the title, case-insensitively" \
   "acme/web#2 skip  title_prefixes: title does not start with any|acme/web#1 PICK" "$(verdicts | paste -sd'|' -)"
 
+echo "== board prefilter"
+reset; write_config "[]" "{ project_statuses: [Ready, In Progress] }"
+mkissue 1; touch "$ST/1.archived"; GH_STUB_STATUS=Todo mkissue 2; mkissue 3; mkissue 4
+echo "4 3 2 1" > "$ST/search"
+eq "only open, unarchived issues in project_statuses are evaluated, in the query's order" \
+  "acme/web#4 PICK|acme/web#3 eligible" "$(verdicts | paste -sd'|' -)"
+eq "the board is asked for the statuses, quoted" '"Status":"Ready","In Progress" is:issue is:open' "$(cat "$ST/board_queries")"
+eq "issues the board filtered out are not fetched in full" "I_4 I_3" "$(cat "$ST/fetched_ids")"
+
 reset; write_config "[]" "{ project_statuses: [Ready] }"
-mkissue 1; touch "$ST/1.archived"
-mkissue 2
-echo "1 2" > "$ST/search"
-eq "an archived board item counts as not on the board" \
-  "acme/web#1 skip  project_statuses: none set|acme/web#2 PICK" "$(verdicts | paste -sd'|' -)"
+mkissue 1; mkissue 2; mkissue 3; echo "1 2" > "$ST/search"
+eq "an issue on the board the query does not match is not evaluated" \
+  "acme/web#1 PICK|acme/web#2 eligible" "$(verdicts | paste -sd'|' -)"
+
+reset; write_config "[]"; GH_STUB_STATUS=Todo mkissue 1; GH_STUB_STATUS=Todo mkissue 2
+eq "nothing on the board in project_statuses: no search at all" "|0" "$(verdicts | paste -sd'|' -)|$(grep -c . "$ST/queries" 2>/dev/null || echo 0)"
+
+reset; write_config "[]" "{ project_statuses: [Ready] }"
+mkissue 1; touch "$ST/1.archived"; GH_STUB_STATUS=Todo mkissue 2; mkissue 3; touch "$ST/board_lies"
+echo "1 2 3" > "$ST/search"
+eq "a board answer is still re-checked: archived and other statuses are skipped" \
+  "acme/web#1 skip  project_statuses: none set|acme/web#2 skip  project_statuses: 'Todo' not in list|acme/web#3 PICK" "$(verdicts | paste -sd'|' -)"
+
+reset; write_config "[]" "{ labels_none: [blocked] }"
+eq "a rule without project_statuses does not ask the board" "acme/web#1 PICK|acme/web#2 eligible|0" \
+  "$(verdicts | paste -sd'|' -)|$(grep -c . "$ST/board_queries" 2>/dev/null || echo 0)"
+
+reset; write_config "[]"; mkissue 3; echo "1 2 3" > "$ST/search"
+eq "more board pages than GR_MAX_PAGES: falls back to the plain search" \
+  "acme/web#1 PICK|acme/web#2 eligible" "$(GR_PAGE_SIZE=1 GR_MAX_PAGES=2 verdicts | paste -sd'|' -)"
+eq "  ...without fetching by id" "0" "$(grep -c . "$ST/fetched_ids" 2>/dev/null || echo 0)"
 
 echo "== pagination"
 reset; write_config "[]"
-GH_STUB_STATUS=Todo mkissue 1; GH_STUB_STATUS=Todo mkissue 2; mkissue 3
+mkissue 3; echo other > "$ST/1.assignees"; echo other > "$ST/2.assignees"
 echo "1 2 3" > "$ST/search"
 eq "an eligible issue past the first page is picked" \
-  "acme/web#1 skip  project_statuses: 'Todo' not in list|acme/web#2 skip  project_statuses: 'Todo' not in list|acme/web#3 PICK" \
+  "acme/web#1 skip  assignee: already assigned|acme/web#2 skip  assignee: already assigned|acme/web#3 PICK" \
   "$(GR_PAGE_SIZE=2 verdicts | paste -sd'|' -)"
 eq "no page is fetched past GR_MAX_PAGES" \
-  "acme/web#1 skip  project_statuses: 'Todo' not in list|acme/web#2 skip  project_statuses: 'Todo' not in list" \
+  "acme/web#1 skip  assignee: already assigned|acme/web#2 skip  assignee: already assigned" \
   "$(GR_PAGE_SIZE=2 GR_MAX_PAGES=1 verdicts | paste -sd'|' -)"
 
 echo "== blocked rejections"
@@ -401,6 +425,8 @@ eq "lost race: rejected, nothing implemented, other assignee kept" "1|0|other" \
 
 reset; write_config "[implement, github-claim]"; touch "$ST/search_fail"
 run_job; eq "a failed search is an error, never a fall-through" "1|" "$?|$(drafts)"
+reset; write_config "[implement, github-claim]"; touch "$ST/board_fail"
+run_job; eq "a failed board query is an error, never a fall-through" "1||0" "$?|$(drafts)|$(grep -c . "$ST/queries" 2>/dev/null || echo 0)"
 
 echo "== dispatcher"
 reset; write_config "[implement, github-claim]"
