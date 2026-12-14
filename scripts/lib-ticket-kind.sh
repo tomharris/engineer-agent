@@ -72,11 +72,11 @@ _tk_normalize_label() {
 # "not itself a keyword" guard is what keeps `[Spike] Add caching` matching on the bracket it was
 # handed rather than being stripped down to `Add caching`.
 _tk_strip_project_prefix() {
-  local title="$1" kwfile="$2" open close inner rest
+  local title="$1" kwfile="$2" close inner rest
   title="$(_tk_trim "$title")"
   case "$title" in
-    "["*) open="[" close="]" ;;
-    "("*) open="(" close=")" ;;
+    "["*) close="]" ;;
+    "("*) close=")" ;;
     *) printf '%s' "$title"; return 0 ;;
   esac
   rest="${title#?}"

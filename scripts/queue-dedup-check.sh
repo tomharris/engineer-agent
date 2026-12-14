@@ -153,8 +153,8 @@ heal_log=""
 # would come back empty and the heal would quietly do nothing.
 group_rows() {
   local key="$1" mode="$2" typ sid rtyp rsid rpath rdir rlive rfam
-  typ="${key%%$(printf '\t')*}"
-  sid="${key#*$(printf '\t')}"
+  typ="${key%%"$(printf '\t')"*}"
+  sid="${key#*"$(printf '\t')"}"
   while IFS="$(printf '\t')" read -r rtyp rsid rpath rdir rlive rfam; do
     [ "$rsid" = "$sid" ] || continue
     [ "$rlive" = "1" ] || continue
@@ -368,8 +368,8 @@ say ""
 # a duplicate and then list zero files.
 report_group() {
   local key="$1" mode="$2" sid typ terminal_hit="" matched=0
-  typ="${key%%$(printf '\t')*}"
-  sid="${key#*$(printf '\t')}"
+  typ="${key%%"$(printf '\t')"*}"
+  sid="${key#*"$(printf '\t')"}"
   count=$((count + 1))
   if [ "$mode" = "family" ]; then
     say "  ${sid}  (type family: ${typ} — ticket / ticket-investigation)"

@@ -116,11 +116,11 @@ _CRQA_ADVERSARY_SKIPPED="adversarial review was skipped: its reply was not one J
 # pass, recorded in <workdir>/adversary.skipped so every verdict says so (crqa_notes). rc 1 with
 # the reason in <workdir>/review.err only for a missing charge or a failed merge.
 crqa_adversary() {
-  local w="$2" charge try
+  local w="$2" charge _try
   rm -f "$w/adversary.skipped"
   charge="$(awk '/^---$/ && n < 2 { n++; next } n == 2' "$_CRQA_CHARGE" 2>/dev/null)"
   [ -n "$charge" ] || { echo "adversarial review charge is missing" > "$w/review.err"; return 1; }
-  for try in 1 2; do
+  for _try in 1 2; do
     _crqa_adversary_run "$@" "$charge" || continue
     jq -n --slurpfile c "$w/code.json" --slurpfile a "$w/adversary.json" '$c[0][:-1] + $a[0][:-1] + [$c[0][-1]]' > "$w/code.merged" \
       && mv "$w/code.merged" "$w/code.json" \
@@ -273,12 +273,12 @@ crqa_runners_file() {
 # Writes <workdir>/results.tsv and out/<script>.log (local only: output can hold secrets). rc 0
 # when every script exited 0.
 crqa_exec_scripts() {
-  local wt="$1" w="$2" allowed="$3" to="$4" runners="${5:-}" id name dir real root bad="" rc a
+  local wt="$1" w="$2" allowed="$3" to="$4" runners="${5:-}" _id name dir real root bad="" rc a
   local rname row rcmd rlock rwait holder
   local -a argv
   : > "$w/results.tsv"; : > "$w/qa.err"; mkdir -p "$w/out"
   root="$(cd "$wt" && pwd -P)"
-  while IFS="	" read -r id name; do
+  while IFS="	" read -r _id name; do
     [ -n "$name" ] || continue
     [ "$(jq --arg s "$name" '[.runs[]? | select(.script == $s)] | length' "$w/runspec.json" 2>/dev/null)" = 1 ] \
       || { echo "${name}: no single run planned for it" >> "$w/qa.err"; bad=1; continue; }

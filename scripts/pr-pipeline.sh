@@ -1198,7 +1198,7 @@ if [ -n "$tr_name" ] && [ "$TRACKER" = jira ]; then
   else
     TMPD="$D"; jira_transition_by_name "$KEY" "$tr_name"; rc=$?
     case "$rc" in
-      0) log "moved ${KEY} to ${tr_name}"; decide after-ready "moved ${KEY} to ${tr_name}" "after_pr.transition" "${KEY}" done ;;
+      0) log "moved ${KEY} to ${tr_name}"; decide after-ready "moved ${KEY} to ${tr_name}" "after_pr.transition" "${KEY}" "done" ;;
       4) push_ack normal "⚠️ ${KEY}: no \"${tr_name}\" transition from its current status; move it yourself: ${TICKET_URL}" ;;
       *) push_ack urgent "⚠️ ${KEY}: moving to \"${tr_name}\" failed (HTTP ${JIRA_HTTP}): ${TICKET_URL}" ;;
     esac
@@ -1237,7 +1237,7 @@ if [ -n "$channel" ]; then
     w="$(_arc "projects.${SLUG}.slack.workspace")"; [ -n "$w" ] || w="$(_arc agent.slack.workspace)"
     ea_slack_bin "$(_arc agent.slack.method)" "$(_arc agent.slack.bin)" "$w"
     if with_timeout "$GH_TIMEOUT" "$SLACK_BIN" send "$channel" "$text" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >>"$LOG_FILE" 2>&1; then
-      log "announced in ${channel}: ${text}"; decide after-ready "announced in ${channel}" "after_pr.announce" "PR #${PR}" done
+      log "announced in ${channel}: ${text}"; decide after-ready "announced in ${channel}" "after_pr.announce" "PR #${PR}" "done"
     else
       push_ack urgent "⚠️ ${KEY}: Slack announce failed — post it yourself: ${text}"
     fi

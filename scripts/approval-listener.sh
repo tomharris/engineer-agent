@@ -203,7 +203,7 @@ run_generic_execute() {
 # Returns 1 (refuses to start) when the project/path/ticket key can't be resolved; 0 once launched.
 run_ticket_investigation() {
   local item="$1" budget="$2" draft="${AGENT_DIR}/queue/drafts/${1}"
-  local project project_path ticket_key key_safe base wt on_complete
+  local project project_path ticket_key key_safe wt on_complete
 
   project="$(grep -m1 '^project:' "$draft" 2>/dev/null | sed 's/^project:[[:space:]]*//; s/["'"'"' ]//g')"
   if [ -z "$project" ] || [ "$project" = "_unrouted" ]; then
@@ -268,7 +268,7 @@ run_ticket_investigation() {
     log "WARN: could not create worktree for investigation ${item} at ${WT_PATH}; cannot investigate"
     return 1
   fi
-  base="$WT_BASE"; wt="$WT_PATH"
+  wt="$WT_PATH"
   log "investigating ${item} (${ticket_key}) read-only in worktree ${wt} (project ${project}, base $(wt_base_desc))"
 
   # Optional Jira transition. Capability follows config, decided HERE: when on_complete_status is
