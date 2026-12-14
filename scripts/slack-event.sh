@@ -12,6 +12,10 @@
 # this can choose which of its own queue items to signal on, never which message or which emoji.
 #
 # Fail-open: always exits 0 except on usage errors (2). Outcomes go to state/slack-events.log.
+#
+# `implementing` and `pr_opened` are reserved: nothing calls them yet. A ticket item comes from
+# GitHub or Jira (source != slack), so this script would skip it anyway. They are for ticket items
+# that start from a Slack message, which arrive with reaction triggers (not built yet).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

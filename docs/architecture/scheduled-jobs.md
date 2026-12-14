@@ -130,6 +130,11 @@ Things a reader will otherwise "fix" back:
   thread for `my-threads`, regardless of the tier. Always exits 0.
 - **`drafted` fires from bash** (`jobs-draft.sh`), only for items that reached
   `drafts/`, never on the model's word.
+- **`implementing` and `pr_opened` are reserved, not dead.** `slack-event.sh` and `ea-config.sh`
+  accept them, but nothing fires them: every ticket item today comes from GitHub or Jira, and
+  `slack-event.sh` skips any item whose `source` isn't `slack`. They are for tickets that start from
+  a Slack message, which need reaction triggers (`lib-jobs.sh`: specified, not built). So they stay
+  out of the example config and README until that lands; wire them in with that work.
 - **Shim verbs are discovered, not assumed.** `slack-mcp.sh react`/`unreact`/`search` look the
   tool up in `tools/list` and map arguments from its `inputSchema`; a missing tool exits 64. The
   connector has no remove-reaction tool, so `unreact` is 64 under `mcp-proxy` and earlier status

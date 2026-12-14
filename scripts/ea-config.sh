@@ -224,6 +224,7 @@ _dump_uncached() {
   printf 'agent.slack.user_name=%s\n'    "$(_get agent.slack.user_name)"
   printf 'agent.slack.user_id=%s\n'      "$(_get agent.slack.user_id)"
   # Status-reaction map (scripts/slack-event.sh): a closed set of events, emoji names only.
+  # implementing/pr_opened are reserved for Slack-origin tickets; nothing fires them yet.
   for v in detected drafted posted rejected implementing pr_opened; do
     printf 'agent.slack.reactions.%s=%s\n' "$v" "$(_get "agent.slack.reactions.${v}")"
   done
