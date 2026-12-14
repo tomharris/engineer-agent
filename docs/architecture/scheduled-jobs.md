@@ -204,6 +204,8 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   (`handoff_job`) if handed off, else the ledger row's. So the unattended run, an Approve tap from
   the listener and a handoff re-run each use the base of the job the item runs under, from fresh
   config, and an item with no ledger row (a manual `add-ticket`) keeps the remote's default branch.
+  An item whose ledger job can no longer be found (renamed or removed since the pick, or config
+  unreadable) refuses the run: its base is unknown, and the default branch would be the wrong one.
   Nothing new is recorded: the ledger row already names the job. `create_run_worktree` fetches
   `refs/heads/<base>:refs/remotes/origin/<base>` explicitly (a single-branch clone's refspec
   wouldn't); if that fails and `ls-remote --exit-code` says origin has no such branch (exit 2) the
@@ -526,7 +528,10 @@ shared.
   editor of a feedback comment trusted. A comment list truncated past the reopen, or a truncated
   comment edit history, fails closed.
 - **Branch**: bash writes `state/pr-pipeline/<item>/feedback_branch` (`reuse|new`, branch, original
-  PR) from GitHub's PR fields, never issue text. `reuse` takes the newest open, non-fork PR in the
+  PR) from GitHub's PR fields, never issue text. The candidates are the issue's closing references
+  plus PRs that mention it from a branch under `agent.branch_prefix`: GitHub ignores closing keywords
+  in a PR whose base is not the default branch, so a `base_branch` job's PR is linked only by the
+  mention. `reuse` takes the newest open, non-fork PR in the
   project's repos whose head is under `agent.branch_prefix` (the only branches `confined-push.sh`
   pushes) and only when the repository activity API names the gh user as the pusher of every write
   to that branch (`gr_branch_pusher_verdict`; unknown, truncated or anyone else's push falls back to
@@ -628,7 +633,8 @@ Things a reader will otherwise "fix" back:
   commands with a `description`; the plan run names one per script (`runner`), bash looks it up and
   runs `<command> <script>`, so model output never becomes a command. Scripts are written by ticket
   authors for whatever environment they had in mind (AIA-1170's assumed the dev stack), so the plan
-  reads the script to choose. A runner's `lock` (`lib-resource-lock.sh`, `state/locks/<name>`) is the
+  reads the script to choose. A runner's `lock` (`lib-resource-lock.sh`, `state/locks/<name>`; a dead
+  holder's lock is reclaimed under a `<name>.reclaim` mkdir mutex, so two waiters never both take it) is the
   one machine-wide lease on a shared resource such as the cloud-agent stack, which one machine can
   run once: pr-pipeline's `qa.server`/`browser` take the same lock from setup until the server stops,
   so a cr-qa run cannot re-point the stack under a pipeline's QA or the reverse.

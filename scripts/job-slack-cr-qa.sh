@@ -70,7 +70,7 @@ ea_slack_bin "$(_arc agent.slack.method)" "$(_arc agent.slack.bin)" "$w"
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/crqa.XXXXXX")"
 WT="" REF=""
 cleanup() {
-  [ -z "$WT" ] || git -C "$PROJECT_PATH" worktree remove --force "$WT" >/dev/null 2>&1
+  [ -z "$WT" ] || teardown_run_worktree "$PROJECT_PATH" "$WT"
   [ -z "$REF" ] || git -C "$PROJECT_PATH" update-ref -d "$REF" >/dev/null 2>&1
   rm -rf "$TMPD"
 }

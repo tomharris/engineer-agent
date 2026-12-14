@@ -117,6 +117,22 @@ remove_agent_worktree() {
   rm -rf "$2" && git --git-dir="$1" worktree prune >>"${LOG_FILE:-/dev/null}" 2>&1
 }
 
+# teardown_run_worktree <project path> <wt> — remove a run's own worktree at the end of the run. A
+# run can rewrite <wt>/.git, and `git worktree remove` then refuses ("does not point back"), leaking
+# a worktree that holds its branch for good; so rm + prune, as remove_agent_worktree does.
+teardown_run_worktree() {
+  local common
+  case "$2" in
+    "${EA_AGENT_DIR}/worktrees/"?*) ;;
+    *) [ -n "$2" ] && log "WARN: not removing ${2}: not under ${EA_AGENT_DIR}/worktrees/"; return 0 ;;
+  esac
+  if common="$(repo_common_dir "$1")"; then
+    remove_agent_worktree "$common" "$2" || true
+  else
+    rm -rf "$2"; git -C "$1" worktree prune >>"${LOG_FILE:-/dev/null}" 2>&1 || true
+  fi
+}
+
 # agent_worktree_idle <wt> <common> [own-inflight] — true when <wt> is a worktree of the repo whose
 # shared .git is <common>, under worktrees/, that nothing is using: no uncommitted or untracked
 # work, no live inflight marker for its item (other than <own-inflight>), and no process working in
@@ -376,7 +392,7 @@ run_ticket_implementation() {
   base="$WT_BASE"; wt="$WT_PATH"
   IMPL_WT="$wt"   # for autopilot_interrupted, which runs outside this function's scope
   if ! feedback_checkout "$item" "$project_path" "$wt"; then
-    git -C "$project_path" worktree remove --force "$wt" >>"$LOG_FILE" 2>&1 || true
+    teardown_run_worktree "$project_path" "$wt"
     return 1
   fi
   prepare_run_worktree "$project" "$wt"
@@ -480,8 +496,7 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
 
   # Tear down the worktree regardless of outcome. The branch and any pushed commits / draft
   # PR persist in the repo; only the working copy is disposable.
-  git -C "$project_path" worktree remove --force "$wt" >>"$LOG_FILE" 2>&1 || true
-  git -C "$project_path" worktree prune >>"$LOG_FILE" 2>&1 || true
+  teardown_run_worktree "$project_path" "$wt"
 
   # Reconcile the queue move on the privileged side of the sandbox boundary. The confined
   # run writes completed/<item> (the terminal record) but CANNOT delete the drafts/<item>
@@ -499,7 +514,9 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
 # run_base_branch <item> — sets RUN_BASE_BRANCH to the base_branch of the job the item runs under
 # (autopilot_pipeline_job: a handoff's target job, else the ledger's). Empty, meaning the remote's
 # default branch, for an item with no ledger row or a job that sets none. Read from the ledger and
-# config only, never from the queue item, which a model may have written. rc 1 for an invalid name.
+# config only, never from the queue item, which a model may have written. rc 1 for an invalid name,
+# and for a job that can no longer be found (renamed or removed since the pick, or config unreadable):
+# its base_branch is unknown, and falling back to the default branch would target the wrong base.
 run_base_branch() {
   local job slug idx EA_JOBS_CFG=""   # fresh config: the listener is long-lived
   RUN_BASE_BRANCH=""
@@ -507,7 +524,10 @@ run_base_branch() {
   command -v jobs_enumerate >/dev/null 2>&1 || . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"
   jobs_cfg_load
   IFS='|' read -r slug idx _ <<< "$(_job_locate "$job")"
-  [ -n "${slug:-}" ] || return 0
+  if [ -z "${slug:-}" ]; then
+    log "ERROR: job ${job} is not in config (or config could not be read); refusing to implement $1"
+    return 1
+  fi
   RUN_BASE_BRANCH="$(_jcfg "projects.${slug}.job.${idx}.base_branch")"
   if [ -n "$RUN_BASE_BRANCH" ] && ! base_branch_valid "$RUN_BASE_BRANCH"; then
     log "ERROR: job ${job} has an invalid base_branch '${RUN_BASE_BRANCH}'; refusing to implement $1"

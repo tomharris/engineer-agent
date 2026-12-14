@@ -57,6 +57,41 @@ resource_lock_acquire stack 0 >/dev/null; eq "a dead holder's lock is reclaimed"
 eq "reclaimed lock names this process" "$$" "$(cat "$LOCK")"
 resource_lock_release stack
 
+echo "== two waiters reclaim a dead holder's lock at once"
+# Both see the holder dead. Without care, A removes the dead lock and links its own, then B's remove
+# deletes A's fresh lock and B links its own: both hold it. A shim delays removing the lock file (the
+# first caller briefly, the second longer) so that interleaving happens every time.
+R="$TMP/race"; mkdir -p "$R/bin"; REAL_RM="$(command -v rm)"
+cat > "$R/bin/rm" <<EOF
+#!/bin/bash
+for a in "\$@"; do
+  if [ "\$a" = "$LOCK" ]; then
+    if mkdir "$R/first" 2>/dev/null; then sleep 0.3; else sleep 1.5; fi
+  fi
+done
+exec "$REAL_RM" "\$@"
+EOF
+chmod +x "$R/bin/rm"
+contend() {  # contend <tag> — wait for $R/go, try once, record rc, stay alive a while
+  PATH="$R/bin:$PATH" bash -c 'while [ ! -e "$3/go" ]; do sleep 0.01; done
+    . "$1/scripts/lib-resource-lock.sh"; resource_lock_acquire stack 0 >/dev/null; echo $? > "$3/rc.$2"; sleep 3' \
+    _ "$REPO_ROOT" "$1" "$R" >/dev/null 2>&1 &
+  HOLDERS+=( "$!" )
+}
+bash -c 'exit 0' & dead=$!; wait "$dead"
+echo "$dead" > "$LOCK"
+contend a; contend b; sleep 0.3; touch "$R/go"
+for _ in $(seq 1 60); do [ -e "$R/rc.a" ] && [ -e "$R/rc.b" ] && break; sleep 0.1; done
+eq "exactly one of two racing reclaimers holds the lock" 1 "$(cat "$R/rc.a" "$R/rc.b" 2>/dev/null | grep -c '^0$')"
+kill -0 "$(cat "$LOCK")" 2>/dev/null && ok "and the lock names a live contender" || bad "the lock names no live contender"
+for p in ${HOLDERS[@]+"${HOLDERS[@]}"}; do kill "$p" 2>/dev/null; done; HOLDERS=()
+
+echo "== a leaked reclaim mutex does not block reclaiming forever"
+bash -c 'exit 0' & dead=$!; wait "$dead"
+echo "$dead" > "$LOCK"; mkdir -p "$LOCK.reclaim"; touch -t 202501010000 "$LOCK.reclaim"
+resource_lock_acquire stack 0 >/dev/null; eq "an old reclaim mutex is cleared and the dead lock reclaimed" 0 "$?"
+resource_lock_release stack
+
 echo "== names"
 resource_lock_acquire "../x" 0 >/dev/null 2>&1; eq "a name with a path is refused" 2 "$?"
 resource_lock_acquire "" 0 >/dev/null 2>&1; eq "an empty name is refused" 2 "$?"

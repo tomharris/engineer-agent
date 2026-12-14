@@ -20,7 +20,9 @@ text can influence code *inside* the sandbox but never the *shape* of it:
    proceeds from the **local** `origin/<base>` ref and the log says `base main @ <sha> (STALE: fetch
    failed…)`. Before this, two runs were implemented against a days-old release commit while the log
    reported a reassuring `base main`, giving the diff a base nobody could reproduce. The
-   worktree is torn down (`git worktree remove --force`) when the run ends, pass or fail; the
+   worktree is torn down (`teardown_run_worktree`: rm + `worktree prune`, never `git worktree remove`,
+   which reads the run-writable `<wt>/.git` and refuses once a run rewrote it, leaking a worktree that
+   holds its branch for good) when the run ends, pass or fail; the
    branch and any pushed commits / draft PR persist. Because that cwd cannot reach outside
    itself, the confined run *writes* `queue/completed/<item>` but cannot delete the
    `queue/drafts/<item>` original — so the listener **reconciles the move in plain bash after

@@ -492,7 +492,9 @@ gr_untrusted_reason() {
 # exactly the text that was checked and the branch comes from GitHub's PR fields, never issue text.
 
 # gr_issue_feedback_fetch <out> <owner/repo> <number> — gr_issue_fetch's fields plus the close/reopen
-# history, the comments (with edit history) and the PRs that reference the issue as closing.
+# history, the comments (with edit history) and the PRs that reference the issue as closing, plus
+# every PR that mentions it (refPrs): GitHub ignores closing keywords in a PR whose base is not the
+# default branch, so a base_branch job's PR shows up only as a cross-reference.
 gr_issue_feedback_fetch() {
   local out="$1" repo="$2" num="$3"
   gr_graphql "$out" "query(\$o: String!, \$r: String!, \$n: Int!) { repository(owner: \$o, name: \$r) { issue(number: \$n) {
@@ -506,6 +508,9 @@ gr_issue_feedback_fetch() {
       feedbackPrs: closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes {
         number state merged isCrossRepository headRefName createdAt
         repository { nameWithOwner } headRepository { nameWithOwner } } }
+      refPrs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 50) { nodes { ... on CrossReferencedEvent {
+        source { ... on PullRequest { number state merged isCrossRepository headRefName createdAt
+          repository { nameWithOwner } headRepository { nameWithOwner } } } } } }
     } } }" -f "o=${repo%%/*}" -f "r=${repo#*/}" -F "n=$num"
 }
 
@@ -581,18 +586,25 @@ gr_trusted_comments_md() {
 # (not tab: `read` collapses the empty branch field), where mode is "reuse" for the newest
 # still-open, same-repo, non-fork PR on a branch under the prefix (confined-push.sh can push nothing
 # else), else "new" with an empty branch. The PR number is the newest referencing PR in the
-# project's repos, or empty. A reuse candidate is not yet trusted: see gr_branch_pusher_verdict.
+# project's repos, or empty. Referencing means a closing reference, or a mention from a PR on one of
+# our own branches: a PR against a non-default base_branch is linked only by the mention. A reuse
+# candidate is not yet trusted: see gr_branch_pusher_verdict.
 gr_feedback_branch() {
   local repos row mode br pr prrepo
   repos="$(gr_project_repos "$2")"
   row="$(jq -r --arg repos "$repos" --arg pre "$3/" '
     ($repos | split("\n") | map(select(. != ""))) as $ok
-    | [.data.repository.issue.feedbackPrs.nodes[]?
-       | select(((.repository.nameWithOwner // "") | ascii_downcase) as $n | $ok | index($n) != null)]
+    | def ours: (.isCrossRepository | not)
+        and ((.headRepository.nameWithOwner // "") | ascii_downcase) == ((.repository.nameWithOwner // "") | ascii_downcase)
+        and ((.headRefName // "") | startswith($pre));
+      .data.repository.issue as $i
+    # Closing references, plus mentioning PRs on one of our own branches (a base_branch job PR,
+    # whose closing keyword GitHub ignores). Any other mention is not a PR this issue follows up.
+    | [($i.feedbackPrs.nodes[]?), ($i.refPrs.nodes[]? | .source | select(.number? != null) | select(ours))]
+    | map(select(((.repository.nameWithOwner // "") | ascii_downcase) as $n | $ok | index($n) != null))
+    | unique_by([(.repository.nameWithOwner // "" | ascii_downcase), .number])
     | sort_by(.createdAt) | reverse as $prs
-    | ([$prs[] | select(.state == "OPEN" and (.merged | not) and (.isCrossRepository | not)
-         and ((.headRepository.nameWithOwner // "") | ascii_downcase) == ((.repository.nameWithOwner // "") | ascii_downcase)
-         and ((.headRefName // "") | startswith($pre)))] | first) as $open
+    | ([$prs[] | select(.state == "OPEN" and (.merged | not) and ours)] | first) as $open
     | if $open then "reuse|\($open.headRefName)|\($open.number)|\($open.repository.nameWithOwner | ascii_downcase)"
       else "new||\($prs[0].number // "")|" end' "$1" 2>/dev/null)" || return 1
   IFS="|" read -r mode br pr prrepo <<< "$row"

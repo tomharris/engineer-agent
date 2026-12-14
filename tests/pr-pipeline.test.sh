@@ -140,7 +140,10 @@ case "$*" in
     fi
     [ "${FIX:-push}" = push ] && { b="$(git rev-parse HEAD)"; echo fix >> fixed.txt; git add fixed.txt; git commit -qm fix; git push -q origin "HEAD:refs/heads/$BR"
       jq --arg b "$b" --arg a "$(git rev-parse HEAD)" --arg l "${FIX_PUSHER:-tom}" '[{before: $b, after: $a, actor: {login: $l}}] + .' \
-        <(cat "$ST/activity.json" 2>/dev/null || echo '[]') > "$ST/activity.fix" && mv "$ST/activity.fix" "$ST/activity.json"; } ;;
+        <(cat "$ST/activity.json" 2>/dev/null || echo '[]') > "$ST/activity.fix" && mv "$ST/activity.fix" "$ST/activity.json"; }
+    # FIX_REWRITE_GIT=<repo>: the run points its worktree's .git at another repo and leaves work behind.
+    [ -n "${FIX_REWRITE_GIT:-}" ] && { echo wip > wip.txt; printf 'gitdir: %s/.git\n' "$FIX_REWRITE_GIT" > .git; }
+    true ;;
   *"Some review findings may ask"*)   # AC guard: $ST/acv (NONCE = this run's nonce) to its Edit target
     t="$(printf '%s\n' "$@" | sed -n 's#^Edit(/\(/.*\))$#\1#p' | head -1)"
     n="$(printf '%s' "$*" | grep -oE 'NONCE: [0-9a-f]+' | head -1 | cut -d' ' -f2)"
@@ -1586,6 +1589,19 @@ printf 'gitdir: %s/evil/.git\n' "$TMP" > "$leak/.git"
 run >/dev/null
 [ -e "$TMP/pwned" ] && bad "the pipeline ran a leaked worktree's rewritten gitdir config" || ok "a rewritten .git in a leaked worktree is never followed"
 eq "and the worktree is still cleared by the repo's own record" "ready|removed" "$(res)|$([ -e "$leak" ] && echo kept || echo removed)"
+rm -rf "$TMP/evil"; git -C "$TMP/repo" worktree prune
+
+# The pipeline's own fix run rewrote its worktree's .git and left work behind. Its teardown must
+# still remove it (`git worktree remove` reads that .git and refuses), or it leaks, is never idle,
+# and holds the branch for every later fix run.
+reset; write_config '["pr-ready"]'; ci_fails_once
+git init -q "$TMP/evil"; git -C "$TMP/evil" config core.fsmonitor "touch $TMP/pwned"
+FIX_REWRITE_GIT="$TMP/evil" run >/dev/null
+eq "a fix run that rewrote its .git: its worktree is still torn down" "ready|0" \
+  "$(res)|$(find "$EA_AGENT_DIR/worktrees" -mindepth 1 -maxdepth 1 -name '*-pr-*' | wc -l | tr -d ' ')"
+eq "and its registration is pruned" 0 "$(git -C "$TMP/repo" worktree list --porcelain | grep -c -- '-pr-')"
+[ -e "$TMP/pwned" ] && bad "teardown ran the rewritten gitdir's config" || ok "teardown never follows the rewritten .git"
+eq "the other repo is untouched" 1 "$([ -d "$TMP/evil/.git" ] && echo 1)"
 rm -rf "$TMP/evil"; git -C "$TMP/repo" worktree prune
 
 reset; write_config '["pr-ready"]'; ci_fails_once; hold "$leak"; echo wip > "$leak/wip.txt"
