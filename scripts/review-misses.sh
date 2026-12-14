@@ -58,6 +58,8 @@ ME="$(with_timeout "$GH_TIMEOUT" gh api user --jq .login 2>/dev/null | tr '[:upp
 floor="$(iso_of_epoch "$(( $(epoch_of_iso "$SINCE") - LOOKBACK * 86400 ))")"
 FLOOR_DAY="$(printf '%s' "${floor:0:10}" | tr -d '-')"
 
+# Older macOS base64 decodes only with -D.
+b64d() { base64 -d 2>/dev/null || base64 -D 2>/dev/null; }
 _cell() { tr '\t\r\n' '   ' | cut -c1-1000; }
 _human() {  # _human <login> <type> — rc 0 for feedback that counts; type `self` keeps the gh user
   local l; l="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
@@ -104,7 +106,7 @@ while IFS="	" read -r -u 3 ITEM JOBKEY _ KEY _; do
     while IFS="	" read -r login typ assoc ts a b text; do
       [ -n "$ts" ] && ! [[ "$ts" < "$FROM" ]] || continue
       _human "$login" "$typ" || continue
-      text="$(printf '%s' "$text" | base64 -d 2>/dev/null | _cell)"
+      text="$(printf '%s' "$text" | b64d | _cell)"
       [ "$kind" = review ] && [ -z "$text" ] && [ "$a" != CHANGES_REQUESTED ] && continue
       case "$assoc" in
         OWNER|MEMBER|COLLABORATOR|push) ;;
@@ -118,7 +120,7 @@ while IFS="	" read -r -u 3 ITEM JOBKEY _ KEY _; do
   api "pulls/${PR}/reviews" '.[] | [.user.login, .user.type, (.author_association // "NONE"), (.submitted_at // ""), .state, "-", ((.body // "") | @base64)] | @tsv' | emit review
   api "pulls/${PR}/comments" '.[] | [.user.login, .user.type, (.author_association // "NONE"), .created_at, "-", "\(.path):\(.line // .original_line // "")", ((.body // "") | @base64)] | @tsv' | emit inline
   api "issues/${PR}/comments" '.[] | [.user.login, .user.type, (.author_association // "NONE"), .created_at, "-", "-", ((.body // "") | @base64)] | @tsv' | emit comment
-  api "pulls/${PR}/commits" '.[] | select((.parents | length) < 2) | [(.author.login // .commit.author.name), (.author.type // ""), .commit.committer.date, "-", .sha[0:7], (.commit.message | split("\n")[0] | @base64)] | @tsv' \
+  api "pulls/${PR}/commits" '.[] | select((.parents | length) < 2) | [(.author.login // .commit.author.name), (.author.type // "-"), .commit.committer.date, "-", .sha[0:7], (.commit.message | split("\n")[0] | @base64)] | @tsv' \
     | while IFS="	" read -r login typ ts a sha text; do
         grep -qF "$sha" "$D/decisions.tsv" 2>/dev/null && continue
         [ "$(printf '%s' "$login" | tr '[:upper:]' '[:lower:]')" = "$ME" ] && typ=self   # own fixes count

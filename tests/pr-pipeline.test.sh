@@ -1565,6 +1565,14 @@ unhold "$TMP/mine"; sweep
 eq "freed: the pipeline resumes and its fix run goes ahead" "ready|1" "$(res)|$(fix_runs)"
 eq "the holder record is cleared" "" "$(cat "$PD/held_by" 2>/dev/null)"
 
+reset; write_config '["pr-ready"]'; hold "$TMP/mine"; ci_fails_once
+run >/dev/null
+# The holder merged or closed the PR and switched off the branch, which still exists.
+: > "$ST/prlist"; unhold "$TMP/mine"; : > "$NOTIFY_LOG"; n="$(pipeline_runs)"
+sweep; sweep; sweep
+eq "a freed branch whose PR is gone is resumed once, not every tick" "$((n + 1))" "$(pipeline_runs)"
+eq "and pushes once" 1 "$(grep -c -- '--priority urgent' "$NOTIFY_LOG")"
+
 reset; write_config '["pr-ready"]'; ci_fails_once
 leak="$EA_AGENT_DIR/worktrees/2025-11-01T00-00-00Z-ticket-gh-5-1762000000"; hold "$leak"
 run >/dev/null

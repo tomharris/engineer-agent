@@ -205,8 +205,10 @@ create_run_worktree() {
   WT_PATH="${AGENT_DIR}/worktrees/${item%.md}-$(date +%s)"
   mkdir -p "$(dirname "$WT_PATH")"
   if [ -n "$configured" ]; then
+    # `+`: a configured base (stage, develop) is often reset or force-pushed upstream, and an
+    # unforced refspec refuses that update, leaving every run on the stale local ref.
     with_timeout 60 git -C "$project_path" fetch --quiet origin \
-      "refs/heads/${WT_BASE}:refs/remotes/origin/${WT_BASE}" >>"$LOG_FILE" 2>&1 || fetched=0
+      "+refs/heads/${WT_BASE}:refs/remotes/origin/${WT_BASE}" >>"$LOG_FILE" 2>&1 || fetched=0
   else
     git -C "$project_path" fetch --quiet origin "$WT_BASE" >>"$LOG_FILE" 2>&1 || fetched=0
   fi
@@ -975,6 +977,9 @@ pr_pipeline_resume_stopped() {
     esac
     if [ -s "$d/held_by" ]; then
       log "autopilot: ${br} is no longer checked out at $(head -1 "$d/held_by"); resuming ${item}"
+      # Resume a held stop once: a relaunch that stops before it starts (no open PR, say) keeps
+      # stopped_head but would otherwise keep held_by too, relaunching and pushing every tick.
+      rm -f "$d/held_by"
     else
       log "autopilot: ${br} moved to ${tip:0:7} since its pipeline stopped; resuming ${item}"
     fi

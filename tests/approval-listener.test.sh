@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LISTENER="${SCRIPT_DIR}/../scripts/approval-listener.sh"
 
 PASS=0; FAIL=0
+ORIG_PATH="$PATH"   # before any test puts a fake git first
 ok()   { echo "  ok: $1"; PASS=$((PASS+1)); }
 bad()  { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 
@@ -1004,6 +1005,62 @@ test_approved_autopilot_failure_reported() {
   teardown
 }
 
+# --- Case 7o: a failed run whose release also failed says the claim may still be held ---
+test_approved_autopilot_release_failure_reported() {
+  echo "test_approved_autopilot_release_failure_reported:"
+  setup
+  write_ticket_config with-allowlist
+  local item="20260716-000000-ticket-gh-apstuck.md"
+  printf 'type: ticket\nproject: wayfinder-api\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  # Stands in for a failed run whose release errored, so autopilot_release kept the draft.
+  ( autopilot_lookup() { return 0; }
+    autopilot_implement() { return 1; }
+    handle_line "$(msg_event id-apstuck "approve|$item")" )
+  grep -q "urgent.*claim may still be held" "$NOTIFY_LOG" \
+    && ok "urgent push says the claim may still be held" || bad "push: $(cat "$NOTIFY_LOG")"
+  grep -q "claim rolled back" "$NOTIFY_LOG" && bad "claimed a rollback that failed" || ok "no rollback claimed"
+  teardown
+}
+
+# --- Case 7p: a lost claim race is not reported as done ---
+test_approved_autopilot_lost_race_not_done() {
+  echo "test_approved_autopilot_lost_race_not_done:"
+  setup
+  write_ticket_config with-allowlist
+  local item="20260716-000000-ticket-gh-aprace.md"
+  printf 'type: ticket\nproject: wayfinder-api\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  # Stands in for autopilot_implement's rc-3 path, which moves the draft to rejected/.
+  ( autopilot_lookup() { return 0; }
+    autopilot_implement() { rm -f "$EA_AGENT_DIR/queue/drafts/$1"; return 3; }
+    handle_line "$(msg_event id-aprace "approve|$item")" )
+  grep -q "Done: approve" "$NOTIFY_LOG" && bad "reported as done" || ok "not reported as done"
+  grep -q "Failed: approve" "$NOTIFY_LOG" && bad "reported as failed" || ok "not reported as failed"
+  teardown
+}
+
+# --- Case 7q: a configured base branch that was force-pushed upstream is fetched, not stale ---
+test_worktree_configured_base_force_pushed() {
+  echo "test_worktree_configured_base_force_pushed:"
+  setup
+  local up="$TMP/up" proj="$TMP/proj" fresh PATH="$ORIG_PATH"   # real git, not an earlier fake
+  hash -r
+  git init -q -b main "$up"
+  git -C "$up" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
+  git -C "$up" branch stage
+  git clone -q "$up" "$proj"
+  # Rewrite stage upstream so the clone's origin/stage is no longer an ancestor.
+  git -C "$up" checkout -q stage
+  git -C "$up" -c user.email=t@t -c user.name=t commit -q --amend --allow-empty -m rewritten
+  fresh="$(git -C "$up" rev-parse --short HEAD)"
+  git -C "$up" checkout -q main
+  create_run_worktree "$proj" "20260716-000000-ticket-gh-fp.md" stage; local rc=$?
+  [ "$rc" = 0 ] && ok "worktree created" || bad "rc $rc ($(tail -3 "$LOG_FILE"))"
+  [ "${WT_STALE:-}" = 0 ] && ok "not reported stale" || bad "reported stale ($(tail -3 "$LOG_FILE"))"
+  [ "${WT_BASE_SHA:-}" = "$fresh" ] && ok "starts from the rewritten stage" || bad "base ${WT_BASE_SHA:-} want $fresh"
+  git -C "$proj" worktree remove --force "$WT_PATH" 2>/dev/null
+  teardown
+}
+
 # --- Case 7b: the receipt ack explains the quiet window a long run causes ---
 # handle_line dispatches synchronously, so a ticket approval stops the stream being read for the
 # whole session. Without saying so, the phone sees nothing at all and the listener reads as dead.
@@ -1078,6 +1135,9 @@ test_repeated_failure_stop_rule
 test_interrupted_run_deletes_draft
 test_failed_release_keeps_draft
 test_approved_autopilot_failure_reported
+test_approved_autopilot_release_failure_reported
+test_approved_autopilot_lost_race_not_done
+test_worktree_configured_base_force_pushed
 test_receipt_explains_quiet_window
 test_receipt_terse_for_short_item
 
