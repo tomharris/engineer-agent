@@ -486,7 +486,8 @@ browser_test() {
   local prompt="Browser-test the change on this branch before it goes to review. The ticket, with its acceptance criteria, is $(ticket_source); the change is \`git diff origin/${BASE}...HEAD\` in the current directory. \
 The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} \
 Exercise every acceptance criterion and the UI the diff touches, and check the console for errors. Do not modify any file. \
-Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. If you could not test something that matters, the verdict is fail. \
+Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \
+Some criteria cannot be measured in a browser at all, such as sub-pixel sizes rounded at the current device pixel ratio, exact colour tokens, or timing. For those, confirm that the rendered element carries the classes or styles the diff sets and that nothing visibly contradicts them. Mark the criterion 'verified from markup, not measured' and do not fail on that alone. Fail it only if the markup is wrong or the rendering visibly contradicts it. \
 ${NO_MEMORY_RULE}"
   log "browser test at ${url} (budget ${BUDGET})"
   ( cd "$WT" && "$CLAUDE_BIN" -p --chrome --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
