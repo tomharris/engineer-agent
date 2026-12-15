@@ -427,10 +427,10 @@ port_listening() {
 # holding <prefix>.lock (a machine-wide resource, e.g. the one cloud-agent stack), else a per-port
 # lock, from setup until cleanup. <prefix> is $P.browser or $P.qa.server. Sets SRV; rc 1 with
 # SERVE_ERR otherwise (the caller cleans up).
+SERVE_ENV=(PATH="$PATH" HOME="$HOME" USER="$USER" LANG="${LANG:-C.UTF-8}"
+  ${TMPDIR:+"TMPDIR=$TMPDIR"} ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"})
 serve_branch() {
   local url setup serve ready setup_secs t0 code lock wait holder per_port=""
-  local SERVE_ENV=(PATH="$PATH" HOME="$HOME" USER="$USER" LANG="${LANG:-C.UTF-8}"
-    ${TMPDIR:+"TMPDIR=$TMPDIR"} ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"})
   url="$(_arc "$1.url")"; setup="$(_arc "$1.setup")"; serve="$(_arc "$1.serve")"
   ready="$(jobs_duration_seconds "$(_arc "$1.ready_timeout")")"; ready="${ready:-180}"
   setup_secs="$(jobs_duration_seconds "$(_arc "$1.setup_timeout")")"; setup_secs="${setup_secs:-1200}"
@@ -467,6 +467,25 @@ serve_branch() {
   done
 }
 
+# heal_env — run after_pr.browser.heal (restart the services the served branch depends on) from
+# PROJECT_PATH with the scrubbed serve environment, under the lock the browser test serves with, so
+# it cannot restart a stack another pipeline is testing against. rc 1 with SERVE_ERR otherwise.
+heal_env() {
+  local heal secs lock wait holder rc
+  heal="$(_arc "$P.browser.heal")"
+  secs="$(jobs_duration_seconds "$(_arc "$P.browser.heal_timeout")")"; secs="${secs:-600}"
+  local_curl_args "$(_arc "$P.browser.url")" false
+  lock="$(_arc "$P.browser.lock")"; lock="${lock:-port-${LCA_PORT}}"
+  wait="$(jobs_duration_seconds "$(_arc "$P.browser.lock_timeout")")"; wait="${wait:-1200}"
+  holder="$(resource_lock_acquire "$lock" "$wait")" \
+    || { SERVE_ERR="the ${lock} lock is held by process ${holder}"; return 1; }
+  SRV_LOCK="$lock"
+  ( cd "$PROJECT_PATH" && with_timeout "$secs" env -i "${SERVE_ENV[@]}" bash -c "$heal" ) </dev/null >> "$D/serve.log" 2>&1
+  rc=$?
+  resource_lock_release "$lock"; SRV_LOCK=""
+  [ "$rc" = 0 ] || { SERVE_ERR="browser.heal failed (see ${D}/serve.log)"; return 1; }
+}
+
 browser_test() {
   local url nonce instr dev
   url="$(_arc "$P.browser.url")"
@@ -486,6 +505,7 @@ browser_test() {
 The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} \
 Exercise every acceptance criterion and the UI the diff touches, and check the console for errors. Do not modify any file. \
 Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \
+The one exception: when the cause is outside this branch, such as a backing service (API, database) answering with a server error, and you confirmed that (the same error on a request the diff does not change, or a server-side error message the diff cannot produce), end instead with exactly 'VERDICT: env ${nonce}', and name the failing request and its error in the report. The pipeline then restarts the services and tests again; env never counts as a pass. A failure this diff could cause is fail, not env. \
 Some criteria cannot be measured in a browser at all, such as sub-pixel sizes rounded at the current device pixel ratio, exact colour tokens, or timing. For those, confirm that the rendered element carries the classes or styles the diff sets and that nothing visibly contradicts them. Mark the criterion 'verified from markup, not measured' and do not fail on that alone. Fail it only if the markup is wrong or the rendering visibly contradicts it. \
 ${NO_MEMORY_RULE}"
   log "browser test at ${url} (budget ${BUDGET})"
@@ -515,9 +535,10 @@ ${NO_MEMORY_RULE}"
       BT="the browser run did not stay on chrome_device ${dev} (see ${D}/browser-run.jsonl)"; return
     fi
   fi
-  case "$(grep -E "^VERDICT: (pass|fail) ${nonce}\$" "$D/browser-report.md" | tail -1 | cut -d' ' -f2)" in
+  case "$(grep -E "^VERDICT: (pass|fail|env) ${nonce}\$" "$D/browser-report.md" | tail -1 | cut -d' ' -f2)" in
     pass) BT=pass ;;
     fail) BT=fail ;;
+    env)  BT=env ;;
     *)    BT="the browser run gave no verdict (see ${D}/browser-report.md)" ;;
   esac
 }
@@ -1093,7 +1114,7 @@ if [ -n "$(_ar_children "$P.security")" ]; then
 fi
 attempts="$(_arc "$P.ci.fix_attempts")"; attempts="${attempts:-1}"
 btries="$(_arc "$P.browser.fix_attempts")"; btries="${btries:-1}"
-bn=0
+bn=0 HEALED=0
 # A browser fix moves the head, so the new head goes through CI (and security) again before the retest.
 while :; do
 n=0 pass=0
@@ -1138,7 +1159,20 @@ while :; do
 done
 
 [ -n "$(_arc "$P.browser.serve")" ] || break
-browser_test
+# An environment failure gets one heal per pipeline and a retest of the same head, never a fix run.
+while :; do
+  browser_test
+  [ "$BT" = env ] || break
+  [ -n "$(_arc "$P.browser.heal")" ] \
+    || stop "browser test blocked by the environment (no after_pr.browser.heal) — report: ${D}/browser-report.md"
+  [ "$HEALED" = 0 ] || stop "browser test blocked by the environment after browser.heal — report: ${D}/browser-report.md"
+  HEALED=1
+  cp "$D/browser-report.md" "$D/browser-env-1.md"
+  log "browser test blocked by the environment; running browser.heal"
+  heal_env || { decide browser "heal" "browser test blocked by the environment" "${sha:0:7} ${D}/browser-env-1.md" failed
+                stop "${SERVE_ERR} — report: ${D}/browser-env-1.md"; }
+  decide browser "heal and retest" "browser test blocked by the environment" "${sha:0:7} ${D}/browser-env-1.md" healed
+done
 case "$BT" in
   pass) log "browser test passed"; decide browser "browser test" "after_pr.browser.serve set" "${sha:0:7} ${D}/browser-report.md" pass; break ;;
   fail) ;;

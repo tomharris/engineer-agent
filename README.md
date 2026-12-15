@@ -1148,6 +1148,12 @@ or via Approve), `scripts/pr-pipeline.sh` runs detached:
    A `fail` verdict gets up to `browser.fix_attempts` (default 1, max 3) confined fix runs, each
    handed that round's report (`browser-failure-<n>.md`). A fix's new head goes back through step 2,
    with its own CI fix attempts, then the browser test runs again. A fix that pushes nothing stops.
+   A `VERDICT: env <nonce>` marks a failure outside the branch, such as a backing API answering
+   500. It never passes and never gets a fix run. With `browser.heal` (a config command such as
+   `docker restart api`, run from the project path under the same `env -i` and the serving lock,
+   timeout `heal_timeout`, default 10m), bash runs it once per pipeline and retests the same head;
+   the report is kept as `browser-env-1.md`. Without `heal`, or when the retest is `env` again,
+   the pipeline stops.
 4. With `qa` and the `qa-publish` tier, a confined run writes a QA plan from the ticket text
    implement-next recorded after its trust check (falling back to the queue item; the ticket is never re-fetched) and the diff. It can read only its
    worktree, that item and the diff bash wrote, and write only the plan. Its scripted tests are a JSON list of HTTP checks
