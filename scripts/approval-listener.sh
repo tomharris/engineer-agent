@@ -482,7 +482,9 @@ handle_line() {
   # A failed autopilot run deletes its draft along with the claim, so its rc decides. A release
   # that fails keeps the draft (the claim may still be held), so say that instead. rc 3 lost the
   # claim race: autopilot_implement already pushed that, and the item is in rejected/, not done.
-  if [ "$ap_rc" = 4 ]; then
+  if [ "$ap_rc" = 6 ]; then
+    push_ack normal "Could not reserve capacity for ${item}. Still in drafts, retry approval later."
+  elif [ "$ap_rc" = 4 ]; then
     push_ack urgent "PR verification unresolved for ${item}. Claim and worktree retained for review."
   elif [ "$ap_rc" = 1 ] && [ -e "${AGENT_DIR}/queue/drafts/${item}" ]; then
     log "WARN: approve ${item} did not complete and releasing its claim failed; the claim may still be held. See log above."

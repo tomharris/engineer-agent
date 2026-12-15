@@ -60,14 +60,16 @@ pr_pipeline_resume_stopped "$JOB"
 # --- 1. guards ------------------------------------------------------------------------------------
 max="$(_jcfg "${P}.max_in_flight")"; max="${max:-1}"
 cap="$(_jcfg "${P}.daily_cap")";     cap="${cap:-1}"
-n="$(inflight_count "$SLUG")"
-[ "$n" -lt "$max" ] || { log "skipped: ${n} implementation(s) in flight for ${SLUG} (max_in_flight ${max})"; exit 0; }
+if [ "${EA_WORKFLOW_CAPACITY:-}" != 1 ]; then
+  n="$(inflight_count "$SLUG")"
+  [ "$n" -lt "$max" ] || { log "skipped: ${n} implementation(s) in flight for ${SLUG} (max_in_flight ${max})"; exit 0; }
+fi
 n="$(job_picks_today "$JOB")"
 [ "$n" -lt "$cap" ] || { log "skipped: daily_cap ${cap} reached (${n} picked today)"; exit 0; }
 
 # --- 2. select ------------------------------------------------------------------------------------
 gr_init || { err "GitHub unavailable: ${GR_ERR}"; exit 3; }
-TMPD="$(mktemp -d)"; trap 'rm -rf "$TMPD"' EXIT
+TMPD="$(mktemp -d)"; trap 'capacity_release; rm -rf "$TMPD"' EXIT
 pick="$(AR_TRACE=1 gr_select "$SLUG" "$IDX" 2>>"$LOG_FILE")"; rc=$?
 case "$rc" in
   0) ;;
@@ -117,6 +119,16 @@ grep -qiE '^(priority:[[:space:]]*high|urgent)$' "$TMPD/labels" && prio=urgent
 grep -qiE '^priority:[[:space:]]*low$' "$TMPD/labels" && prio=low
 URL="$(jq -r "${I}.url // \"\"" "$TMPD/issue.json")"
 case "$URL" in https://*) ;; *) URL="https://github.com/${REPO}/issues/${NUM}" ;; esac
+if [ "${EA_WORKFLOW_CAPACITY:-}" = 1 ]; then
+  wait_secs=0
+  [ "$ACTION" != address-feedback ] || wait_secs=30
+  capacity_reserve "$JOB" "$KEY" "${FB_BRANCH:-}" "$wait_secs"; rc=$?
+  case "$rc" in
+    0) ;;
+    3) log "skipped: capacity or branch busy for $KEY"; exit 0 ;;
+    *) err "cannot reserve capacity for $KEY"; exit 1 ;;
+  esac
+fi
 repick="$(queue_lookup ticket "$SID")"   # before the new item exists
 nonce="$(od -An -N12 -tx1 /dev/urandom | tr -d '[:space:]')"
 [[ "$nonce" =~ ^[0-9a-f]{24}$ ]] || { err "cannot allocate queue ID"; exit 1; }
@@ -196,7 +208,7 @@ record_ticket_text "$ITEM" "$(jq -r "${I}.title // \"\"" "$TMPD/issue.json")" "$
 # A watchdog kill checks the same remote PR evidence as a normal exit.
 trap 'autopilot_interrupted "$ITEM"; rm -rf "$TMPD"; exit 1' TERM INT
 autopilot_implement "$ITEM" "$BUDGET"; rc=$?
-trap 'rm -rf "$TMPD"' EXIT; trap - TERM INT
+trap 'capacity_release; rm -rf "$TMPD"' EXIT; trap - TERM INT
 case "$rc" in
   0) if [ "$ACTION" = address-feedback ]; then
        push_ack normal "✅ Autopilot addressed feedback on ${KEY} (rule ${RULE}) — $([ "$FB_MODE" = reuse ] && echo "pushed to PR #${FB_PR}" || echo "draft PR opened")"

@@ -12,6 +12,7 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-decision-log.sh"
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-implementation-pr.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-workflow-capacity.sh"
 
 # NO_MEMORY_RULE — appended to every headless prompt below. A queue item is a fact about ONE
 # item; a memory is a belief applied to ALL future runs, so an unattended run must not write
@@ -893,7 +894,7 @@ _handoff_accept() {
   [ -n "$tgt" ] || { log "autopilot: ${item} named project '${slug}', which has no matching implement-next job; not handing off"; return 1; }
   IFS='|' read -r tslug tidx _ <<< "$(_job_locate "${tgt#*|}")"
   max="$(_jcfg "projects.${tslug}.job.${tidx}.max_in_flight")"
-  [ "$(inflight_count "$tslug")" -lt "${max:-1}" ] \
+  [ -n "$CAPACITY_TOKEN" ] || [ "$(inflight_count "$tslug")" -lt "${max:-1}" ] \
     || { log "autopilot: ${tslug} is at max_in_flight; not handing ${item} off"; return 1; }
   [ "$unattended" = 1 ] || return 1
   IFS='|' read -r sslug sidx _ <<< "$(_job_locate "$src")"
@@ -910,13 +911,30 @@ _handoff_accept() {
 # autopilot_implement <item> <budget> [--approved] — claim, implement, roll back on failure.
 # rc 0 implemented, 3 someone else claimed it first (item moved to rejected/), 1 failed (claim
 # rolled back, draft deleted; see autopilot_release), 4 held for PR reconciliation,
-# 5 stale GitHub pick (discarded before any write).
+# 5 stale GitHub pick (discarded before any write), 6 approval deferred before claim.
 autopilot_implement() {
+  local rc row branch="" key tracker
+  if [ "${EA_WORKFLOW_CAPACITY:-}" = 1 ] && [ -z "$CAPACITY_TOKEN" ]; then
+    row="$(autopilot_lookup "$1")" || return 1
+    IFS="	" read -r _ _ key tracker <<< "$row"
+    if [ "$tracker" = github ]; then
+      if [ -f "$PR_PIPELINE_DIR/${1%.md}/feedback_branch" ]; then
+        IFS='|' read -r _ branch _ < "$PR_PIPELINE_DIR/${1%.md}/feedback_branch"
+      fi
+      capacity_reserve "$(autopilot_pipeline_job "$1")" "$key" "$branch" 30 || return 6
+    fi
+  fi
+  _autopilot_run "$@"; rc=$?
+  capacity_release
+  return "$rc"
+}
+
+_autopilot_run() {
   local item="$1" budget="$2" rc draft="${AGENT_DIR}/queue/drafts/$1" unattended=1 tgt from
   shift 2
   [ "${1:-}" = --approved ] && unattended=0
   local IMPL_GH_KEY="" IMPL_VERIFIED="" IMPL_ACTIVE=0 IMPL_PATH IMPL_START IMPL_ADMIN IMPL_REPO IMPL_PREFIX IMPL_BASE IMPL_WT=""
-  local row tracker key
+  local row tracker key branch=""
   row="$(autopilot_lookup "$item")" || return 1
   IFS="	" read -r _ _ key tracker <<< "$row"
   if [ "$tracker" = github ]; then
@@ -951,6 +969,17 @@ autopilot_implement() {
   run_ticket_implementation "$item" "$budget" "$unattended"; rc=$?
   [ "$rc" != 4 ] || return 4
   if [ -z "$IMPL_VERIFIED" ] && [ -e "$draft" ] && tgt="$(_handoff_accept "$item" "$unattended")"; then
+    if [ -n "$CAPACITY_TOKEN" ]; then
+      if [ -f "$PR_PIPELINE_DIR/${item%.md}/feedback_branch" ]; then
+        IFS='|' read -r _ branch _ < "$PR_PIPELINE_DIR/${item%.md}/feedback_branch"
+      fi
+      if ! capacity_reserve "${tgt#*|}" "$key" "$branch" 0 transfer; then
+        log "autopilot: cannot reserve handoff to ${tgt#*|}"
+        workflow_event "$item" implementation_failed
+        autopilot_release "$item"
+        return 1
+      fi
+    fi
     from="$(grep -m1 '^project:' "$draft" | sed 's/^project:[[:space:]]*//; s/["'\'' ]//g')"
     fm_set "$draft" project "${tgt%%|*}"
     mkdir -p "${PR_PIPELINE_DIR}/${item%.md}" && printf '%s\n' "${tgt#*|}" > "${PR_PIPELINE_DIR}/${item%.md}/handoff_job"
@@ -980,6 +1009,7 @@ autopilot_implement() {
 # ledger) has an after_pr block. Detached so the CI wait is bounded by after_pr.max_runtime, not
 # held under the job's own watchdog, whose TERM trap would release a claim whose PR already exists.
 pr_pipeline_launch() {
+  capacity_release
   local job slug idx EA_JOBS_CFG=""   # fresh config: the listener is long-lived
   job="$(autopilot_pipeline_job "$1")" || return 0
   command -v jobs_enumerate >/dev/null 2>&1 || . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"

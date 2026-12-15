@@ -165,7 +165,7 @@ inflight_begin "${ITEM%.md}.pipeline" "$SLUG"
 # without the marker the watchdog would go on to TERM us mid-exit, overwriting the real result
 # with "exceeded after_pr.max_runtime".
 rm -f "$D/.done"
-trap 'touch "$D/.done"; [ -z "$WATCHDOG" ] || jobs_kill_tree "$WATCHDOG"; cleanup; inflight_end "${ITEM%.md}.pipeline"; rm -rf "$D/lock"' EXIT
+trap 'touch "$D/.done"; [ -z "$WATCHDOG" ] || jobs_kill_tree "$WATCHDOG"; cleanup; capacity_release; inflight_end "${ITEM%.md}.pipeline"; rm -rf "$D/lock"' EXIT
 # The watchdog kills our children too: a TERM trap waits for the foreground command to finish.
 trap 'cleanup; stop "exceeded after_pr.max_runtime"' TERM
 MAX="$(jobs_duration_seconds "$(_arc "$P.max_runtime")")"; MAX="${MAX:-7200}"
@@ -175,6 +175,9 @@ MAX="$(jobs_duration_seconds "$(_arc "$P.max_runtime")")"; MAX="${MAX:-7200}"
   for c in $(pgrep -P "$$" 2>/dev/null); do [ "$c" = "$me" ] || jobs_kill_tree "$c"; done
 ) </dev/null >/dev/null 2>&1 &
 WATCHDOG=$!
+if [ "${EA_WORKFLOW_CAPACITY:-}" = 1 ] && [ "$TRACKER" = github ]; then
+  capacity_reserve "$JOB" "$KEY" "$BRANCH" "$MAX" || stop "cannot reserve pipeline capacity"
+fi
 
 # detached_worktree — a fresh worktree at the head this run checked ($sha), for steps that never
 # commit. Detached, so another worktree having the branch checked out does not block it.
@@ -503,6 +506,9 @@ browser_test() {
   dev="$(_arc "$P.browser.chrome_device")"
   [ -z "$dev" ] || instr="FIRST call mcp__claude-in-chrome__select_browser with deviceId ${dev}; if that fails, stop: the verdict is fail. ${instr}"
   detached_worktree || { BT="could not create a worktree at ${sha:0:7}"; return; }
+  if [ -n "$CAPACITY_TOKEN" ]; then
+    capacity_cmd device "$CAPACITY_TOKEN" "${dev:-default}" "$MAX" || stop "cannot reserve browser device"
+  fi
   serve_branch "$P.browser" || { cleanup; BT="$SERVE_ERR"; return; }
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
   local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" )
@@ -1136,7 +1142,15 @@ n=0 pass=0
 while :; do
   [ "$SEC" = 1 ] && [ "$sha" != "$REVIEWED_SHA" ] && security_stage
   while :; do
+    if [ -n "$CAPACITY_TOKEN" ]; then
+      capacity_cmd ci "$CAPACITY_TOKEN" || stop "lost branch reservation"
+      inflight_end "${ITEM%.md}.pipeline"
+    fi
     ci="$(ci_wait "$sha")"
+    if [ -n "$CAPACITY_TOKEN" ]; then
+      capacity_cmd resume "$CAPACITY_TOKEN" "$MAX" || stop "cannot reacquire pipeline capacity"
+      inflight_begin "${ITEM%.md}.pipeline" "$SLUG"
+    fi
     rm -f "$D/contract.fail"
     [ "$ci" = pass ] && contract_stage
     log "CI on ${sha:0:7}: ${ci}"
@@ -1175,6 +1189,9 @@ done
 # An environment failure gets one heal per pipeline and a retest of the same head, never a fix run.
 while :; do
   browser_test
+  if [ -n "$CAPACITY_TOKEN" ]; then
+    capacity_cmd device "$CAPACITY_TOKEN" "" 0 || stop "lost browser reservation"
+  fi
   [ "$BT" = env ] || break
   [ -n "$(_arc "$P.browser.heal")" ] \
     || stop "browser test blocked by the environment (no after_pr.browser.heal) — report: ${D}/browser-report.md"

@@ -368,6 +368,10 @@ reset
 untrusted_case "no trusted_authors" "no trusted_authors configured" "[]"
 
 echo "== job: full autonomy"
+reset; write_config "[implement, github-claim]"
+awk '{print} /^  web:$/ {print "    max_in_flight: invalid"}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
+EA_WORKFLOW_CAPACITY=1 run_job
+eq "invalid capacity policy prevents claim and queue writes" "0|" "$(writes)|$(drafts)"
 reset; mkissue 1 Lead "" '.edits = {totalCount: 1, nodes: [{__typename: "LabeledEvent", actor: {login: "TOM"}}]}'
 write_config "[implement, github-claim]"
 run_job; eq "implemented run exits ok" "0" "$?"
@@ -465,6 +469,13 @@ if python3 -c 'import sqlite3, sys; assert sys.version_info >= (3, 9)' 2>/dev/nu
 fi
 comparison() { python3 -B "$REPO_ROOT/scripts/workflow_history.py" "$EA_AGENT_DIR/state" compare; }
 
+if [ "$observe" = 1 ]; then
+  reset; write_config "[implement, github-claim]"
+  python3 -B "$REPO_ROOT/scripts/workflow_capacity.py" "$EA_AGENT_DIR/state/workflows.db" start "$$" web web.other 1 1 acme/web other implement-next 0 >/dev/null
+  EA_WORKFLOW_CAPACITY=1 run_job
+  eq "a competing job at capacity skips before queueing or claiming" "0|0|0|" "$?|$(cat "$TMP/items")|$(writes)|$(drafts)"
+fi
+
 echo "== dispatcher"
 reset; write_config "[implement, github-claim]"
 bash "$REPO_ROOT/scripts/jobs-tick.sh" --only web.auto --force --foreground
@@ -510,6 +521,13 @@ eq "stale approval clears draft without rejection or writes" "0||0|0" "$(writes)
 
 reset; write_config "[]"
 run_job; ITEM="$(drafts)"; : > "$REQ_LOG"
+if [ "$observe" = 1 ]; then
+  mv "$EA_AGENT_DIR/state/workflows.db" "$TMP/history"
+  echo invalid > "$EA_AGENT_DIR/state/workflows.db"
+  ( export EA_WORKFLOW_CAPACITY=1; source "$REPO_ROOT/scripts/approval-listener.sh"; handle_line "$(msg busy "approve|$ITEM")" ) >/dev/null 2>&1
+  eq "failed admission leaves approval retryable without a claim" "0|$ITEM" "$(writes)|$(drafts)"
+  mv "$TMP/history" "$EA_AGENT_DIR/state/workflows.db"
+fi
 ( source "$REPO_ROOT/scripts/approval-listener.sh"; handle_line "$(msg m1 "approve|$ITEM")" ) >/dev/null 2>&1
 eq "Approve claims without the github-claim tier" "tom|In Progress" "$(state 1)"
 eq "Approve implements it" "1|" "$(ls "$Q/completed" | grep -c ticket-gh-1)|$(drafts)"
@@ -529,7 +547,9 @@ eq "frontmatter alone never triggers a GitHub claim" "0|Ready" "$(writes)|$(cat 
 echo "== history unavailable"
 reset; write_config "[implement, github-claim]"
 echo invalid > "$EA_AGENT_DIR/state/workflows.db"
-EA_WORKFLOW_HISTORY=1 run_job
+EA_WORKFLOW_CAPACITY=1 run_job
+eq "unavailable capacity store blocks dispatch" "1|0|" "$?|$(writes)|$(drafts)"
+EA_WORKFLOW_CAPACITY=0 EA_WORKFLOW_HISTORY=1 run_job
 eq "unavailable history leaves the verified implementation intact" "0|1" "$?|$(ls "$Q/completed" | grep -c ticket-gh-1-)"
 eq "the missing observation is logged" 1 "$(grep -c 'WARN: could not record workflow pick for' "$EA_AGENT_DIR/state/jobs.log")"
 
