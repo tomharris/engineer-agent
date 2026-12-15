@@ -131,7 +131,7 @@ gr_validate() {
 # gr_graphql <out> <query> [gh -f/-F args...] — rc 0 only for a response with data and no errors.
 gr_graphql() {
   local out="$1" q="$2"; shift 2
-  with_timeout "$GR_GH_TIMEOUT" gh api graphql -f query="$q" "$@" > "$out" 2>"$TMPD/gh.err"
+  with_timeout "$GR_GH_TIMEOUT" gh api graphql -f query="$q" "$@" > "$out" 2>"$TMPD/gh.err" || return 1
   jq -e '(.errors // []) == [] and .data != null' "$out" >/dev/null 2>&1
 }
 gr_graphql_error() { jq -r '[.errors[]?.message] | join("; ")' "$1" 2>/dev/null | head -c 300; }
@@ -157,7 +157,7 @@ _gr_fields() {
     labels(first: 50) { nodes { name } }
     milestone { title }'
   [ "$types" = 1 ] && printf '%s' ' issueType { name }'
-  [ -n "$board" ] && printf '%s' ' projectItems(first: 20) { nodes { isArchived project { number owner { ... on Organization { login } ... on User { login } } } status: fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
+  [ -n "$board" ] && printf '%s' ' projectItems(first: 50) { pageInfo { hasNextPage } nodes { id isArchived project { id number owner { ... on Organization { login } ... on User { login } } } status: fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
   [ "$linked" = 1 ] && printf '%s' ' closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount } linkedBranches(first: 1) { totalCount } xrefs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) { totalCount nodes { ... on CrossReferencedEvent { source { ... on PullRequest { state } } } } }'
   [ "$blockers" = 1 ] && printf '%s' ' blockedBy(first: 50) { totalCount nodes { state closedAt } }'
   [ "$reopen" = 1 ] && printf '%s' " $GR_REOPEN_FIELDS comments(last: 100) { totalCount nodes { createdAt } }"
@@ -515,20 +515,64 @@ gr_select() {
 GR_COMMENT_FIELDS='comments(last: 100) { totalCount nodes { createdAt body author { login }
         userContentEdits(first: 20) { totalCount nodes { editor { login } } } } }'
 
-# gr_issue_fetch <out> <owner/repo> <number> — the issue the queue item and the trust check are
-# both built from (one fetch, so the model reads exactly the text that was checked). Includes the
-# edit history of every field written into the item: body (userContentEdits), title (renames),
-# labels and comments.
+# Fetch rule inputs and the text/edit history together. GraphQL merges overlapping
+# selections (comments and reopen history) into a single response.
 gr_issue_fetch() {
-  local out="$1" repo="$2" num="$3"
-  gr_graphql "$out" "query(\$o: String!, \$r: String!, \$n: Int!) { repository(owner: \$o, name: \$r) { issue(number: \$n) {
-      id number title body url state repository { nameWithOwner } author { login }
-      labels(first: 50) { nodes { name } }
+  local out="$1" repo="$2" num="$3" slug="$4" idx="$5" board decl="" extra=""
+  local -a vars
+  vars=(-f "o=${repo%%/*}" -f "r=${repo#*/}" -F "n=$num")
+  board="$(gr_board "$slug" "$idx")"
+  if [ -n "$board" ]; then
+    decl=', $field: String!'
+    vars+=(-f "field=$(printf '%s' "$board" | cut -f3)")
+  fi
+  if [ "$(gr_job_action "$slug" "$idx")" = address-feedback ]; then
+    extra='feedbackPrs: closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes {
+        number state merged isCrossRepository headRefName createdAt
+        repository { nameWithOwner } headRepository { nameWithOwner } } }
+      refPrs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 50) { nodes { ... on CrossReferencedEvent {
+        source { ... on PullRequest { number state merged isCrossRepository headRefName createdAt
+          repository { nameWithOwner } headRepository { nameWithOwner } } } } } }'
+  fi
+  gr_graphql "$out" "query(\$o: String!, \$r: String!, \$n: Int!$decl) { repository(owner: \$o, name: \$r) { issue(number: \$n) {
+      $(_gr_fields "$slug" "$idx")
       userContentEdits(first: 100) { totalCount nodes { editor { login } } }
       edits: timelineItems(itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT], first: 100) {
         totalCount nodes { __typename ... on RenamedTitleEvent { actor { login } } ... on LabeledEvent { actor { login } } ... on UnlabeledEvent { actor { login } } } }
-      ${GR_COMMENT_FIELDS}
-    } } }" -f "o=${repo%%/*}" -f "r=${repo#*/}" -F "n=$num"
+      $GR_COMMENT_FIELDS
+      $extra
+    } } }" "${vars[@]}"
+}
+
+# Bind approval to the fetched content, trust inputs and feedback target. Board
+# and assignment facts are checked against current predicates independently.
+gr_pick_digest() {
+  jq -ceS --arg trusted "$(_arcl "projects.$2.job.$3.trusted_authors")" '
+    .data.repository.issue | select(.id != null) |
+    {id, title, body, author, labels, comments, edits, userContentEdits,
+     reopens, feedbackPrs, refPrs, trusted:$trusted}' "$1" |
+    shasum -a 256 | cut -d' ' -f1
+}
+
+# Search-only qualifiers cannot all be reproduced from issue fields. Check
+# membership by immutable ID within the same bounded window used by selection.
+gr_query_contains() {
+  local q="$1" id="$2" page=0 after="" file="$TMPD/membership.json"
+  local -a vars
+  while [ "$page" -lt "$GR_MAX_PAGES" ]; do
+    vars=(-f "q=$q" -F "n=$GR_PAGE_SIZE")
+    [ -z "$after" ] || vars+=(-f "after=$after")
+    gr_graphql "$file" 'query($q: String!, $n: Int!, $after: String) {
+      search(query: $q, type: ISSUE, first: $n, after: $after) {
+        pageInfo { hasNextPage endCursor } nodes { ... on Issue { id } }
+      } }' "${vars[@]}" || return 1
+    jq -e '.data.search | (.nodes|type) == "array" and (.pageInfo.hasNextPage|type) == "boolean"' "$file" >/dev/null || return 1
+    jq -e --arg id "$id" 'any(.data.search.nodes[]; .id == $id)' "$file" >/dev/null && return 0
+    jq -e '.data.search.pageInfo.hasNextPage' "$file" >/dev/null || return 5
+    after="$(jq -er '.data.search.pageInfo.endCursor // empty' "$file")" || return 1
+    page=$((page+1))
+  done
+  return 5
 }
 
 # gr_untrusted_reason <issue-json (gr_issue_fetch)> <trusted-logins newline list> — empty when the
@@ -552,29 +596,6 @@ gr_untrusted_reason() {
 # --- address-feedback -----------------------------------------------------------------------------
 # One fetch feeds the queue item, both trust checks and the branch decision, so the model reads
 # exactly the text that was checked and the branch comes from GitHub's PR fields, never issue text.
-
-# gr_issue_feedback_fetch <out> <owner/repo> <number> — gr_issue_fetch's fields plus the close/reopen
-# history, the comments (with edit history) and the PRs that reference the issue as closing, plus
-# every PR that mentions it (refPrs): GitHub ignores closing keywords in a PR whose base is not the
-# default branch, so a base_branch job's PR shows up only as a cross-reference.
-gr_issue_feedback_fetch() {
-  local out="$1" repo="$2" num="$3"
-  gr_graphql "$out" "query(\$o: String!, \$r: String!, \$n: Int!) { repository(owner: \$o, name: \$r) { issue(number: \$n) {
-      id number title body url state repository { nameWithOwner } author { login }
-      labels(first: 50) { nodes { name } }
-      userContentEdits(first: 100) { totalCount nodes { editor { login } } }
-      edits: timelineItems(itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT], first: 100) {
-        totalCount nodes { __typename ... on RenamedTitleEvent { actor { login } } ... on LabeledEvent { actor { login } } ... on UnlabeledEvent { actor { login } } } }
-      ${GR_REOPEN_FIELDS}
-      ${GR_COMMENT_FIELDS}
-      feedbackPrs: closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes {
-        number state merged isCrossRepository headRefName createdAt
-        repository { nameWithOwner } headRepository { nameWithOwner } } }
-      refPrs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 50) { nodes { ... on CrossReferencedEvent {
-        source { ... on PullRequest { number state merged isCrossRepository headRefName createdAt
-          repository { nameWithOwner } headRepository { nameWithOwner } } } } } }
-    } } }" -f "o=${repo%%/*}" -f "r=${repo#*/}" -F "n=$num"
-}
 
 # _GR_FEEDBACK_JQ — defines $r (latest reopen), $w (the close it undid; $r if none is known) and $fb
 # (comments after $w) on the fetched issue. The window starts at the close, not the reopen: GitHub's

@@ -11,9 +11,11 @@
 #   1  GitHub API error. After a failed claim the caller runs `release`; a failed release pushes an
 #      urgent ntfy alert itself, so an issue is never silently left claimed.
 #   2  usage or config error
-#   3  skip: race lost (before or after the claim), issue closed, or release of a claim this run
+#   3  skip: race lost (before or after the claim), or release of a claim this run
 #      does not own. Do NOT release after a lost race: the issue is someone else's now.
 #   4  refused: `github-claim` is not in agent.autonomy.auto_execute and --approved was not given
+#
+#   5  stale pick, discard the draft for fresh selection without releasing anything
 #
 # Not a collector: it writes to GitHub, so it runs only after selection, for one issue, under the
 # `github-claim` tier or after a human Approve. It must never appear in a model run's
@@ -26,6 +28,7 @@ PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"
 . "${PLUGIN_ROOT}/scripts/lib-time.sh"
 . "${PLUGIN_ROOT}/scripts/lib-queue.sh"
+. "${PLUGIN_ROOT}/scripts/lib-ticket-kind.sh"
 
 NOTIFY="${EA_NOTIFY_BIN:-${PLUGIN_ROOT}/scripts/notify.sh}"
 log()  { printf 'gh-claim: %s\n' "$*" >&2; }
@@ -125,6 +128,38 @@ _board_add() {
   jq -r '.data.addProjectV2ItemById.item.id // empty' "$TMPD/add.json"
 }
 
+stale() { log "skip: $KEY needs fresh selection ($*)"; exit 5; }
+
+_recheck() {
+  local node="$1"
+  local fresh="$TMPD/fresh.json" issue="$TMPD/current.json" rc reason digest
+  local snapshot="$EA_AGENT_DIR/state/pr-pipeline/$(basename "${ITEM%.md}")/pick.sha256"
+  gr_query_contains "$(gr_search_query "$SLUG" "$P")" "$node"; rc=$?
+  case "$rc" in
+    0) ;;
+    5) stale "outside rule query" ;;
+    *) log "cannot refresh rule query for $KEY"; exit 1 ;;
+  esac
+  gr_issue_fetch "$fresh" "$REPO" "$NUM" "$SLUG" "$IDX" &&
+    jq -e --arg id "$node" '.data.repository.issue | select(.id == $id and .state and .assignees.totalCount != null)' "$fresh" > "$issue" ||
+    { log "cannot refresh issue facts for $KEY"; exit 1; }
+  [ "$(jq -r '"\(.repository.nameWithOwner)#\(.number)"' "$issue")" = "$KEY" ] || stale "issue moved"
+  if jq -e '.projectItems.pageInfo.hasNextPage or (.assignees.totalCount > (.assignees.nodes | length))' "$issue" >/dev/null; then
+    log "cannot verify truncated board or assignment data for $KEY"; exit 1
+  fi
+  GR_MY_LOGIN="$ME"
+  if ! reason="$(gr_eval "$issue" "$P" "$SLUG" "$IDX")"; then
+    case "$reason" in
+      *unavailable*|"unreadable issue JSON") log "cannot verify $KEY: $reason"; exit 1 ;;
+      *) stale "$reason" ;;
+    esac
+  fi
+  reason="$(_gr_kind_skip "$issue" "$SLUG")" || stale "$reason"
+  [ "$(gr_queue_sid "$issue" "$KEY" "$ACTION")" = "$(fm "$ITEM" source_id)" ] || stale "reopen changed"
+  digest="$(gr_pick_digest "$fresh" "$SLUG" "$IDX")" || { log "cannot fingerprint $KEY"; exit 1; }
+  [ -s "$snapshot" ] && [ "$(cat "$snapshot")" = "$digest" ] || stale "content or trust inputs changed or missing"
+}
+
 do_claim() {
   local st state node assignees mode assign ps row itemid status rc
   if [ "$APPROVED" != 1 ] && ! jobs_autonomy_allows github-claim; then
@@ -132,13 +167,26 @@ do_claim() {
   fi
   st="$(_state)" || exit 1
   IFS="	" read -r state node assignees <<< "$st"
-  [ "$state" = open ] || { log "skip: ${KEY} is ${state:-unreadable}"; exit 3; }
+  [ -n "$node" ] && [ -n "$state" ] || { log "unreadable state for $KEY"; exit 1; }
+  [ "$state" = open ] || stale "issue is $state"
   mode="$(gr_assignee_mode "$P")"
   case "$mode" in
     empty) [ -z "$assignees" ] || { log "race lost: ${KEY} was assigned before the claim"; exit 3; } ;;
     me)    _has_me "$assignees" || { log "race lost: ${KEY} is no longer assigned to me"; exit 3; } ;;
   esac
   assign="$(_arc "$P.claim.assign")"; ps="$(_arc "$P.claim.project_status")"
+
+  if [ -n "$ps" ]; then
+    _board_init || exit 1
+  fi
+  _recheck "$node"
+  # Use the same snapshot for intent and eligibility, including assignee: any.
+  assignees="$(jq -r '[.assignees.nodes[]?.login | ascii_downcase] | join(",")' "$TMPD/current.json")" || exit 1
+  if [ -n "$ps" ]; then
+    row="$(jq -r --arg p "$BOARD_PID" '.projectItems.nodes[] | select(.project.id == $p) | "\(.id)\t\(.status.name // "")"' "$TMPD/current.json")" || exit 1
+    itemid="${row%%	*}"; status="${row#*	}"
+    [ -n "$row" ] || status=""
+  fi
 
   # Intent is recorded BEFORE each write, so a crash between the write and the record cannot leave
   # a claim that release refuses to undo. release re-checks GitHub, so over-recording is harmless.
@@ -150,10 +198,6 @@ do_claim() {
     fm_set "$ITEM" claimed_assign false
   fi
   if [ -n "$ps" ]; then
-    _board_init || exit 1
-    row="$(_board_item "$node")" || exit 1
-    itemid="${row%%	*}"; status="${row#*	}"
-    [ -n "$row" ] || status=""
     fm_set "$ITEM" claim_from_project_status "$status"
     if [ "$(_gr_lower "$status")" != "$(_gr_lower "$ps")" ]; then
       fm_set "$ITEM" claimed_project_status "$ps"
