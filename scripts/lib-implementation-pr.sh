@@ -23,8 +23,8 @@ implementation_start() {
 # Return 1 only for a clean, unchanged checkout with no completion report.
 # All uncertain outcomes retain the claim and worktree (rc 4).
 implementation_verify() {
-  local item="$1" d="${PR_PIPELINE_DIR}/${1%.md}" head branch row mode expected pr issue pulls number status
-  local completed="${AGENT_DIR}/queue/completed/$1" draft="${AGENT_DIR}/queue/drafts/$1"
+  local item="$1" d="${PR_PIPELINE_DIR}/${1%.md}" head branch row mode expected pr issue status
+  local completed="${AGENT_DIR}/queue/completed/$1"
   IMPL_REASON="cannot inspect the worker report or checkout"
   mkdir -p "$d" || return 4
   if [ -e "$completed" ]; then
@@ -53,6 +53,16 @@ implementation_verify() {
   else
     [[ "$branch" = "${IMPL_PREFIX:-engineer-agent}/issue-${IMPL_GH_KEY##*#}-"?* ]] || return 4
   fi
+  if recovery_enabled && [ -e "$d/recovery" ]; then
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$IMPL_REPO" "$IMPL_BASE" "$branch" "$head" "${mode:-new}" "${pr:--}" > "$d/candidate.tmp" &&
+      mv "$d/candidate.tmp" "$d/candidate" || return 4
+  fi
+  implementation_confirm "$item" "$branch" "$head" "${mode:-new}" "${pr:-}"
+}
+
+implementation_confirm() {
+  local item="$1" branch="$2" head="$3" mode="$4" pr="$5" pulls number d="${PR_PIPELINE_DIR}/${1%.md}"
+  local completed="${AGENT_DIR}/queue/completed/$1" draft="${AGENT_DIR}/queue/drafts/$1"
   # One REST snapshot supplies both the pushed SHA and PR identity. Two
   # results suffice to detect ambiguity. A reused PR was linked at selection.
   IMPL_REASON="GitHub PR lookup failed for $IMPL_REPO/$branch"
@@ -86,6 +96,9 @@ implementation_finish() {
   if [ "$rc" = 4 ]; then
     workflow_event "$1" unverified
     log "WARN: cannot verify PR for $1 ($IMPL_REASON); retaining claim and worktree $IMPL_WT"
+    if recovery_enabled && [ -e "$PR_PIPELINE_DIR/${1%.md}/recovery" ]; then
+      recovery_defer "$PR_PIPELINE_DIR/${1%.md}" 0 - claim || return 4
+    fi
     inflight_end "$1"
     printf '%s\n' "$IMPL_WT" > "$PR_PIPELINE_DIR/${1%.md}/needs-reconciliation"
   fi

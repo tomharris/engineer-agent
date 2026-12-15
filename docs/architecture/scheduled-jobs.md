@@ -314,8 +314,11 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   For partial work, mismatches or unavailable evidence, inspect the retained checkout named by
   `state/pr-pipeline/<item>/needs-reconciliation` and compare its HEAD with GitHub before
   resolving the item manually. Further Approve taps are held while that marker exists.
-  This check runs on normal exit and handled interrupts. A hard kill or machine restart
-  still needs separate recovery.
+  This check runs on normal exit and handled interrupts.
+- **[Optional reconciliation](workflow-store.md#github-reconciliation)** checks interrupted
+  attempts and retries transient failures before the job considers a new pick. It requires
+  both `EA_WORKFLOW_CAPACITY=1` and `EA_WORKFLOW_RECONCILE=1`. Without it, a hard kill or
+  machine restart still requires manual recovery.
 
 
 **`after_pr` (`scripts/pr-pipeline.sh`)** — CI wait, confined fix, browser test, mark ready. Things a

@@ -4,6 +4,7 @@
 #
 # Usage:
 #   gh-claim.sh claim   --job <project>.<id> --rule <name> --key <owner/repo#N> --item <queue-file> --run-id <id> [--approved]
+#   gh-claim.sh observe --job <project>.<id> --rule <name> --key <owner/repo#N> --item <queue-file> --run-id <id>
 #   gh-claim.sh release --job <project>.<id> --rule <name> --key <owner/repo#N> --item <queue-file> --run-id <id>
 #
 # Exit codes (same contract as jira-claim.sh):
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1" ;;
   esac
 done
-case "$MODE" in claim|release) ;; *) die "usage: gh-claim.sh claim|release --job --rule --key --item --run-id" ;; esac
+case "$MODE" in claim|observe|release) ;; *) die "usage: gh-claim.sh claim|observe|release --job --rule --key --item --run-id" ;; esac
 [ -n "$JOB" ] && [ -n "$RULE" ] && [ -n "$ITEM" ] && [ -n "$RUN_ID" ] || die "--job, --rule, --item and --run-id are required"
 [[ "$KEY" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]+$ ]] || die "invalid issue key '${KEY}'"
 [[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid run id"
@@ -276,6 +277,21 @@ do_release() {
 }
 
 case "$MODE" in
+  observe)
+    [ "$(fm "$ITEM" claimed_by_run)" = "$RUN_ID" ] && [ "$(fm "$ITEM" claim_lost)" != true ] || exit 3
+    st="$(_state)" || exit 1
+    IFS="	" read -r state node assignees <<< "$st"
+    jq -e '.node_id and (.assignees | type == "array")' "$TMPD/issue.json" >/dev/null || exit 1
+    [ "$state" = open ] || exit 3
+    if [ "$(fm "$ITEM" claimed_assign)" = true ] || [ "$(_arc "$P.claim.assign")" = self ] || [ "$(gr_assignee_mode "$P")" = me ]; then
+      _has_me "$assignees" || exit 3
+    fi
+    [ -z "$(_others "$assignees")" ] || exit 3
+    cps="$(fm "$ITEM" claimed_project_status)"
+    if [ -n "$cps" ]; then
+      _board_init && row="$(_board_item "$node")" || exit 1
+      [ "${row#*	}" = "$cps" ] || exit 3
+    fi ;;
   claim) do_claim ;;
   release) do_release ;;
 esac

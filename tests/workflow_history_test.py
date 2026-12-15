@@ -52,6 +52,16 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual([(r["issue"], r["legacy"]) for r in self.rows()],
                          [("org/a#1", "unknown"), ("org/b#1", "unknown")])
 
+    def test_reports_pending_retry_and_reconciled_outcome(self):
+        self.invoke("pick", "a.md", "org/a#1", "web.auto", "tick")
+        pipeline = self.state / "pr-pipeline/a"
+        pipeline.mkdir(parents=True)
+        for status in ("retry", "held", "closed", "merged"):
+            self.invoke("event", "a.md", status)
+            (pipeline / "result").write_text(status + "\treconciled\n")
+            row, = self.rows()
+            self.assertEqual((row["legacy"], row["observed"]), (status, status))
+
     def test_reports_failure_alongside_legacy_evidence(self):
         self.ledger.write_text("a.md\tweb.auto\tready\torg/a#1\tgithub\n")
         self.invoke("pick", "a.md", "org/a#1", "web.auto", "tick")
