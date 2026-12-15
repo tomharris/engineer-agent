@@ -481,6 +481,8 @@ handle_line() {
   elif [ "$ap_rc" = 1 ]; then
     log "WARN: approve ${item} did not complete; claim rolled back. See log above."
     push_ack urgent "⚠️ Failed: approve ${item} — claim rolled back"
+  elif [ "$ap_rc" = 5 ]; then
+    log "skipped stale approval for ${item}"
   elif [ "$ap_rc" = 3 ]; then
     log "skipped: approve ${item} — someone else claimed the ticket first"
   elif [ ! -e "${AGENT_DIR}/queue/drafts/${item}" ]; then

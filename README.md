@@ -1097,6 +1097,16 @@ one comment was posted since the close it undid, which includes "Reopen with com
   and draft PR referencing the original. Both paths require PR verification before `after_pr`.
 - Use `assignee: any` and `on_fail.unassign: false`; see the commented `gh-feedback` example.
 
+### GitHub autopilot claim checks
+
+Before either GitHub job claims an issue, it reruns the rule query and checks current eligibility,
+including the board status and any blocker or linked PR rules. This also applies when you tap
+Approve. The job uses `shasum -a 256` to compare the issue text, comments, edit history and
+feedback target with the original pick. Changed content, a different reopen, or a missing
+fingerprint (including a draft from before this check) invalidates the pick. The job logs why,
+discards the stale draft and leaves GitHub untouched. A later pick goes through the usual
+approval rules again. A failed GitHub read counts as a job error.
+
 ### GitHub autopilot completion
 
 For GitHub `implement-next` and `address-feedback`, whether unattended or approved by phone,
