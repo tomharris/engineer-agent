@@ -36,6 +36,12 @@ printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$NOTIFY_LOG"\n' > "$TMP/bin/notify
 cat > "$TMP/bin/git" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$GIT_LOG"
+case "$*" in
+  *"config --get remote.origin.url") echo git@github.com:acme/web.git; exit ;;
+  *"rev-parse --git-common-dir") echo "$ST/common"; exit ;;
+  --git-dir=*rev-parse*) if [ -f "$ST/pushed" ]; then printf 'b%.0s' {1..40}; else printf 'a%.0s' {1..40}; fi; exit ;;
+  --git-dir=*symbolic-ref*) cat "$ST/pushed"; exit ;;
+esac
 args=("$@")
 for ((i=0;i<${#args[@]};i++)); do
   case "${args[i]}" in
@@ -44,7 +50,7 @@ for ((i=0;i<${#args[@]};i++)); do
     checkout) [ -n "${GIT_FAIL_CHECKOUT:-}" ] && exit 1; exit 0;;
     worktree)
       if [ "${args[i+1]}" = "add" ]; then
-        for ((j=i+2;j<${#args[@]};j++)); do [ "${args[j]}" = "--detach" ] && { mkdir -p "${args[j+1]}"; break; }; done
+        for ((j=i+2;j<${#args[@]};j++)); do [ "${args[j]}" = "--detach" ] && { mkdir -p "${args[j+1]}" "$ST/common/worktrees/test"; echo "${args[j+1]}/.git" > "$ST/common/worktrees/test/gitdir"; break; }; done
       fi
       exit 0;;
   esac
@@ -58,6 +64,11 @@ printf '%s\n' "$*" >> "$CLAUDE_ARGS"
 printf '%s' "$*" | grep -q "Generate a QA test plan" && exit 0
 item="$(printf '%s' "$*" | sed -nE "s/.*queue item '([^']+)'.*/\1/p")"
 printf '%s\n' "$item" >> "$CLAUDE_LOG"
+if [ "${FAKE_IMPL:-ok}" != fail ]; then
+  row="$EA_AGENT_DIR/state/pr-pipeline/${item%.md}/feedback_branch"
+  if [ -s "$row" ]; then cut -d'|' -f2 "$row"; else echo engineer-agent/issue-1-fix; fi > "$ST/pushed"
+  echo "$EA_PUSH_BASE" > "$ST/base"
+fi
 [ "${FAKE_IMPL:-ok}" = ok ] && cp "$EA_AGENT_DIR/queue/drafts/$item" "$EA_AGENT_DIR/queue/completed/$item"
 exit 0
 EOF

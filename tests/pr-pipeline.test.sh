@@ -334,6 +334,12 @@ secrev_calls() { if [ -f "$ST/secrev.args" ]; then grep -c . "$ST/secrev.args"; 
 SECCMD="command: \"$TMP/bin/security-review\""
 SEC="{ mark_ready: true, ci: { fix_attempts: 0 }, security: { $SECCMD } }"
 
+echo "== implementation evidence"
+reset; write_config '["pr-ready"]'
+printf 'acme/web\t41\tmain\t%s\n' "$(git -C "$TMP/repo" rev-parse "$BR")" > "$PD/verified-pr"
+eq "a replacement PR on the same branch stops" "1" "$(run)"
+eq "replacement PR never readied" 0 "$(readied)"
+
 echo "== happy path"
 reset; write_config '["pr-ready"]'
 eq "exits 0" 0 "$(run)"

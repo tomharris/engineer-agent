@@ -111,6 +111,13 @@ IFS="	" read -r PR PR_URL PR_DRAFT BASE <<< "$pr"
 # The PR's own base, not origin/HEAD: a checkout's origin/HEAD is set at clone time and can name a
 # branch since deleted upstream.
 [[ "$BASE" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || stop "unreadable PR base '${BASE}'"
+# A replacement PR can point at the same commit. Preserve the verified identity
+# across the detached launch and later resumes (whose checked SHA may differ).
+if [ -f "$D/verified-pr" ]; then
+  IFS="	" read -r verified_repo verified_pr verified_base verified_head < "$D/verified-pr"
+  [ "$REPO" = "$verified_repo" ] && [ "$PR" = "$verified_pr" ] && [ "$BASE" = "$verified_base" ] \
+    || stop "PR identity changed after implementation verification"
+fi
 case "$PR_URL" in "https://github.com/${REPO}/pull/${PR}") ;; *) PR_URL="https://github.com/${REPO}/pull/${PR}" ;; esac
 log "PR #${PR} (${BRANCH}) in ${REPO}"
 decide start "pipeline on PR #${PR}" "draft PR opened by an autopilot run" "${REPO}#${PR} ${BRANCH}" "base ${BASE}"
@@ -1080,6 +1087,9 @@ sha="$(pr_head)"
 [ -n "$sha" ] || stop "could not read the PR head"
 # A resume names the head whose pushers it checked; anything else is left for the next sweep.
 if [ -n "$EXPECT_HEAD" ] && [ "$sha" != "$EXPECT_HEAD" ]; then
+  if [ -f "$D/verified-pr" ] && [ ! -s "$D/stopped_head" ]; then
+    stop "the PR head moved before initial verification could start"
+  fi
   log "the PR head is ${sha:0:7}, not the checked ${EXPECT_HEAD:0:7}; leaving it to the next sweep"
   exit 0
 fi

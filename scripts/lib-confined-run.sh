@@ -11,6 +11,8 @@
 # shellcheck source=lib-decision-log.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-decision-log.sh"
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-implementation-pr.sh"
+
 # NO_MEMORY_RULE — appended to every headless prompt below. A queue item is a fact about ONE
 # item; a memory is a belief applied to ALL future runs, so an unattended run must not write
 # one. This is not hypothetical: on 2026-07-24 a failing cron poll wrote a memory asserting
@@ -395,6 +397,11 @@ run_ticket_implementation() {
     teardown_run_worktree "$project_path" "$wt"
     return 1
   fi
+  if [ -n "${IMPL_GH_KEY:-}" ] && ! implementation_start "$item" "$project" "$project_path" "$wt"; then
+    log "ERROR: cannot establish GitHub implementation baseline for $item"
+    teardown_run_worktree "$project_path" "$wt"
+    return 1
+  fi
   prepare_run_worktree "$project" "$wt"
   project_validate_command "$project"
   log "implementing ticket ${item} in isolated worktree ${wt} (project ${project}, base $(wt_base_desc)); build tools: ${build_rules[*]}; validate: ${VALIDATE_CMD:-none}; test: ${TEST_CMD:-none}"
@@ -427,14 +434,17 @@ run_ticket_implementation() {
   # through commands/execute.md: `Skill` is deliberately absent from every confined allowlist in
   # this repo (see CLAUDE.md on `references/`), and commands/execute.md would send a second
   # notify.sh FYI on top of the listener's own outcome ack.
+  local finalize="To finalize the queue item, WRITE the completed record to ${AGENT_DIR}/queue/completed/${item} (status: completed). You do NOT need to delete the drafts/ original — the listener reconciles that afterward; do not spend effort trying to remove it. Operate ONLY inside this working directory (plus writing that one completed/ queue file)."
+  if [ -n "${IMPL_GH_KEY:-}" ]; then
+    finalize="For a new PR include the exact line 'Closes: ${IMPL_GH_KEY}' in its body. The controller handles queue completion after verifying GitHub. Override skill instructions to write or move queue files. Leave the draft untouched and stay on the pushed branch."
+  fi
   local prompt="Execute the approved engineer-agent queue item '${item}' (decision: approve). \
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
 The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs, and open the PR against it with gh pr create --base '${base}'). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. \
 $(validation_prompt) \
 ${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
 Read config from ${EA_CONFIG_FILE}. \
-To finalize the queue item, WRITE the completed record to ${AGENT_DIR}/queue/completed/${item} (status: completed). You do NOT need to delete the drafts/ original — the listener reconciles that afterward; do not spend effort trying to remove it. \
-Operate ONLY inside this working directory (plus writing that one completed/ queue file). \
+${finalize} \
 ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
 
   # Turn-completion push (opt-in: agent.notify.turn_completions). hooks/hooks.json fires
@@ -470,6 +480,12 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
       "$prompt" \
       </dev/null ) >> "$LOG_FILE" 2>&1
 
+  if [ -n "${IMPL_GH_KEY:-}" ]; then
+    local verify_rc=0
+    implementation_finish "$item" || verify_rc=$?
+    [ "$verify_rc" != 4 ] || return 4
+  fi
+
   # Best-effort QA test plan for the branch we just built — a SEPARATE confined run (its own
   # allowlist adds curl + a Jira read verb and drops the build rules; see run_qa_generation).
   # Run it HERE, before teardown, while the worktree is still checked out on the ticket branch
@@ -484,7 +500,7 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
   fi
 
   # The ticket branch, read by bash rather than reported by the model, for pr-pipeline.sh.
-  [ -e "${AGENT_DIR}/queue/completed/${item}" ] && record_ticket_branch "$item" "$wt"
+  [ -z "${IMPL_GH_KEY:-}" ] && [ -e "${AGENT_DIR}/queue/completed/${item}" ] && record_ticket_branch "$item" "$wt"
   local head_now; head_now="$(git -C "$wt" rev-parse --short HEAD 2>/dev/null)"
   if [ -e "${AGENT_DIR}/queue/completed/${item}" ]; then
     dlog_row "$dlog" implement "run completed" "completed/ record written" \
@@ -758,11 +774,24 @@ autopilot_release() {
   return "$rc"
 }
 
-# autopilot_interrupted <item> — a job's TERM/INT path. The watchdog can fire after the run wrote
-# completed/<item> but before it exited: its PR exists, so finish the queue move and start the
-# pipeline instead of releasing the claim. rc 1 when it released.
+# TERM/INT uses the same GitHub evidence gate, even without a worker report.
 autopilot_interrupted() {
-  local item="$1"
+  local item="$1" rc=0
+  if [ -n "${IMPL_GH_KEY:-}" ]; then
+    if [ "${IMPL_ACTIVE:-0}" = 1 ]; then
+      implementation_finish "$item" || rc=$?
+      [ "$rc" != 4 ] || return 4
+    fi
+    if [ -n "${IMPL_VERIFIED:-}" ]; then
+      [ ! -d "$IMPL_WT" ] || teardown_run_worktree "$IMPL_PATH" "$IMPL_WT"
+      reconcile_queue_move "$item"; inflight_end "$item"
+      pr_pipeline_launch "$item" "$IMPL_VERIFIED"
+      return 0
+    fi
+    [ ! -e "$PR_PIPELINE_DIR/${item%.md}/needs-reconciliation" ] || return 4
+    autopilot_release "$item"
+    return 1
+  fi
   if [ -e "${AGENT_DIR}/queue/completed/${item}" ]; then
     log "interrupted after ${item} completed; keeping the claim"
     [ -n "${IMPL_WT:-}" ] && [ -d "$IMPL_WT" ] && record_ticket_branch "$item" "$IMPL_WT"
@@ -866,11 +895,19 @@ _handoff_accept() {
 
 # autopilot_implement <item> <budget> [--approved] — claim, implement, roll back on failure.
 # rc 0 implemented, 3 someone else claimed it first (item moved to rejected/), 1 failed (claim
-# rolled back, draft deleted; see autopilot_release).
+# rolled back, draft deleted; see autopilot_release), 4 held for PR reconciliation.
 autopilot_implement() {
   local item="$1" budget="$2" rc draft="${AGENT_DIR}/queue/drafts/$1" unattended=1 tgt from
   shift 2
   [ "${1:-}" = --approved ] && unattended=0
+  local IMPL_GH_KEY="" IMPL_VERIFIED="" IMPL_ACTIVE=0 IMPL_PATH IMPL_START IMPL_ADMIN IMPL_REPO IMPL_PREFIX IMPL_BASE IMPL_WT=""
+  local row tracker key
+  row="$(autopilot_lookup "$item")" || return 1
+  IFS="	" read -r _ _ key tracker <<< "$row"
+  if [ "$tracker" = github ]; then
+    IMPL_GH_KEY="$key"
+    [ ! -e "$PR_PIPELINE_DIR/${item%.md}/needs-reconciliation" ] || return 4
+  fi
   autopilot_claim "$item" "$@"; rc=$?
   case "$rc" in
     0) ;;
@@ -887,21 +924,28 @@ autopilot_implement() {
   # unattended run (trust gate passed) may move to another project's.
   HANDOFF_PROMPT="" HANDOFF_NONCE=""
   [ "$unattended" = 1 ] && _handoff_offer "$item"
-  run_ticket_implementation "$item" "$budget" "$unattended"
-  if [ -e "$draft" ] && tgt="$(_handoff_accept "$item" "$unattended")"; then
+  run_ticket_implementation "$item" "$budget" "$unattended"; rc=$?
+  [ "$rc" != 4 ] || return 4
+  if [ -z "$IMPL_VERIFIED" ] && [ -e "$draft" ] && tgt="$(_handoff_accept "$item" "$unattended")"; then
     from="$(grep -m1 '^project:' "$draft" | sed 's/^project:[[:space:]]*//; s/["'\'' ]//g')"
     fm_set "$draft" project "${tgt%%|*}"
     mkdir -p "${PR_PIPELINE_DIR}/${item%.md}" && printf '%s\n' "${tgt#*|}" > "${PR_PIPELINE_DIR}/${item%.md}/handoff_job"
     log "autopilot: ${item} belongs to project ${tgt%%|*}, not ${from}; handing off to ${tgt#*|}"
     HANDOFF_PROMPT="" HANDOFF_NONCE=""
-    run_ticket_implementation "$item" "$budget" "$unattended"
+    run_ticket_implementation "$item" "$budget" "$unattended"; rc=$?
+    [ "$rc" != 4 ] || return 4
   fi
   HANDOFF_PROMPT="" HANDOFF_NONCE=""
+  if [ -n "$IMPL_GH_KEY" ] && [ -n "$IMPL_VERIFIED" ]; then
+    pr_pipeline_launch "$item" "$IMPL_VERIFIED"
+    return 0
+  fi
   if [ -e "$draft" ]; then
     log "autopilot: ${item} did not complete; releasing the claim"
     autopilot_release "$item"
     return 1
   fi
+  [ -z "$IMPL_GH_KEY" ] || return 4
   pr_pipeline_launch "$item"
   return 0
 }

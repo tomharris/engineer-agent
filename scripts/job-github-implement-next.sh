@@ -135,6 +135,9 @@ if [ "$ACTION" = address-feedback ]; then
   # The branch the confined run lands on, decided here from GitHub's PR fields. Read by
   # run_ticket_implementation from state, never from the item, which a model may have written.
   mkdir -p "${PR_PIPELINE_DIR}/${ITEM%.md}"
+  if [ "$FB_MODE" = reuse ]; then
+    printf '%s\n' "$FB_REPO" > "${PR_PIPELINE_DIR}/${ITEM%.md}/feedback_repo" || exit 1
+  fi
   printf '%s|%s|%s|%s\n' "$FB_MODE" "$FB_BRANCH" "$FB_PR" "$KEY" > "${PR_PIPELINE_DIR}/${ITEM%.md}/feedback_branch"
 fi
 fm_set "$DRAFT" status drafted
@@ -185,8 +188,7 @@ fi
 record_ticket_text "$ITEM" "$(jq -r "${I}.title // \"\"" "$TMPD/issue.json")" "$TMPD/body"
 
 # --- 5. claim + implement -------------------------------------------------------------------------
-# A watchdog kill must not leave the issue claimed with nobody working on it, nor release one
-# whose run already wrote completed/ (autopilot_interrupted).
+# A watchdog kill checks the same remote PR evidence as a normal exit.
 trap 'autopilot_interrupted "$ITEM"; rm -rf "$TMPD"; exit 1' TERM INT
 autopilot_implement "$ITEM" "$BUDGET"; rc=$?
 trap 'rm -rf "$TMPD"' EXIT; trap - TERM INT
@@ -197,6 +199,9 @@ case "$rc" in
        push_ack normal "✅ Autopilot implemented ${KEY} (rule ${RULE}) — draft PR opened"
      fi
      exit 0 ;;
+  4) err "PR verification unresolved for ${KEY}; claim retained, inspect state/pr-pipeline/${ITEM%.md}/needs-reconciliation"
+     push_ack urgent "PR verification unresolved for ${KEY}. Claim and worktree retained for review."
+     exit 1 ;;
   3) exit 0 ;;
   *) if [ -e "$DRAFT" ]; then   # release failed: see autopilot_release
        err "implementation of ${KEY} did not complete and releasing its claim failed; the claim may still be held"
