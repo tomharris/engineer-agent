@@ -382,7 +382,7 @@ jobs_validate_after_pr() {
   jobs_validate_contract_checks "$1" || return 1
   _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce" "after_pr" || return 1
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
-  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts" "after_pr.browser" || return 1
+  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts heal heal_timeout" "after_pr.browser" || return 1
   _ar_check_keys "$p.security" "command fix_attempts review_last_fix timeout" "after_pr.security" || return 1
   _ar_check_keys "$p.qa" "document server auth unit repl script instructions" "after_pr.qa" || return 1
   _ar_check_keys "$p.qa.server" "setup serve url ready_timeout setup_timeout insecure lock lock_timeout" "after_pr.qa.server" || return 1
@@ -397,7 +397,7 @@ jobs_validate_after_pr() {
     v="$(_arc "$p.$k.lock")"
     [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "after_pr.${k}.lock '${v}' must match [A-Za-z0-9][A-Za-z0-9._-]*"; return 1; }
   done
-  for k in max_runtime ci.timeout browser.ready_timeout browser.setup_timeout browser.lock_timeout qa.server.ready_timeout qa.server.setup_timeout qa.server.lock_timeout qa.unit.timeout qa.repl.timeout qa.script.timeout security.timeout; do
+  for k in max_runtime ci.timeout browser.ready_timeout browser.setup_timeout browser.lock_timeout browser.heal_timeout qa.server.ready_timeout qa.server.setup_timeout qa.server.lock_timeout qa.unit.timeout qa.repl.timeout qa.script.timeout security.timeout; do
     v="$(_arc "$p.$k")"
     [ -z "$v" ] || [ -n "$(jobs_duration_seconds "$v")" ] || { echo "after_pr.${k} '${v}' must look like 30m or 2h"; return 1; }
   done

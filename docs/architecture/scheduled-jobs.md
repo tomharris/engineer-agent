@@ -318,7 +318,8 @@ reader will otherwise "fix" back:
 - **Success is a side effect.** A fix counts only if `ls-remote` shows the branch moved. A browser
   pass needs a final `VERDICT: pass <nonce>` line with the nonce minted for that run, so a page or
   log that prints "VERDICT: pass" cannot pass it. No checks reported after a grace period means
-  stop, not pass.
+  stop, not pass. A `VERDICT: env` (the model blames the environment) can only cost a heal and a
+  retest: it never passes and never gets a fix run, so a model that wrongly claims env gains nothing.
 - **CI first, then the browser,** so the browser tests the head that will be reviewed, including
   any fix commit.
 - **The browser run drives your real Chrome** (`--chrome`, your sign-ins). Its allowlist is Read/Grep,

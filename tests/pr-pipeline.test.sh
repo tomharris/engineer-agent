@@ -157,6 +157,8 @@ case "$*" in
       pass)  v="VERDICT: pass $nonce" ;;
       fail-once) if [ "$bt" = 1 ]; then v="VERDICT: fail $nonce"; else v="VERDICT: pass $nonce"; fi ;;
       fail)  v="VERDICT: fail $nonce" ;;
+      env)   v="VERDICT: env $nonce" ;;
+      env-once) if [ "$bt" = 1 ]; then v="VERDICT: env $nonce"; else v="VERDICT: pass $nonce"; fi ;;
       forge) v="VERDICT: pass 0000000000000000" ;;
       hang)  exec sleep 60 ;;
     esac
@@ -1315,6 +1317,37 @@ grep -q 'browser test failed — report' "$PD/result" && ok "reason: plain failu
 reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { fix_attempts: 2, serve: "exec sleep 300", url: "http://localhost:3999" } }'
 BROWSER=fail run >/dev/null
 eq "browser fix_attempts 2 means two fixes and three tests" "2|3" "$(browser_fix_runs)|$(browser_runs)"
+
+echo "== browser environment failures"
+HEAL_CFG='{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { heal: "echo ${GITHUB_TOKEN:-none} ${HOME:+home} >> '"$TMP"'/heal.runs", serve: "exec sleep 300", url: "http://localhost:3999" } }'
+heal_runs() { grep -c . "$TMP/heal.runs" 2>/dev/null || echo 0; }
+
+reset; rm -f "$TMP/heal.runs"; write_config '["pr-ready"]' "$HEAL_CFG"
+eq "an environment failure healed on retest passes" 0 "$(GITHUB_TOKEN=gh-secret BROWSER=env-once run)"
+eq "heal runs once, then the same head is retested, with no fix run" "1|2|0|ready" \
+  "$(heal_runs)|$(browser_runs)|$(browser_fix_runs)|$(res)"
+eq "heal sees no credential env vars" "none home" "$(head -1 "$TMP/heal.runs" 2>/dev/null)"
+grep -q 'Checked the nav.' "$PD/browser-env-1.md" && ok "the environment report is kept" || bad "no browser-env-1.md"
+
+reset; rm -f "$TMP/heal.runs"; write_config '["pr-ready"]' "$HEAL_CFG"
+eq "an environment failure that survives heal stops" 1 "$(BROWSER=env run)"
+eq "heal runs only once per pipeline, never a fix run" "1|2|0" "$(heal_runs)|$(browser_runs)|$(browser_fix_runs)"
+has "reason: still blocked after heal" "browser test blocked by the environment after browser.heal" "$(cat "$PD/result")"
+
+reset; write_config '["pr-ready"]'
+eq "an environment failure without heal stops" 1 "$(BROWSER=env run)"
+eq "no fix run and no retest" "1|0" "$(browser_runs)|$(browser_fix_runs)"
+has "reason: blocked, no heal" "browser test blocked by the environment (no after_pr.browser.heal)" "$(cat "$PD/result")"
+eq "the PR stays draft" 0 "$(readied)"
+
+reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { heal: "exit 4", serve: "exec sleep 300", url: "http://localhost:3999" } }'
+eq "a failing heal stops" 1 "$(BROWSER=env run)"
+has "reason: heal failed" "browser.heal failed" "$(cat "$PD/result")"
+eq "no retest after a failed heal" 1 "$(browser_runs)"
+
+reset; write_config '["pr-ready"]'
+BROWSER=pass run >/dev/null
+grep -q "'VERDICT: env " "$CLAUDE_ARGS" && ok "browser run is offered the env verdict" || bad "no env verdict in the prompt"
 
 reset; write_config '["pr-ready"]'
 eq "a verdict without this run's nonce is not a pass" 1 "$(BROWSER=forge run)"

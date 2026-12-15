@@ -550,6 +550,8 @@ projects:
     #         setup_timeout: 20m         # default 20m
     #         lock: cloud-agent          # optional machine-wide lock while serving (lock_timeout, default 20m)
     #         fix_attempts: 1            # 0-3 fix runs on a fail verdict; each goes through CI, then a retest
+    #         heal: "docker restart api" # optional; on an env verdict (backing service broken, not the
+    #                                    #   branch) run once, then retest the same head (heal_timeout, default 10m)
     #         instructions: "Log in as the seeded demo user (password in db/seeds.rb)."  # never a secret
     #         chrome_device: ""          # Claude in Chrome deviceId on THIS machine; without it the run
     #                                    #   drives whichever browser was picked last (maybe another host).
