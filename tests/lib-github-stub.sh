@@ -15,6 +15,9 @@
 gh_stub_install() {
   cat > "$1/gh" <<'EOF'
 #!/bin/bash
+capture() {
+  [ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/$1"
+}
 [ "$1" = api ] || exit 1
 shift
 method=GET; path=""; query=""
@@ -40,6 +43,11 @@ node() {  # node <N> — the fixture with live assignees/board/state
 opt_name() { case "$1" in o1) echo Todo ;; o2) echo "In Progress" ;; o3) echo Ready ;; esac; }
 if [ "$path" = user ]; then echo "$me"; exit 0; fi
 case "$path" in
+  repos/acme/web/pulls/9)
+    jq -n --arg br "$(cat "$ST/pushed")" --arg base "$(cat "$ST/base")" '
+      {state:"open",draft:true,number:9,base:{repo:{full_name:"acme/web"},ref:$base},
+       head:{repo:{full_name:"acme/web"},ref:$br,sha:("b"*40)}}'
+    exit ;;
   repos/acme/web/pulls\?*)
     [ ! -f "$ST/pr_outage" ] || exit 1
     jq -n --arg br "$(cat "$ST/pushed")" --arg base "$(cat "$ST/base")" '
@@ -84,6 +92,7 @@ if [ "$path" = graphql ]; then
       jq -n --arg n "$n" '{data: {addProjectV2ItemById: {item: {id: "PI_\($n)"}}}}' ;;
     *"updateProjectV2ItemFieldValue"*)
       n="${F_i#PI_}"; opt_name "${F_o}" > "$ST/$n.status"; echo "STATUS $n $(cat "$ST/$n.status")" >> "$REQ_LOG"
+      if [ "$F_o" = o2 ]; then capture status; else capture rollback; fi
       echo '{"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":{"id":"x"}}}}' ;;
     *"node(id"*)
       node "${F_id#I_}" | jq '{data: {node: {projectItems: (.projectItems | .nodes |= map(.project = {id: .project.id}))}}}' ;;
@@ -103,11 +112,11 @@ case "$method $path" in
   "POST repos/acme/web/issues/"*"/assignees")
     echo "ASSIGN $n ${F_assignees}" >> "$REQ_LOG"
     a="$(cat "$ST/$n.assignees")"; [ -f "$ST/race_on_assign" ] && a="${a:+$a,}other"
-    echo "${a:+$a,}${F_assignees}" > "$ST/$n.assignees"; echo '{}' ;;
+    echo "${a:+$a,}${F_assignees}" > "$ST/$n.assignees"; capture assign; echo '{}' ;;
   "DELETE repos/acme/web/issues/"*"/assignees")
     echo "UNASSIGN $n ${F_assignees}" >> "$REQ_LOG"
     tr ',' '\n' < "$ST/$n.assignees" | grep -vxF "${F_assignees}" | paste -sd, - > "$ST/$n.assignees.tmp"
-    mv "$ST/$n.assignees.tmp" "$ST/$n.assignees"; echo '{}' ;;
+    mv "$ST/$n.assignees.tmp" "$ST/$n.assignees"; capture unassign; echo '{}' ;;
   *) echo '{"message":"Not Found"}'; exit 1 ;;
 esac
 EOF

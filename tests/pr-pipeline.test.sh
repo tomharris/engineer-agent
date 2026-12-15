@@ -31,7 +31,7 @@ ITEM="2025-11-10T10-00-00Z-ticket-gh-7.md"
 BR="tom/gh-7-fix-nav"
 PD="$EA_AGENT_DIR/state/pr-pipeline/${ITEM%.md}"
 
-printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$NOTIFY_LOG"\n' > "$TMP/bin/notify"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$NOTIFY_LOG"\n[ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/notify"\n' > "$TMP/bin/notify"
 # curl: logs "METHOD URL BODY" to $ST/curl.log. Slite POST /notes answers SLITE_CODE (200) with a
 # note; Jira POST .../comment answers 201; everything else (incl. the dev-server probe) 200.
 cat > "$TMP/curl.stub" <<'EOF'
@@ -86,6 +86,8 @@ printf '%s\n' "$*" >> "$ST/calls"
 head() { git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR"; }
 case "$1 $2" in
   "api user") echo "${GH_ME:-tom}" ;;
+  "api repos/acme/web/issues/7") cat "$ST/issue" ;;
+  "api repos/acme/web/pulls/42") cat "$ST/pull" ;;
   "api repos/"*)   # repository activity: $ST/activity.json; GH_API_FAIL=1 fails it
     [ -z "${GH_API_FAIL:-}" ] || exit 1
     cat "$ST/activity.json" 2>/dev/null || echo '[]' ;;
@@ -101,6 +103,7 @@ case "$1 $2" in
       *headRefOid*) head ;;
       *isDraft*)    cat "$ST/isdraft" ;;
       *statusCheckRollup*)
+        [ ! -e "$ST/checks-outage" ] || exit 1
         if [ -n "${LATE_PUSH:-}" ] && [ ! -e "$ST/late-pushed" ]; then   # a push lands after the head was read
           : > "$ST/late-pushed"; w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
           ( cd "$w" && echo late > late.txt && git add late.txt && git commit -qm late && git push -q origin "HEAD:refs/heads/$BR" )
@@ -117,10 +120,14 @@ case "$1 $2" in
           | jq -r "$2" ;;
     esac ;;
   "run view")  echo "log of run $3: expected 1 got 2" ;;
-  "pr ready")  echo false > "$ST/isdraft" ;;
+  "pr ready")
+    echo false > "$ST/isdraft"
+    [ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/ready" ;;
   "pr comment")
     while [ "$1" != --body-file ]; do shift; done
-    cp "$2" "$ST/pr-comment.md"; exit "${GH_COMMENT_RC:-0}" ;;
+    cp "$2" "$ST/pr-comment.md"
+    [ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/comment"
+    exit "${GH_COMMENT_RC:-0}" ;;
 esac
 EOF
 
@@ -335,6 +342,158 @@ sec_fix_runs() { grep -c 'A security review of pull request' "$CLAUDE_ARGS"; }
 secrev_calls() { if [ -f "$ST/secrev.args" ]; then grep -c . "$ST/secrev.args"; else echo 0; fi; }
 SECCMD="command: \"$TMP/bin/security-review\""
 SEC="{ mark_ready: true, ci: { fix_attempts: 0 }, security: { $SECCMD } }"
+
+# sweep [job] — one autopilot tick's resume sweep; relaunched pipelines run in the foreground.
+sweep() { ( PLUGIN_ROOT="$REPO_ROOT"; . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-confined-run.sh"
+            log() { :; }; LOG_FILE=/dev/null EA_PR_PIPELINE_FOREGROUND=1 pr_pipeline_resume_stopped "${1:-web.auto}" ) >/dev/null 2>&1; }
+pipeline_runs() { grep -c '^pr list' "$ST/calls"; }
+# push_commit — PUSHER (default tom, the gh user) pushes to the PR branch; its checks pass. The
+# push lands in the repository activity unless UNLISTED is set.
+push_commit() {
+  local w before after; w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
+  before="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+  ( cd "$w" && echo human >> human.txt && git add human.txt && git commit -qm human && git push -q origin "HEAD:refs/heads/$BR" )
+  after="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+  printf 'pass\tlint\thttps://x\n' > "$ST/checks.${after}"
+  [ -n "${UNLISTED:-}" ] || list_push "$before" "$after" "${PUSHER:-tom}"
+}
+# list_push <before> <after> <login> — a push in the repository activity (newest first).
+list_push() {
+  jq --arg b "$1" --arg a "$2" --arg l "$3" '[{before: $b, after: $a, actor: {login: $l}}] + .' \
+    <(cat "$ST/activity.json" 2>/dev/null || echo '[]') > "$ST/activity.tmp" && mv "$ST/activity.tmp" "$ST/activity.json"
+}
+
+echo "== GitHub reconciliation"
+recovery_fixture() {
+  reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { timeout: 0s, fix_attempts: 0 } }'
+  tip="$(git -C "$TMP/repo" rev-parse "$BR")"
+  printf 'acme/web\t42\tmain\t%s\n' "$tip" > "$PD/verified-pr"
+  printf -- '---\ntype: ticket\nsource_id: "acme/web#7"\nclaimed_by_run: %s\nclaimed_assign: true\n---\n' "${ITEM%.md}" > "$Q/completed/$ITEM"
+  echo '{"state":"open","node_id":"I_7","assignees":[{"login":"tom"}]}' > "$ST/issue"
+  printf '{"number":42,"state":"open","draft":true,"base":{"repo":{"full_name":"acme/web"},"ref":"main"},"head":{"repo":{"full_name":"acme/web"},"ref":"%s","sha":"%s"}}\n' "$BR" "$tip" > "$ST/pull"
+  printf 'pending 0 0 0 %s\n' "$tip" > "$PD/recovery"
+}
+recover_twice() { sweep; sweep; }
+test_recovery() {
+  local -x EA_WORKFLOW_RECONCILE=1 EA_WORKFLOW_CAPACITY=1 EA_NOW=1000
+  local tip phase state n f expected
+  recovery_fixture
+  EA_WORKFLOW_RECONCILE=0 sweep
+  eq "rollback leaves pending work alone" 0 "$(readied)"
+  recover_twice
+  eq "crash before launch recovers exactly once" 'ready|1|1' "$(res)|$(readied)|$(grep -c . "$NOTIFY_LOG")"
+  for phase in running ready publishing; do
+    recovery_fixture
+    echo "$phase 99999999 0 0 $tip" > "$PD/recovery"
+    if [ "$phase" = running ]; then
+      mkdir -p "$PD/lock"; echo 99999999 > "$PD/lock/pid"
+      sweep; EA_NOW=1060 recover_twice
+      eq "dead pipeline resumes before stopped_head" 'ready|1' "$(res)|$(readied)"
+    else
+      jq '.draft=false' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
+      recover_twice
+      eq "crash after $phase observes review without repeating writes" 'ready|0|0' "$(res)|$(readied)|$(grep -c . "$NOTIFY_LOG")"
+    fi
+  done
+  for state in closed merged; do
+    recovery_fixture
+    jq --arg s "$state" '.state="closed" | .merged=($s=="merged")' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
+    recover_twice
+    eq "$state PR ends recovery" "$state|0" "$(res)|$(readied)"
+  done
+  recovery_fixture
+  echo '{"state":"open","node_id":"I_7","assignees":[{"login":"other"}]}' > "$ST/issue"
+  recover_twice
+  eq "lost assignment holds recovery" 'held|0' "$(res)|$(readied)"
+  recovery_fixture
+  printf 'pending\tlint\thttps://x\n' > "$ST/checks.default"
+  run >/dev/null
+  recover_twice
+  eq "CI timeout backs off" 'retry|1' "$(res)|$(pipeline_runs)"
+  EA_NOW=1060 recover_twice
+  eq "one retry at sixty seconds" 'retry|2' "$(res)|$(pipeline_runs)"
+  EA_NOW=1180 recover_twice
+  EA_NOW=1420 recover_twice
+  EA_NOW=2000 recover_twice
+  eq "exhaustion pushes once" 'stopped|4|1' "$(res)|$(pipeline_runs)|$(grep -c . "$NOTIFY_LOG")"
+  recovery_fixture
+  mv "$ST/prlist" "$ST/missing"
+  run >/dev/null
+  mv "$ST/missing" "$ST/prlist"
+  EA_NOW=1060 recover_twice
+  eq "PR API failure recovers on the verified head" "ready|1" "$(res)|$(readied)"
+  recovery_fixture
+  write_config '["pr-ready"]'
+  BROWSER=env run >/dev/null
+  EA_NOW=1060 recover_twice
+  eq "environment retry reruns checks without a code fix" "ready|2|0" "$(res)|$(browser_runs)|$(browser_fix_runs)"
+  recovery_fixture
+  echo "ready 99999999 0 0 $tip" > "$PD/recovery"
+  recover_twice
+  eq "uncertain ready write requires review" "held|0" "$(res)|$(readied)"
+  recovery_fixture
+  mv "$Q/completed/$ITEM" "$Q/drafts/$ITEM"
+  rm "$PD/verified-pr"
+  echo "claim 99999999 0 0 -" > "$PD/recovery"
+  recover_twice
+  eq "partial work retains the draft without replaying writes" "held|0|$ITEM" "$(res)|$(grep -Ec 'pr (create|ready)|-X (DELETE|POST)' "$ST/calls")|$(ls "$Q/drafts")"
+  recovery_fixture
+  echo "retry 0 1 1060 $tip" > "$PD/recovery"
+  PUSHER=mallory push_commit
+  jq --arg sha "$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")" '.head.sha=$sha' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
+  EA_NOW=1060 recover_twice
+  eq "untrusted push invalidates retry and alerts once" 'held|0|1' "$(res)|$(readied)|$(grep -c . "$NOTIFY_LOG")"
+  recovery_fixture
+  echo "retry 0 1 1060 $tip" > "$PD/recovery"
+  push_commit
+  jq --arg sha "$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")" '.head.sha=$sha' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
+  EA_NOW=1060 recover_twice
+  eq "trusted push checks only the new SHA" "ready|$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")" "$(res)|$(cat "$ST/heads")"
+  recovery_fixture
+  write_config '["pr-ready"]' '{ mark_ready: true, ci: { timeout: 0s, fix_attempts: 1 } }'
+  printf 'fail\tlint\thttps://x\n' > "$ST/checks.$tip"
+  printf 'pending\tlint\thttps://x\n' > "$ST/checks.default"
+  run >/dev/null
+  jq --arg sha "$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")" '.head.sha=$sha' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
+  printf 'fail\tlint\thttps://x\n' > "$ST/checks.default"
+  EA_NOW=1060 recover_twice
+  eq "retry after a pushed fix preserves its cap" "stopped|1" "$(res)|$(fix_runs)"
+  recovery_fixture
+  touch "$ST/checks-outage"
+  run >/dev/null
+  rm "$ST/checks-outage"
+  EA_NOW=1060 recover_twice
+  eq "check API outage retries without a fix" 'ready|1|0' "$(res)|$(readied)|$(fix_runs)"
+  recovery_fixture
+  printf '42\thttps://github.com/acme/web/pull/42\tfalse\tmain\n' > "$ST/prlist"
+  run >/dev/null
+  recover_twice
+  eq "already ready at launch suppresses duplicate notification" 'ready|0|0' "$(res)|$(readied)|$(grep -c . "$NOTIFY_LOG")"
+  recovery_fixture
+  write_config '["pr-ready","qa-publish"]' '{ mark_ready: true, qa: { document: false } }'
+  EA_CAPTURE="$TMP" run >/dev/null
+  for phase in comment ready notify; do
+    jq --arg phase "$phase" '.draft=($phase=="comment")' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
+    EA_AGENT_DIR="$TMP/$phase" recover_twice
+    expected=ready
+    [ "$phase" != comment ] || expected=held
+    eq "crash at $phase reconciles the write" "$expected" "$(cut -f1 "$TMP/$phase/state/pr-pipeline/${ITEM%.md}/result" 2>/dev/null)"
+    eq "crash at $phase cannot duplicate publication" "1|1|1" "$(grep -c '^pr comment' "$ST/calls")|$(readied)|$(grep -c . "$NOTIFY_LOG")"
+  done
+  recovery_fixture
+  for n in 1 2 3 4 5 6; do
+    f="old-$n.md"
+    printf '%s\tweb.auto\tready\tacme/web#7\tgithub\n' "$f" >> "$EA_AGENT_DIR/state/autopilot-items.tsv"
+    cp -R "$PD" "$(dirname "$PD")/${f%.md}"
+    cp "$Q/completed/$ITEM" "$Q/completed/$f"
+  done
+  jq '.state="closed"' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
+  sweep
+  eq "one tick observes at most five attempts" 5 "$(grep -c '^api repos/acme/web/pulls/42' "$ST/calls")"
+  sweep
+  eq "next tick visits remaining attempts" 7 "$(grep -c '^api repos/acme/web/pulls/42' "$ST/calls")"
+}
+test_recovery
 
 echo "== implementation evidence"
 reset; write_config '["pr-ready"]'
@@ -1471,25 +1630,6 @@ eq "a detached HEAD is not recorded" "" "$(rec "$TMP/repo")"
 git -C "$TMP/repo" checkout -q main
 
 echo "== resume on new commits"
-# sweep [job] — one autopilot tick's resume sweep; relaunched pipelines run in the foreground.
-sweep() { ( PLUGIN_ROOT="$REPO_ROOT"; . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-confined-run.sh"
-            log() { :; }; LOG_FILE=/dev/null EA_PR_PIPELINE_FOREGROUND=1 pr_pipeline_resume_stopped "${1:-web.auto}" ) >/dev/null 2>&1; }
-# push_commit — PUSHER (default tom, the gh user) pushes to the PR branch; its checks pass. The
-# push lands in the repository activity unless UNLISTED is set.
-push_commit() {
-  local w before after; w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
-  before="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
-  ( cd "$w" && echo "$RANDOM" >> human.txt && git add human.txt && git commit -qm human && git push -q origin "HEAD:refs/heads/$BR" )
-  after="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
-  printf 'pass\tlint\thttps://x\n' > "$ST/checks.${after}"
-  [ -n "${UNLISTED:-}" ] || list_push "$before" "$after" "${PUSHER:-tom}"
-}
-# list_push <before> <after> <login> — a push in the repository activity (newest first).
-list_push() {
-  jq --arg b "$1" --arg a "$2" --arg l "$3" '[{before: $b, after: $a, actor: {login: $l}}] + .' \
-    <(cat "$ST/activity.json" 2>/dev/null || echo '[]') > "$ST/activity.tmp" && mv "$ST/activity.tmp" "$ST/activity.json"
-}
-pipeline_runs() { grep -c '^pr list' "$ST/calls"; }
 stopped_on_ci() {
   reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 } }'
   printf 'fail\ttest\thttps://x\n' > "$ST/checks.default"
@@ -1565,7 +1705,8 @@ n="$(pipeline_runs)"; push_commit; sweep
 eq "a stop that a later run got past is not resumed" "ready|$n" "$(res)|$(pipeline_runs)"
 
 stopped_on_ci; push_commit
-mkdir "$PD/lock"; sleep 300 & echo $! > "$PD/lock/pid"; n="$(pipeline_runs)"
+mkdir -p "$PD/lock"; sleep 300 & echo $! > "$PD/lock/pid"; n="$(pipeline_runs)"
+    sweep; EA_NOW=1060 recover_twice
 sweep
 eq "a pipeline still running is not launched twice" "$n" "$(pipeline_runs)"
 kill "$(cat "$PD/lock/pid")" 2>/dev/null; rm -rf "$PD/lock"

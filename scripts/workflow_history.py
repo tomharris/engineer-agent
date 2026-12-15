@@ -16,12 +16,13 @@ EVENTS = {
     "queued", "awaiting_approval", "approved", "reject_intent", "rejected",
     "claim_intent", "claimed", "release_intent", "released", "implementation_intent",
     "verified_pr", "pipeline_intent", "pipeline_started", "ready_intent", "passed", "ready",
+    "merged", "closed", "retry",
 }
 FAILURES = {
     "claim_skipped": "eligibility", "claim_failed": "claim", "release_failed": "release",
     "implementation_failed": "implementation", "interrupted": "interruption",
     "unverified": "pr_evidence", "stopped": "pipeline", "refused": "configuration",
-    "head_moved": "stale_head", "reject_failed": "approval",
+    "held": "reconciliation", "head_moved": "stale_head", "reject_failed": "approval",
 }
 
 
@@ -57,7 +58,7 @@ def legacy(state, item):
     if result.is_file():
         with result.open() as stream:
             status = stream.readline().split("\t")[0].strip()
-        if status in {"passed", "ready", "stopped", "refused"}:
+        if status in {"passed", "ready", "stopped", "refused", "retry", "held", "closed", "merged"}:
             return status
     return locations[0] if len(locations) == 1 else "unknown"
 

@@ -83,6 +83,39 @@ a writable `state/workflows.db` and fails closed if admission fails.
   before restarting dispatch. To disable, drain workers and unset the flag in both
   services. Keep the database for history and rollback.
 
+## GitHub reconciliation
+
+Enable `EA_WORKFLOW_CAPACITY=1` and `EA_WORKFLOW_RECONCILE=1` in the scheduler and
+approval listener, then restart both. History is optional. Only new GitHub autopilot
+attempts get a controller checkpoint in `state/pr-pipeline/<item>/recovery`. Older
+items keep their existing watch for new commits.
+
+Each scheduled implement-next or address-feedback run rotates through up to five
+unfinished attempts before new-pick limits or selection. Pausing the job suspends
+recovery. Normal hours, days and cadence apply. A forced run bypasses hours and
+cadence and still honors pause. Running pipelines continue independently.
+
+The sweep skips live owners. It checks the original claim, assignment, claimed board
+status, PR identity, branch and remote tip before relaunch. A clean worker checkout
+can leave a candidate for another verification read. Recovery never repeats the
+implementation, creates a PR or releases a claim. A changed head requires the existing
+push provenance check and a fresh run of the checks. Closed, merged and already
+ready PRs end the watch.
+
+API failures, CI timeouts, browser environment failures and interrupted checks get
+up to three retries, due after 60, 120 and 240 seconds at the earliest. Each stage's
+configured fix limit applies across retries. A normal code failure still waits for
+a new push. Inspect `result` for the outcome and `recovery` for the phase, owner PID,
+retry count, earliest retry epoch and trusted SHA. A reused PID can delay recovery.
+
+A `held` result needs manual review. Inspect the draft, retained worktree and GitHub
+before resolving it. Uncertain QA publication and ready writes are never replayed
+automatically on the same head. A crash can leave a notification or announcement
+unsent. Check GitHub before sending one manually.
+
+To roll back, drain workers, unset `EA_WORKFLOW_RECONCILE` in both services and restart
+them. Checkpoints remain on disk. Review pending retries and partial claims manually.
+
 ## Try it locally
 
 Use a private directory on a local filesystem with SQLite locking. Run from the repository root.

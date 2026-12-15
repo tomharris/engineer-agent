@@ -13,6 +13,7 @@
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-implementation-pr.sh"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-workflow-capacity.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib-workflow-reconcile.sh"
 
 # NO_MEMORY_RULE — appended to every headless prompt below. A queue item is a fact about ONE
 # item; a memory is a belief applied to ALL future runs, so an unattended run must not write
@@ -941,6 +942,9 @@ _autopilot_run() {
     IMPL_GH_KEY="$key"
     [ ! -e "$PR_PIPELINE_DIR/${item%.md}/needs-reconciliation" ] || return 4
   fi
+  if [ "$tracker" = github ] && recovery_enabled; then
+    recovery_begin "$PR_PIPELINE_DIR/${item%.md}" || return 4
+  fi
   workflow_event "$item" claim_intent
   autopilot_claim "$item" "$@"; rc=$?
   case "$rc" in
@@ -1015,7 +1019,15 @@ pr_pipeline_launch() {
   command -v jobs_enumerate >/dev/null 2>&1 || . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"
   jobs_cfg_load
   IFS='|' read -r slug idx _ <<< "$(jobs_enumerate | awk -F'|' -v k="$job" '($1 "." $3) == k { print; exit }')"
-  [ -n "${slug:-}" ] && [ -n "$(_ar_children "projects.${slug}.job.${idx}.after_pr")" ] || return 0
+  if [ -z "${slug:-}" ] || [ -z "$(_ar_children "projects.${slug}.job.${idx}.after_pr")" ]; then
+    if recovery_enabled && [ -s "$PR_PIPELINE_DIR/${1%.md}/recovery" ]; then
+      recovery_write "$PR_PIPELINE_DIR/${1%.md}" done 0 0 0 -
+    fi
+    return 0
+  fi
+  if recovery_enabled && [ -s "$PR_PIPELINE_DIR/${1%.md}/recovery" ] && [ -z "${RECOVERY_SWEEP:-}" ]; then
+    recovery_write "$PR_PIPELINE_DIR/${1%.md}" pending 0 0 0 "${2:--}" || return 1
+  fi
   workflow_event "$1" pipeline_intent "${2:-}"
   log "autopilot: starting pr-pipeline for ${1}"
   if [ "${EA_PR_PIPELINE_FOREGROUND:-0}" = 1 ]; then
@@ -1065,8 +1077,12 @@ pr_pipeline_resume_stopped() {
   [ -d "$path" ] || return 0
   repo="$(git -C "$path" config --get remote.origin.url 2>/dev/null | sed -E 's#^(git@[^:]+:|https?://[^/]+/|ssh://[^/]+/)##; s#\.git$##' | tr '[:upper:]' '[:lower:]')"
   [[ "$repo" =~ ^[a-z0-9._-]+/[a-z0-9._-]+$ ]] || return 0
+  if recovery_enabled && [ "$(_jcfg "projects.$slug.job.$idx.integration")" = github-issues ]; then
+    recovery_sweep "$job" "$path" "$repo"
+  fi
   awk -F'\t' '{print $1}' "$AUTOPILOT_LEDGER" | sort -u | while IFS= read -r item; do
     d="${PR_PIPELINE_DIR}/${item%.md}"
+    if recovery_enabled && [ -e "$d/recovery" ]; then continue; fi
     [ -s "$d/stopped_head" ] && [ -s "$d/trusted_from" ] || continue
     [ "$(autopilot_pipeline_job "$item")" = "$job" ] || continue
     br="$(head -1 "$d/branch" 2>/dev/null)"

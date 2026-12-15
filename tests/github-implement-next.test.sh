@@ -37,6 +37,7 @@ printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$NOTIFY_LOG"\n' > "$TMP/bin/notify
 cat > "$TMP/bin/git" <<'EOF'
 #!/bin/bash
 case "$*" in
+  *"ls-remote origin refs/heads/engineer-agent/issue-1-fix") printf '%s\trefs/heads/engineer-agent/issue-1-fix\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; exit ;;
   *"config --get remote.origin.url") echo git@github.com:acme/web.git; exit ;;
   *"rev-parse --git-common-dir") echo "$ST/common"; exit ;;
   --git-dir=*rev-parse*) if [ -f "$ST/pushed" ]; then printf 'b%.0s' {1..40}; else printf 'a%.0s' {1..40}; fi; exit ;;
@@ -67,8 +68,10 @@ if [ "${FAKE_IMPL:-ok}" != fail ]; then
   row="$EA_AGENT_DIR/state/pr-pipeline/${item%.md}/feedback_branch"
   if [ -s "$row" ]; then cut -d'|' -f2 "$row"; else echo engineer-agent/issue-1-fix; fi > "$ST/pushed"
   echo "$EA_PUSH_BASE" > "$ST/base"
+  [ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/pushed"
 fi
 [ "${FAKE_IMPL:-ok}" = ok ] && cp "$EA_AGENT_DIR/queue/drafts/$item" "$EA_AGENT_DIR/queue/completed/$item"
+[ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/report"
 exit 0
 EOF
 chmod +x "$TMP/bin/claude"
@@ -122,6 +125,34 @@ valid()   { ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-job
               rows="$(jobs_enumerate)"; jobs_validate "$(printf '%s\n' "$rows" | head -1)" "$rows" ); }
 # verdicts — "<sid> <verdict>" per fetched issue, from a read-only preview.
 verdicts() { bash "$REPO_ROOT/scripts/jobs-ctl.sh" preview web.auto 2>&1 | sed -nE 's/^  ([a-z]+\/[a-z]+#[0-9]+)  (.*)$/\1 \2/p'; }
+
+# Restore the controller files captured at each external write, keeping the remote
+# effects. The original job process has exited by the time recovery starts.
+test_write_recovery() {
+  local -x EA_WORKFLOW_RECONCILE=1 EA_WORKFLOW_CAPACITY=1
+  local tick mode boundary boundaries expected saved="$TMP/boundaries"
+  for mode in ok fail; do
+    reset; write_config "[implement, github-claim]"
+    mkdir -p "$saved/$mode"
+    EA_CAPTURE="$saved/$mode" FAKE_IMPL="$mode" run_job
+    : > "$ST/search"
+    if [ "$mode" = ok ]; then
+      boundaries="assign status pushed report"
+      expected="2|tom|In Progress|1"
+    else
+      boundaries="unassign rollback"
+      expected="4||Ready|1"
+    fi
+    for boundary in $boundaries; do
+      for tick in 1 2; do
+        EA_AGENT_DIR="$saved/$mode/$boundary" run_job
+      done
+      eq "crash at $boundary preserves the remote writes and worker count" "$expected" "$(writes)|$(state 1)|$(grep -c . "$CLAUDE_LOG")"
+      eq "crash at $boundary holds incomplete work" held "$(cut -f1 "$saved/$mode/$boundary/state/pr-pipeline/"*/result 2>/dev/null)"
+    done
+  done
+}
+test_write_recovery
 
 echo "== validation"
 write_config "[]"
@@ -416,12 +447,20 @@ case "$(cat "$TMP/pipeline.log")" in "--item "*-ticket-gh-1-*.md" --expect-head 
 : > "$TMP/pipeline.log"; reset; write_config "[implement, github-claim]"
 awk '{print} /^        guards: /{print "        after_pr: { mark_ready: true }"}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
 touch "$ST/pr_outage"
-run_job; eq "unavailable PR evidence is an error" 1 "$?"
+EA_WORKFLOW_CAPACITY=1 EA_WORKFLOW_RECONCILE=1 run_job; eq "unavailable PR evidence is an error" 1 "$?"
 eq "unverified worker report retains claim" "tom|In Progress" "$(state 1)"
 eq "unverified item stays in drafts" "1|0" "$(ls "$Q/drafts" | wc -l | tr -d ' ')|$(ls "$Q/completed" | wc -l | tr -d ' ')"
 eq "no pipeline for unresolved PR" "" "$(cat "$TMP/pipeline.log")"
 held="$(cat "$EA_AGENT_DIR/state/pr-pipeline/$(drafts | sed 's/\.md$//')/needs-reconciliation")"
 [ -d "$held" ] && ok "checkout retained for review" || bad "missing retained checkout"
+original="$(drafts)"; before="$(writes)"
+rm "$ST/pr_outage"; : > "$ST/search"
+for tick in 1 2; do
+  EA_NOW=1762840800 EA_WORKFLOW_CAPACITY=1 EA_WORKFLOW_RECONCILE=1 run_job
+done
+eq "verification outage recovers the original PR once" "--item $original --expect-head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "$(cat "$TMP/pipeline.log")"
+eq "recovery keeps the original claim and implementation" "$before|tom|In Progress|1" "$(writes)|$(state 1)|$(grep -c . "$CLAUDE_LOG")"
+eq "recovery completes the original draft" "$original|" "$(ls "$Q/completed")|$(drafts)"
 reset; write_config "[implement, github-claim]"
 FAKE_IMPL=missing_report run_job
 eq "verified PR recovers without worker completion" "1" "$(ls "$Q/completed" | grep -c ticket-gh-1)"
