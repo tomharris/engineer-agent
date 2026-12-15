@@ -22,8 +22,9 @@ text can influence code *inside* the sandbox but never the *shape* of it:
    reported a reassuring `base main`, giving the diff a base nobody could reproduce. The
    worktree is torn down (`teardown_run_worktree`: rm + `worktree prune`, never `git worktree remove`,
    which reads the run-writable `<wt>/.git` and refuses once a run rewrote it, leaking a worktree that
-   holds its branch for good) when the run ends, pass or fail; the
-   branch and any pushed commits / draft PR persist. Because that cwd cannot reach outside
+   holds its branch for good) when the run ends. GitHub autopilot keeps unresolved worktrees
+   for reconciliation and writes completion in the controller after [remote PR verification](scheduled-jobs.md).
+   Other ticket runs keep the original handshake. Because that cwd cannot reach outside
    itself, the confined run *writes* `queue/completed/<item>` but cannot delete the
    `queue/drafts/<item>` original — so the listener **reconciles the move in plain bash after
    the run** (removes the stale `drafts/` copy when the `completed/` copy exists). The

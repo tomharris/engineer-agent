@@ -284,6 +284,23 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
 - **The ledger names the tracker.** `autopilot-items.tsv` gained a fifth column (`jira` |
   `github`; absent ⇒ `jira` for older rows) and `_autopilot_claim_cmd` picks the claim script from
   it, never from the item.
+- **GitHub completion requires remote evidence.** For scheduled and approved GitHub picks,
+  `lib-implementation-pr.sh` captures the checkout's starting SHA and registered worktree
+  metadata before the worker starts. On exit or TERM it checks for a clean checkout, a
+  changed HEAD and the expected issue branch. A bounded GitHub read must show one open PR
+  with that head SHA, repository, branch and base. A new PR needs a full
+  `Closes: owner/repo#number` line. Reuse requires the exact repository, PR number and
+  branch selected for the feedback cycle.
+- **The controller writes completion.** It archives any worker completion as
+  `worker-report.md`, builds the completed item from the draft, records
+  `state/pr-pipeline/<item>/verified-pr` (repository, PR number, base and SHA) and passes
+  the SHA to the initial pipeline. The pipeline checks PR identity again before proceeding.
+- **Unresolved work stays claimed.** A clean unchanged run without a report can roll back.
+  For partial work, mismatches or unavailable evidence, inspect the retained checkout named by
+  `state/pr-pipeline/<item>/needs-reconciliation` and compare its HEAD with GitHub before
+  resolving the item manually. Further Approve taps are held while that marker exists.
+  This check runs on normal exit and handled interrupts. A hard kill or machine restart
+  still needs separate recovery.
 
 
 **`after_pr` (`scripts/pr-pipeline.sh`)** — CI wait, confined fix, browser test, mark ready. Things a

@@ -40,6 +40,13 @@ node() {  # node <N> — the fixture with live assignees/board/state
 opt_name() { case "$1" in o1) echo Todo ;; o2) echo "In Progress" ;; o3) echo Ready ;; esac; }
 if [ "$path" = user ]; then echo "$me"; exit 0; fi
 case "$path" in
+  repos/acme/web/pulls\?*)
+    [ ! -f "$ST/pr_outage" ] || exit 1
+    jq -n --arg br "$(cat "$ST/pushed")" --arg base "$(cat "$ST/base")" '
+      [{state:"open", number:9, body:"Closes: acme/web#1",
+        base:{repo:{full_name:"acme/web"},ref:$base},
+        head:{repo:{full_name:"acme/web"},ref:$br,sha:("b"*40)}}]'
+    exit ;;
   repos/acme/web/activity\?*)   # $ST/activity: the branch's activity JSON; absent = API error
     printf '%s\n' "$path" >> "$ST/activity_reqs"
     [ -f "$ST/activity" ] && { cat "$ST/activity"; exit 0; }; exit 1 ;;

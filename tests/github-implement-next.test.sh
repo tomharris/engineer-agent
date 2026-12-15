@@ -36,6 +36,12 @@ gh_stub_install "$TMP/bin"
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$NOTIFY_LOG"\n' > "$TMP/bin/notify"; chmod +x "$TMP/bin/notify"
 cat > "$TMP/bin/git" <<'EOF'
 #!/bin/bash
+case "$*" in
+  *"config --get remote.origin.url") echo git@github.com:acme/web.git; exit ;;
+  *"rev-parse --git-common-dir") echo "$ST/common"; exit ;;
+  --git-dir=*rev-parse*) if [ -f "$ST/pushed" ]; then printf 'b%.0s' {1..40}; else printf 'a%.0s' {1..40}; fi; exit ;;
+  --git-dir=*symbolic-ref*) cat "$ST/pushed"; exit ;;
+esac
 args=("$@")
 for ((i=0;i<${#args[@]};i++)); do
   case "${args[i]}" in
@@ -43,7 +49,7 @@ for ((i=0;i<${#args[@]};i++)); do
     rev-parse) echo "deadbee"; exit 0;;
     worktree)
       if [ "${args[i+1]}" = "add" ]; then
-        for ((j=i+2;j<${#args[@]};j++)); do [ "${args[j]}" = "--detach" ] && { mkdir -p "${args[j+1]}"; break; }; done
+        for ((j=i+2;j<${#args[@]};j++)); do [ "${args[j]}" = "--detach" ] && { mkdir -p "${args[j+1]}" "$ST/common/worktrees/test"; echo "${args[j+1]}/.git" > "$ST/common/worktrees/test/gitdir"; break; }; done
       fi
       exit 0;;
   esac
@@ -57,6 +63,11 @@ printf '%s\n' "$*" >> "$CLAUDE_ARGS"
 printf '%s' "$*" | grep -q "Generate a QA test plan" && exit 0
 item="$(printf '%s' "$*" | sed -nE "s/.*queue item '([^']+)'.*/\1/p")"
 printf '%s\n' "$item" >> "$CLAUDE_LOG"
+if [ "${FAKE_IMPL:-ok}" != fail ]; then
+  row="$EA_AGENT_DIR/state/pr-pipeline/${item%.md}/feedback_branch"
+  if [ -s "$row" ]; then cut -d'|' -f2 "$row"; else echo engineer-agent/issue-1-fix; fi > "$ST/pushed"
+  echo "$EA_PUSH_BASE" > "$ST/base"
+fi
 [ "${FAKE_IMPL:-ok}" = ok ] && cp "$EA_AGENT_DIR/queue/drafts/$item" "$EA_AGENT_DIR/queue/completed/$item"
 exit 0
 EOF
@@ -389,9 +400,20 @@ eq "no after_pr: no pipeline" "" "$(cat "$TMP/pipeline.log")"
 reset; write_config "[implement, github-claim]"
 awk '{print} /^        guards: /{print "        after_pr: { mark_ready: true }"}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
 run_job
-case "$(cat "$TMP/pipeline.log")" in "--item "*-ticket-gh-1.md) ok "after_pr launches the pipeline for the item" ;; *) bad "pipeline args [$(cat "$TMP/pipeline.log")]" ;; esac
+case "$(cat "$TMP/pipeline.log")" in "--item "*-ticket-gh-1.md" --expect-head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") ok "after_pr launches the pipeline for the item" ;; *) bad "pipeline args [$(cat "$TMP/pipeline.log")]" ;; esac
 : > "$TMP/pipeline.log"; reset; write_config "[implement, github-claim]"
 awk '{print} /^        guards: /{print "        after_pr: { mark_ready: true }"}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
+touch "$ST/pr_outage"
+run_job; eq "unavailable PR evidence is an error" 1 "$?"
+eq "unverified worker report retains claim" "tom|In Progress" "$(state 1)"
+eq "unverified item stays in drafts" "1|0" "$(ls "$Q/drafts" | wc -l | tr -d ' ')|$(ls "$Q/completed" | wc -l | tr -d ' ')"
+eq "no pipeline for unresolved PR" "" "$(cat "$TMP/pipeline.log")"
+held="$(cat "$EA_AGENT_DIR/state/pr-pipeline/$(drafts | sed 's/\.md$//')/needs-reconciliation")"
+[ -d "$held" ] && ok "checkout retained for review" || bad "missing retained checkout"
+reset; write_config "[implement, github-claim]"
+FAKE_IMPL=missing_report run_job
+eq "verified PR recovers without worker completion" "1" "$(ls "$Q/completed" | grep -c ticket-gh-1)"
+: > "$TMP/pipeline.log"; reset; write_config "[implement, github-claim]"
 FAKE_IMPL=fail run_job
 eq "a failed implementation launches no pipeline" "" "$(cat "$TMP/pipeline.log")"
 

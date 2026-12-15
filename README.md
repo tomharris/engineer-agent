@@ -1094,11 +1094,27 @@ one comment was posted since the close it undid, which includes "Reopen with com
 - If the original PR is still open (same repo, not a fork, branch under `agent.branch_prefix`, and
   every push to that branch was yours per the repository activity API) the fix is pushed to its
   branch; otherwise a new `<prefix>/issue-N-<slug>-feedback-<epoch>` branch
-  and draft PR referencing the original. `after_pr` runs either way.
+  and draft PR referencing the original. Both paths require PR verification before `after_pr`.
 - Use `assignee: any` and `on_fail.unassign: false`; see the commented `gh-feedback` example.
 
-**After the PR (`after_pr`, either tracker).** Once an autopilot pick has its draft PR (unattended
-or via Approve), `scripts/pr-pipeline.sh` runs detached:
+### GitHub autopilot completion
+
+For GitHub `implement-next` and `address-feedback`, whether unattended or approved by phone,
+the controller checks GitHub before marking the queue item complete. The worktree must be clean
+with a new HEAD on the expected branch. Exactly one open PR must match the repository, branch,
+base and commit SHA. A new PR needs `Closes: owner/repo#123` on its own line in the body, using
+the actual issue reference. A feedback run reusing a PR must update the selected PR number.
+
+If the run leaves partial work or the controller can't verify the PR, it keeps the claim, draft
+and worktree and blocks further Approve taps. Read `state/pr-pipeline/<item>/needs-reconciliation`
+for the worktree path and check the run log for the reason. Compare the local changes and HEAD
+with the PR on GitHub before resolving the item manually. A clean, unchanged run with no
+completion report can still roll back.
+
+### After the PR (`after_pr`, either tracker)
+
+Once the queue item is complete, `scripts/pr-pipeline.sh` runs detached. For GitHub autopilot,
+it rechecks the PR identity and starts on the verified commit.
 
 1. With `security` and the `security-review` tier, runs your security review adapter
    (`security.command`, see below) on the PR. Every finding the PR **introduced** (any finding on a
@@ -1282,10 +1298,10 @@ By default the listener caps each headless approval at **$2.00**, **$8.00** for 
 
 **Approving a `ticket` from your phone** is special: the approval runs the whole `implement-ticket` coding session (branch → inline iterative implementation → self-review of the diff → draft PR) unattended, so it gets its own confined **sandbox** instead of the read/post one every other type uses. The dispatch is the same shared `execute-item` skill as everywhere else — only the sandbox around it differs:
 
-- The listener creates a throwaway **git worktree** of the target repo and runs the session inside it, so your real checkout is never touched. The worktree is removed when the run finishes; the branch and draft PR persist.
+- The listener runs the session in an isolated **git worktree** so your checkout stays untouched. It removes the worktree when the run finishes unless [GitHub autopilot completion](#github-autopilot-completion) requires manual reconciliation. The branch and draft PR persist.
 - The build/test commands that session may run come from a per-project allowlist, **`projects.<slug>.exec.allowed_commands`** — each becomes a `Bash(<cmd> *)` permission (e.g. `["bin/rails", "bin/rspec", "bin/srb", "bundle"]` for a Rails repo). This is the security boundary for code driven off issue text, so keep it to build/test tools only.
 - A fresh worktree has only tracked files — no `vendor/`, `node_modules/` or generated files — so the project's checks often cannot run in it. **`exec.worktree_setup`** is a shell string the listener runs (plain bash, before the session, `EA_PROJECT_PATH` = your checkout) to provide them, e.g. `cp -Rc "$EA_PROJECT_PATH/vendor" vendor`. **`exec.validate`** is the one check command the session must run green on its final commit to report the work `complete`; otherwise it reports `partial`. When the host has no runtime for the repo, point `validate` at a script that runs the checks in Docker with the worktree mounted (not `docker compose exec` into a running container — that tests your checkout, not the run's). Both also apply to `after_pr` CI fix runs.
-- The worktree's base is the remote's default branch (`git ls-remote --symref origin HEAD`), not your checkout's `origin/HEAD`, and only `origin/<base>` is ever checked out.
+- The worktree uses the job's configured `base_branch` or, by default, the remote's default branch (`git ls-remote --symref origin HEAD`). Only `origin/<base>` is checked out.
 - **Deny-by-default:** a project with no `exec.allowed_commands` has remote ticket approval *refused* — you get a `⚠️ Failed` push telling you to configure it, and you implement the ticket interactively instead. Nothing runs unconfined. (The interactive terminal path never consults this list — you're present to approve.)
 - **QA test plan (best-effort):** after the draft PR ships, and only if the project has a `qa.base_url` configured, the listener runs a *second, separate* confined session that drafts a `qa-test-plan` for the new branch (you get a 🧪 FYI push and review it in the terminal with `/engineer-agent review-queue qa`). It's decoupled — if QA generation fails or `qa` isn't configured, the ticket still reports ✅ Done; a shipped PR is never re-flagged as failed. That session's allowlist adds `curl` (to run the generated scripts) and a Jira read verb but drops the build commands — QA writes no code.
 
@@ -1419,6 +1435,7 @@ scripts/
   gh-claim.sh                  Claim / release a GitHub issue (assignee + Projects board status)
   job-github-implement-next.sh The GitHub implement-next job handler
   lib-confined-run.sh          Confined headless ticket implementation (listener + implement-next)
+  lib-implementation-pr.sh     Verifies GitHub autopilot PRs and writes completed queue items
   pr-pipeline.sh               implement-next after_pr: security review + fix, CI wait + fix, browser
                                test, QA + publish, mark ready, transition, Slack announce
   lib-slite-api.sh             Slite REST (key on curl stdin), shared by poll-slite and pr-pipeline

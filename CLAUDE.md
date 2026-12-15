@@ -49,7 +49,8 @@ docs/architecture/          detailed design rationale (read before changing that
   verbs live behind the gate. New source ⇒ add its read verbs (and read-only preflights) only.
 - **`execute-item` is the single definition of approval** for both `review-queue` and remote
   `execute`. Exceptions: `qa-test-plan` is interactive-only; remote `ticket-investigation` runs the
-  listener's confined read-only investigation. `ticket` is NOT an exception. `vet-feedback` is
+  listener's confined read-only investigation. Tickets use `execute-item` for implementation,
+  with GitHub autopilot completion handled by the controller. `vet-feedback` is
   outside the queue: it pushes and replies only in-session after the user confirms, so it never
   joins the queue, a job, the listener or `lib-poll-allowlist.sh`.
 - **Sandbox shape is decided in bash before `claude` starts** (worktree, allowlist, budget, env).
@@ -71,6 +72,13 @@ docs/architecture/          detailed design rationale (read before changing that
 - **Unattended `implement-next` needs `implement` + claim tier + trusted authorship**, checked from
   one fetch; the confined run gets no tracker access. The listener trusts
   `state/autopilot-items.tsv`, never frontmatter.
+- **The controller owns GitHub autopilot completion.** For unattended and approved
+  `implement-next` and `address-feedback`, use `scripts/lib-implementation-pr.sh` on normal exit
+  and handled interrupts. A worker report alone cannot complete the item. Verify the clean
+  worktree's changed HEAD against one open PR, including repo, branch, base and issue link
+  (or the selected feedback PR number). Persist `verified-pr` and pass the verified SHA to
+  the initial pipeline. On ambiguous results (rc 4), keep the claim, draft and worktree
+  and block retries while `needs-reconciliation` exists.
 - **`cr-qa` (`job-slack-cr-qa.sh`) keeps every external write in bash** behind `slack-react`,
   `slack-post`, `pr-comment`, `jira-comment`, `jira-transition` and `security-review`. QA scripts run only from
   bash, from a nonce-checked run spec; model runs get `--setting-sources user --strict-mcp-config`
