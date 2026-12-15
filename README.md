@@ -850,6 +850,10 @@ crontab -l | grep engineer-agent            # verify
 
 ## Scheduled Jobs
 
+The [SQLite workflow store prototype](docs/architecture/workflow-store.md) is available for
+local development with Python 3.9+ and its standard `sqlite3` module. Scheduled jobs and the
+approval listener continue to use their existing files. No installation or migration is required.
+
 Scheduled jobs give one project's integration its **own** interval. They are the only scheduler:
 `watch` jobs are the only way new work is discovered.
 

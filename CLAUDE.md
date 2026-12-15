@@ -40,6 +40,7 @@ docs/architecture/          detailed design rationale (read before changing that
 | Confined ticket implementation/investigation, read-only poll invariant | `docs/architecture/confined-runs.md` |
 | gh / Slack shim / Jira / Slite / ntfy integration details | `docs/architecture/integrations.md` |
 | Scripted collectors (Phase A/B), Slack relevance, bash/awk gotchas | `docs/architecture/deterministic-polling.md` |
+| SQLite prototype, leases, schema upgrades and rollback | `docs/architecture/workflow-store.md` |
 | Scheduled jobs, `implement-next`, claims, trust checks | `docs/architecture/scheduled-jobs.md` |
 
 ## Core invariants
@@ -129,6 +130,13 @@ docs/architecture/          detailed design rationale (read before changing that
   job run fails; no model fallback). Portable bash/BSD awk only — see the gotchas list in `deterministic-polling.md`.
 - LaunchAgent env changes need `bootout` + `bootstrap`, not `kickstart`.
 - ntfy pushes: push once per condition, never every poll; auto-heals send no push.
+
+## Workflow store prototype
+
+`scripts/workflow_store.py` is opt-in and disconnected from dispatch. Keep agent and network
+calls outside transactions. Stage changes require a live owner, generation and expected stage.
+Keep tracker text out of events. Run `bash tests/workflow-store.test.sh` with Python 3.9+ and
+SQLite support when changing this module.
 
 ## Tests
 
