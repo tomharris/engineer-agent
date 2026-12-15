@@ -344,9 +344,19 @@ eq "replacement PR never readied" 0 "$(readied)"
 
 echo "== happy path"
 reset; write_config '["pr-ready"]'
+if python3 -c 'import sqlite3, sys; assert sys.version_info >= (3, 9)' 2>/dev/null; then
+  history="$REPO_ROOT/scripts/workflow_history.py"
+  python3 -B "$history" "$EA_AGENT_DIR/state" pick "$ITEM" acme/web#7 web.auto tick < "$EA_CONFIG_FILE"
+  export EA_WORKFLOW_HISTORY=1
+fi
 eq "exits 0" 0 "$(run)"
 eq "PR is marked ready" 1 "$(readied)"
 eq "result is ready" ready "$(res)"
+if [ -n "${history:-}" ]; then
+  eq "pipeline records the ready head" "pipeline_started,ready_intent,ready|$(git -C "$TMP/repo" rev-parse "$BR")" \
+    "$(python3 -B "$history" "$EA_AGENT_DIR/state" compare | jq -r '([.history[1:][].event] | join(",")) + "|" + .history[-1].head')"
+  unset EA_WORKFLOW_HISTORY
+fi
 grep -q 'PR #42 is ready for review: https://github.com/acme/web/pull/42' "$NOTIFY_LOG" && ok "pushes the ready PR" || bad "push: $(cat "$NOTIFY_LOG")"
 grep -q -- '--chrome' "$CLAUDE_ARGS" && ok "browser run enables Chrome" || bad "no --chrome"
 grep -q 'http://localhost:3999' "$CLAUDE_ARGS" && ok "browser run is told the served URL" || bad "url missing"

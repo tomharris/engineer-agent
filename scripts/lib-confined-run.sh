@@ -733,6 +733,17 @@ ${NO_MEMORY_RULE} Be concise."
 }
 
 # --- Autopilot (jira / github-issues implement-next) ------------------------------------------
+# Observation failures must never change dispatch or approval decisions.
+workflow_observe() {
+  python3 -B "$PLUGIN_ROOT/scripts/workflow_history.py" "$EA_AGENT_DIR/state" "$@" 2>/dev/null ||
+    log "WARN: could not record workflow $1 for $2" || true
+}
+workflow_event() {
+  [ "${EA_WORKFLOW_HISTORY:-}" = 1 ] || return 0
+  [ -f "$EA_AGENT_DIR/state/workflows.db" ] || return 0
+  workflow_observe event "$@" </dev/null
+}
+
 # state/autopilot-items.tsv: "<item>\t<job key>\t<rule>\t<ticket key>[\t<tracker>]", one row per
 # item a job wrote; tracker is `github` for github-issues jobs, absent (jira) for rows written
 # before it existed. It is the ONLY provenance the listener honors: queue frontmatter can be written
@@ -767,16 +778,19 @@ autopilot_claim()   { _autopilot_claim_cmd claim "$@"; }
 # other failure may leave the claim held: the draft stays as the human's handle on it.
 autopilot_release() {
   local rc
+  workflow_event "$1" release_intent
   _autopilot_claim_cmd release "$1"; rc=$?
   case "$rc" in
-    0|3) rm -f "${AGENT_DIR}/queue/drafts/$1"; log "autopilot: deleted the draft for ${1}"; return 0 ;;
+    0|3) workflow_event "$1" released; rm -f "${AGENT_DIR}/queue/drafts/$1"; log "autopilot: deleted the draft for ${1}"; return 0 ;;
   esac
+  workflow_event "$1" release_failed
   return "$rc"
 }
 
 # TERM/INT uses the same GitHub evidence gate, even without a worker report.
 autopilot_interrupted() {
   local item="$1" rc=0
+  workflow_event "$item" interrupted
   if [ -n "${IMPL_GH_KEY:-}" ]; then
     if [ "${IMPL_ACTIVE:-0}" = 1 ]; then
       implementation_finish "$item" || rc=$?
@@ -909,19 +923,23 @@ autopilot_implement() {
     IMPL_GH_KEY="$key"
     [ ! -e "$PR_PIPELINE_DIR/${item%.md}/needs-reconciliation" ] || return 4
   fi
+  workflow_event "$item" claim_intent
   autopilot_claim "$item" "$@"; rc=$?
   case "$rc" in
-    0) ;;
+    0) workflow_event "$item" claimed ;;
     5) # A terminal rejection would suppress the next eligible pick.
+       workflow_event "$item" claim_skipped
        rm -f "$draft"
        push_ack low "Autopilot skipped ${item}. Eligibility or content changed. The next pick will be evaluated again."
        return 5 ;;
-    3) queue_mark_rejected "$draft" "autopilot: ticket was claimed by someone else first"
+    3) workflow_event "$item" claim_skipped
+       queue_mark_rejected "$draft" "autopilot: ticket was claimed by someone else first"
        mv "$draft" "${AGENT_DIR}/queue/rejected/${item}"
        log "autopilot: ${item} lost the claim race; moved to rejected/"
        push_ack low "ℹ️ Autopilot skipped ${item}: someone else took the ticket first"
        return 3 ;;
-    *) log "autopilot: claim failed for ${item} (exit ${rc}); rolling back"
+    *) workflow_event "$item" claim_failed
+       log "autopilot: claim failed for ${item} (exit ${rc}); rolling back"
        autopilot_release "$item"
        return 1 ;;
   esac
@@ -929,6 +947,7 @@ autopilot_implement() {
   # unattended run (trust gate passed) may move to another project's.
   HANDOFF_PROMPT="" HANDOFF_NONCE=""
   [ "$unattended" = 1 ] && _handoff_offer "$item"
+  workflow_event "$item" implementation_intent
   run_ticket_implementation "$item" "$budget" "$unattended"; rc=$?
   [ "$rc" != 4 ] || return 4
   if [ -z "$IMPL_VERIFIED" ] && [ -e "$draft" ] && tgt="$(_handoff_accept "$item" "$unattended")"; then
@@ -937,6 +956,7 @@ autopilot_implement() {
     mkdir -p "${PR_PIPELINE_DIR}/${item%.md}" && printf '%s\n' "${tgt#*|}" > "${PR_PIPELINE_DIR}/${item%.md}/handoff_job"
     log "autopilot: ${item} belongs to project ${tgt%%|*}, not ${from}; handing off to ${tgt#*|}"
     HANDOFF_PROMPT="" HANDOFF_NONCE=""
+    workflow_event "$item" implementation_intent
     run_ticket_implementation "$item" "$budget" "$unattended"; rc=$?
     [ "$rc" != 4 ] || return 4
   fi
@@ -946,6 +966,7 @@ autopilot_implement() {
     return 0
   fi
   if [ -e "$draft" ]; then
+    workflow_event "$item" implementation_failed
     log "autopilot: ${item} did not complete; releasing the claim"
     autopilot_release "$item"
     return 1
@@ -965,6 +986,7 @@ pr_pipeline_launch() {
   jobs_cfg_load
   IFS='|' read -r slug idx _ <<< "$(jobs_enumerate | awk -F'|' -v k="$job" '($1 "." $3) == k { print; exit }')"
   [ -n "${slug:-}" ] && [ -n "$(_ar_children "projects.${slug}.job.${idx}.after_pr")" ] || return 0
+  workflow_event "$1" pipeline_intent "${2:-}"
   log "autopilot: starting pr-pipeline for ${1}"
   if [ "${EA_PR_PIPELINE_FOREGROUND:-0}" = 1 ]; then
     bash "${EA_PR_PIPELINE_BIN:-${PLUGIN_ROOT}/scripts/pr-pipeline.sh}" --item "$1" ${2:+--expect-head "$2"} </dev/null >>"$LOG_FILE" 2>&1

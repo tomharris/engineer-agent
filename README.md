@@ -850,6 +850,11 @@ crontab -l | grep engineer-agent            # verify
 
 ## Scheduled Jobs
 
+[Optional GitHub workflow history](docs/architecture/workflow-store.md#github-observation-mode)
+links scheduled picks, approvals, feedback cycles and PR outcomes. Set `EA_WORKFLOW_HISTORY=1`
+for the scheduler and listener with Python 3.9+ and SQLite available. Existing installations
+need no changes. The queue and trusted ledger still control dispatch.
+
 Scheduled jobs give one project's integration its **own** interval. They are the only scheduler:
 `watch` jobs are the only way new work is discovered.
 

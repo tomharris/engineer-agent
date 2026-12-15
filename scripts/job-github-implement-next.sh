@@ -118,7 +118,12 @@ grep -qiE '^priority:[[:space:]]*low$' "$TMPD/labels" && prio=low
 URL="$(jq -r "${I}.url // \"\"" "$TMPD/issue.json")"
 case "$URL" in https://*) ;; *) URL="https://github.com/${REPO}/issues/${NUM}" ;; esac
 repick="$(queue_lookup ticket "$SID")"   # before the new item exists
-ITEM="$(queue_filename ticket "$SHORT" "$(queue_ts)")"
+nonce="$(od -An -N12 -tx1 /dev/urandom | tr -d '[:space:]')"
+[[ "$nonce" =~ ^[0-9a-f]{24}$ ]] || { err "cannot allocate queue ID"; exit 1; }
+ITEM="$(queue_filename ticket "${SHORT}-${nonce}" "$(queue_ts)")"
+if [ "${EA_WORKFLOW_HISTORY:-}" = 1 ]; then
+  workflow_observe pick "$ITEM" "$SID" "$JOB" "${EA_JOB_RUN_ID:-}" <<< "$EA_JOBS_CFG"
+fi
 DRAFT="${AGENT_DIR}/queue/drafts/${ITEM}"
 mkdir -p "$(dirname "$DRAFT")" "$PR_PIPELINE_DIR/${ITEM%.md}" &&
   gr_pick_digest "$TMPD/issue.json" "$SLUG" "$IDX" > "$PR_PIPELINE_DIR/${ITEM%.md}/pick.sha256" ||
@@ -159,6 +164,7 @@ if [ "$ACTION" = address-feedback ]; then
 fi
 autopilot_record "$ITEM" "$JOB" "$RULE" "$KEY" github
 job_record_pick "$JOB" "$ITEM"
+workflow_event "$ITEM" queued
 echo 1 > "$ITEMS"
 log "picked ${KEY} (rule ${RULE}) -> drafts/${ITEM}"
 
@@ -175,6 +181,7 @@ else
   fi
 fi
 if [ -n "$gate" ]; then
+  workflow_event "$ITEM" awaiting_approval
   printf '\nUnattended run not allowed: %s.\n' "$gate" >> "$DRAFT"
   "$NOTIFY" --title "Autopilot: ${KEY}" \
     --message "Job ${JOB} (rule ${RULE}) picked ${KEY}. Approve to claim and implement it. (${gate})" \

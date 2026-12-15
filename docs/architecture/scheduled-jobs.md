@@ -288,6 +288,10 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   the *only* assignee; otherwise the claim is lost, and only my own assignment is removed.
 - **A title that only a Form B judgment could classify is skipped**, not implemented: an unattended
   pick never guesses the kind. `add-ticket --implement` is the override.
+- **GitHub picks use a random 96-bit suffix** after the issue number or feedback marker.
+  Callbacks still use the exact ledger filename, including older IDs. Selection still checks
+  the issue or reopen source ID. [Optional history](workflow-store.md#github-observation-mode)
+  records the scheduler receipt ID alongside the queue item.
 - **The ledger names the tracker.** `autopilot-items.tsv` gained a fifth column (`jira` |
   `github`; absent ⇒ `jira` for older rows) and `_autopilot_claim_cmd` picks the claim script from
   it, never from the item.

@@ -192,9 +192,14 @@ eq "a later reopen is a new cycle" "acme/web#1 PICK" "$(verdicts)"
 
 echo "== job: full autonomy, merged PR -> new branch"
 reset; write_config "[implement, github-claim]"
+observe=0
+if python3 -c 'import sqlite3, sys; assert sys.version_info >= (3, 9)' 2>/dev/null; then
+  observe=1
+  export EA_WORKFLOW_HISTORY=1
+fi
 run_job; eq "run exits ok" "0" "$?"
 ITEM="$(done_item)"
-case "$ITEM" in *-ticket-gh-1-feedback.md) ok "completed/ record present" ;; *) bad "completed/ holds [$ITEM]" ;; esac
+case "$ITEM" in *-ticket-gh-1-feedback-*.md) ok "completed/ record present" ;; *) bad "completed/ holds [$ITEM]" ;; esac
 eq "item keyed per reopen" "acme/web#1@reopen-${R1}|${R1}" \
   "$(fm_of "$Q/completed/$ITEM" source_id)|$(fm_of "$Q/completed/$ITEM" feedback_reopen)"
 grep -qF "The button is misaligned on mobile" "$Q/completed/$ITEM" && ok "feedback comment in the item" || bad "feedback comment in the item"
@@ -213,6 +218,13 @@ eq "already mine: still assigned, moved on the board" "tom|In Progress" "$(state
 grep -q "Autopilot addressed feedback on acme/web#1" "$NOTIFY_LOG" && ok "success push" || bad "success push"
 : > "$CLAUDE_LOG"; run_job
 eq "the next run does not pick the same reopen" "0|0" "$(cat "$TMP/items")|$(grep -c . "$CLAUDE_LOG")"
+
+if [ "$observe" = 1 ]; then
+  eq "duplicate tick leaves one verified reopen attempt" "acme/web#1|1762596000|verified_pr" \
+    "$(python3 -B "$REPO_ROOT/scripts/workflow_history.py" "$EA_AGENT_DIR/state" compare |
+       jq -r '[.issue,.cycle,.observed] | join("|")')"
+  unset EA_WORKFLOW_HISTORY
+fi
 
 echo "== job: comments from before the close"
 reset; fb_issue 1 '.comments.nodes[0] |= (.author.login = "lead" | .body = "Jobs2Build only")'; write_config "[implement, github-claim]"
