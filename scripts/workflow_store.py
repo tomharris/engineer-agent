@@ -74,6 +74,22 @@ MIGRATIONS = (
         )""",
         "CREATE INDEX item_history ON observations(item, id)",
     ),
+    (
+        """CREATE TABLE reservations (
+            token INTEGER PRIMARY KEY AUTOINCREMENT,
+            pid INTEGER NOT NULL,
+            feedback INTEGER NOT NULL,
+            project TEXT NOT NULL,
+            job TEXT NOT NULL,
+            project_limit INTEGER NOT NULL,
+            job_limit INTEGER NOT NULL,
+            branch TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'pending',
+            device TEXT
+        )""",
+        "CREATE UNIQUE INDEX branch_owner ON reservations(branch) WHERE state != 'pending'",
+        "CREATE UNIQUE INDEX device_owner ON reservations(device)",
+    ),
 )
 
 STAGES = {

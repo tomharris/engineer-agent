@@ -288,6 +288,10 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   the *only* assignee; otherwise the claim is lost, and only my own assignment is removed.
 - **A title that only a Form B judgment could classify is skipped**, not implemented: an unattended
   pick never guesses the kind. `add-ticket --implement` is the override.
+- **[Optional capacity reservations](workflow-store.md#github-capacity-reservations)**
+  replace the in-flight count for GitHub autopilot. Set `EA_WORKFLOW_CAPACITY=1` in
+  both services to enforce project and job limits across picks, approvals, handoffs and
+  resumed PR pipelines. The default remains the file-based guard.
 - **GitHub picks use a random 96-bit suffix** after the issue number or feedback marker.
   Callbacks still use the exact ledger filename, including older IDs. Selection still checks
   the issue or reopen source ID. [Optional history](workflow-store.md#github-observation-mode)

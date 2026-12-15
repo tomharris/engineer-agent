@@ -2,7 +2,7 @@
 
 ## Runtime decision
 
-Python remains optional. The prototype and observation mode use Python 3.9+ with the
+Python remains optional. The store, history and capacity modes use Python 3.9+ with the
 standard `sqlite3` module and its backup API. By default jobs and approvals use only
 their existing files.
 
@@ -53,6 +53,36 @@ claims work or supplies authorization. The ledger, trusted ticket snapshot and l
 retain their roles. A busy database or missing interpreter can leave gaps. Check the job
 and listener logs for workflow warnings. Observer failures do not block the existing adapters.
 
+## GitHub capacity reservations
+
+After checking the runtime above, drain existing workers and set `EA_WORKFLOW_CAPACITY=1`
+in both the scheduler and approval listener. Restart both together. This covers all GitHub
+Issues autopilot jobs sharing one local state directory, including approvals, handoffs and
+resumed pipelines. Jira and manual tickets retain their existing guards. Avoid mixed
+dispatch on the same branches. History recording is independent. Capacity mode requires
+a writable `state/workflows.db` and fails closed if admission fails.
+
+- Set `projects.<slug>.max_in_flight` for the project's total compute slots and
+  `guards.max_in_flight` on each job for its share. Both default to one and must be
+  positive integers. The daily pick cap still applies separately.
+- Admission runs after selection and before queue creation or claim. A new pick skips
+  busy capacity. Eligible feedback and approvals wait up to 30 seconds. Pending
+  feedback gets priority over new work competing for the remaining slots. Active runs
+  keep their reservations. Retry a deferred approval from its draft.
+- SQLite serializes admission and handoff. A handoff must secure the target before
+  changing project. Branch ownership spans projects using the same origin. Branches
+  under the same `<prefix>/issue-<number>-` share ownership because the worker chooses
+  the suffix. Other branch names match exactly.
+- A pipeline holds the branch during CI polling and reacquires compute before fixes
+  or verification. The pipeline watchdog bounds waits. Pinned browser devices are
+  exclusive across projects. Unpinned sessions exclude all other browser sessions.
+  The existing server locks apply independently.
+- Schema v4 tracks local worker PIDs and unique reservation numbers. Each operation
+  reclaims dead workers. A stale number cannot change a replacement reservation.
+  A hung or reused PID can delay reclamation. Stop and reconcile affected workers
+  before restarting dispatch. To disable, drain workers and unset the flag in both
+  services. Keep the database for history and rollback.
+
 ## Try it locally
 
 Use a private directory on a local filesystem with SQLite locking. Run from the repository root.
@@ -92,8 +122,8 @@ PY
 - Events carry an attempt ID, stage, full Git object ID when known, timestamp and generation.
   Keep ticket text, prompts and logs outside this database. The caller computes the SHA-256
   fingerprint of the effective policy. A verified PR transition requires the full commit ID.
-- Keep remote reads, writes and model runs outside transactions. This prototype does not
-  dispatch jobs, reserve project capacity, or reconcile remote effects after interruption.
+- Keep remote reads, writes and model runs outside transactions. The shell adapters
+  dispatch jobs. Reservations alone cannot reconcile remote effects after interruption.
 
 ## Upgrade and rollback
 

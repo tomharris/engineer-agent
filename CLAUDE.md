@@ -143,6 +143,10 @@ network calls outside transactions. Stage changes require a live owner, generati
 Keep tracker text out of events. Run `bash tests/workflow-store.test.sh` with Python 3.9+ and
 SQLite support when changing this module.
 
+`EA_WORKFLOW_CAPACITY=1` enables GitHub autopilot reservations independently of history.
+Keep the scheduler and listener settings consistent. See [capacity reservations](docs/architecture/workflow-store.md#github-capacity-reservations)
+for project limits, CI waits and rollout.
+
 ## Tests
 
 `bash tests/run-all.sh` runs every suite (no CI). Each suite is self-isolating: `set -uo pipefail`,
