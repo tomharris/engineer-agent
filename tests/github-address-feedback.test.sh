@@ -307,6 +307,18 @@ untrusted_case "untrusted Reopen-with-comment author" "feedback comment by stran
 reset; fb_issue 1 '.comments.totalCount = 300 | .comments.nodes = [{createdAt: "2025-11-06T10:00:00Z", body: "x", author: {login: "lead"}, userContentEdits: {totalCount: 0, nodes: []}}]'
 untrusted_case "comment history truncated between the close and the reopen" "comment history truncated; cannot verify feedback"
 
+echo "== stale feedback"
+reset; write_config "[]"; run_job
+item="$Q/drafts/$(drafts)"
+approve_feedback() {
+  bash "$REPO_ROOT/scripts/gh-claim.sh" claim --approved --job web.fb --rule reopened \
+    --key acme/web#1 --item "$item" --run-id test 2>/dev/null
+}
+fb_issue 1 '.comments.nodes[1].body="edited after pick"'
+approve_feedback; eq "changed feedback requires a fresh pick" "5|0" "$?|$(grep -c . "$REQ_LOG")"
+fb_issue 1 '.reopens.nodes[1].createdAt="2025-11-09T10:00:00Z"'
+approve_feedback; eq "later reopen invalidates approval" "5|0" "$?|$(grep -c . "$REQ_LOG")"
+
 echo "== dispatcher"
 reset; write_config "[implement, github-claim]"
 bash "$REPO_ROOT/scripts/jobs-tick.sh" --only web.fb --force --foreground

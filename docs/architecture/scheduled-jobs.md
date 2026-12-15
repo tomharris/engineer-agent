@@ -277,6 +277,13 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   section from the same fetch. GitHub exposes each comment's edit history, so every editor must be
   trusted, not only the last. `address-feedback` still gates on the comments since the close: those
   are the work itself, so dropping one silently would change the task.
+- **Both claim paths recheck the selected rule.** `gh-claim.sh` repeats the bounded search by
+  node ID for query-only qualifiers, then reads the issue directly with the same `_gr_fields`
+  used by selection. It runs `gr_eval` and the kind check without queue dedup (the draft itself
+  would block the claim). `state/pr-pipeline/<item>/pick.sha256` binds the original content,
+  edit history, trusted authors and feedback PRs to the pick. A stale pick exits 5 before claim
+  intent and drops the draft without a terminal rejection. Read failures exit 1. GitHub has
+  no atomic read-and-assign operation, so the post-write race check still matters.
 - **A GitHub multi-assignee race.** For `assignee: empty`, the post-claim re-read must show me as
   the *only* assignee; otherwise the claim is lost, and only my own assignment is removed.
 - **A title that only a Form B judgment could classify is skipped**, not implemented: an unattended
@@ -556,7 +563,7 @@ shared.
   terminal rule (`references/queue-reconciliation.md`) still holds per reopen cycle: the same reopen
   is never picked twice, a later reopen is a new item. The ledger keeps the plain key, so
   `gh-claim.sh` (which accepts the `@reopen-<digits>` form) and `pr-pipeline.sh` need nothing new.
-- **Text and trust**: one fetch (`gr_issue_feedback_fetch`) supplies the item's `## Feedback` section
+- **Text and trust**: one fetch (`gr_issue_fetch`) supplies the item's `## Feedback` section
   (comments since that close), `ticket.md` for the review guard, and both trust checks. Unattended
   needs the usual issue checks plus `gr_feedback_untrusted_reason`: the reopener and every author and
   editor of a feedback comment trusted. A comment list truncated past the reopen, or a truncated

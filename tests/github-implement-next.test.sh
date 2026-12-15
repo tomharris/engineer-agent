@@ -284,7 +284,14 @@ eq "full autonomy: a re-pick is pushed for Approve" "1" "$(grep -F -- "--item-id
 
 echo "== claim / release"
 reset; write_config "[]"
-ITEM="$Q/drafts/x-ticket-gh-1.md"
+run_job
+ITEM="$Q/drafts/$(drafts)"
+cp "$EA_AGENT_DIR/state/pr-pipeline/$(basename "${ITEM%.md}")/pick.sha256" "$TMP/digest"
+seed_pick() {
+  local dir="$EA_AGENT_DIR/state/pr-pipeline/$(basename "${ITEM%.md}")"
+  mkdir -p "$dir"
+  cp "$TMP/digest" "$dir/pick.sha256"
+}
 printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
 claim() { bash "$CLAIM" "$1" --job web.auto --rule ready --key "acme/web#1" --item "$ITEM" --run-id r1 "${@:2}" 2>/dev/null; }
 claim claim; eq "refused without github-claim or --approved" "4|0" "$?|$(writes)"
@@ -293,32 +300,33 @@ eq "assigned to me and moved on the board" "tom|In Progress" "$(state 1)"
 claim release; eq "release exits 0" "0" "$?"
 eq "release undoes both" "|Ready" "$(state 1)"
 
-reset; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
+reset; seed_pick; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
+write_config "[github-claim]" "{ assignee: empty }"
 GH_STUB_STATUS="" mkissue 1
 claim claim; eq "an issue not on the board is added, then moved" "0|tom|In Progress|1" "$?|$(state 1)|$(grep -c '^ADD 1' "$REQ_LOG")"
 
-reset; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
+reset; seed_pick; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
 echo other > "$ST/1.assignees"
 claim claim; eq "race lost before the claim: skip, no writes" "3|0" "$?|$(writes)"
 
-reset; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
+reset; seed_pick; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
 touch "$ST/race_on_assign"
 claim claim; eq "race lost during the claim exits 3" "3" "$?"
 eq "only my own assignment is undone" "other" "$(cat "$ST/1.assignees")"
 claim release; eq "release refuses after a lost race" "3" "$?"
 
-reset; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
+reset; seed_pick; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
 echo CLOSED > "$ST/1.state"
-claim claim; eq "a closed issue is skipped" "3|0" "$?|$(writes)"
+claim claim; eq "a closed issue is skipped" "5|0" "$?|$(writes)"
 
-reset; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
+reset; seed_pick; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$ITEM"
 claim claim; echo Done > "$ST/1.status"; : > "$REQ_LOG"
 claim release
 eq "release leaves a status someone else changed" "|Done|1" "$(state 1)|$(grep -c '^UNASSIGN' "$REQ_LOG")"
 
-reset; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#2"\n---\n' > "$ITEM"
+reset; seed_pick; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "acme/web#2"\n---\n' > "$ITEM"
 claim claim; eq "key must match the item's source_id" "2|0" "$?|$(writes)"
-reset; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "evil/other#1"\n---\n' > "$ITEM"
+reset; seed_pick; write_config "[github-claim]"; printf -- '---\ntype: ticket\nsource_id: "evil/other#1"\n---\n' > "$ITEM"
 bash "$CLAIM" claim --job web.auto --rule ready --key "evil/other#1" --item "$ITEM" --run-id r1 2>/dev/null
 eq "a repo outside the project is refused" "2|0" "$?|$(writes)"
 
@@ -468,9 +476,38 @@ if [ "$observe" = 1 ]; then
     "$(comparison | jq -r '[.run,.observed] | join("|")')"
 fi
 
+echo "== stale picks"
+reset; write_config "[]" "{ project_statuses: [Ready], labels_none: [hold], no_open_blockers: true, no_linked_pr: true }"
+run_job; ITEM="$Q/drafts/$(drafts)"
+echo Done > "$ST/1.status"
+claim claim --approved; eq "moved board status" "5|0" "$?|$(writes)"
+echo Ready > "$ST/1.status"
+touch "$ST/1.archived"
+claim claim --approved; eq "archived board item" "5|0" "$?|$(writes)"
+rm "$ST/1.archived"
+mkissue 1 lead "" '.blockedBy={totalCount:1,nodes:[{state:"OPEN"}]}'
+claim claim --approved; eq "new blocker" "5|0" "$?|$(writes)"
+mkissue 1 lead "" '.linkedBranches.totalCount=1'
+claim claim --approved; eq "linked branch" "5|0" "$?|$(writes)"
+mkissue 1 lead hold
+claim claim --approved; eq "excluded label" "5|0" "$?|$(writes)"
+mkissue 1 lead "" '.body="new instructions"'
+claim claim --approved; eq "edited body" "5|0" "$?|$(writes)"
+mkissue 1
+echo 2 > "$ST/search"
+claim claim --approved; eq "left query" "5|0" "$?|$(writes)"
+touch "$ST/search_fail"
+claim claim --approved; eq "refresh outage is an error" "1|0" "$?|$(writes)"
+
 echo "== listener Approve"
 export EA_NTFY_SERVER="https://example.invalid" EA_NTFY_TOPIC="t" EA_NTFY_COMMAND_TOPIC="c" EA_NTFY_AUTH_TOKEN=""
 msg() { jq -nc --arg id "$1" --arg m "$2" '{event:"message",id:$id,time:1,message:$m}'; }
+reset; write_config "[]"
+run_job; ITEM="$(drafts)"
+echo Done > "$ST/1.status"
+( source "$REPO_ROOT/scripts/approval-listener.sh"; handle_line "$(msg stale "approve|$ITEM")" ) >/dev/null 2>&1
+eq "stale approval clears draft without rejection or writes" "0||0|0" "$(writes)|$(drafts)|$(ls "$Q/rejected" | wc -l | tr -d ' ')|$(grep -c . "$CLAUDE_LOG")"
+
 reset; write_config "[]"
 run_job; ITEM="$(drafts)"; : > "$REQ_LOG"
 ( source "$REPO_ROOT/scripts/approval-listener.sh"; handle_line "$(msg m1 "approve|$ITEM")" ) >/dev/null 2>&1

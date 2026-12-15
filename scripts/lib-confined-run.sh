@@ -909,7 +909,8 @@ _handoff_accept() {
 
 # autopilot_implement <item> <budget> [--approved] — claim, implement, roll back on failure.
 # rc 0 implemented, 3 someone else claimed it first (item moved to rejected/), 1 failed (claim
-# rolled back, draft deleted; see autopilot_release), 4 held for PR reconciliation.
+# rolled back, draft deleted; see autopilot_release), 4 held for PR reconciliation,
+# 5 stale GitHub pick (discarded before any write).
 autopilot_implement() {
   local item="$1" budget="$2" rc draft="${AGENT_DIR}/queue/drafts/$1" unattended=1 tgt from
   shift 2
@@ -926,6 +927,11 @@ autopilot_implement() {
   autopilot_claim "$item" "$@"; rc=$?
   case "$rc" in
     0) workflow_event "$item" claimed ;;
+    5) # A terminal rejection would suppress the next eligible pick.
+       workflow_event "$item" claim_skipped
+       rm -f "$draft"
+       push_ack low "Autopilot skipped ${item}. Eligibility or content changed. The next pick will be evaluated again."
+       return 5 ;;
     3) workflow_event "$item" claim_skipped
        queue_mark_rejected "$draft" "autopilot: ticket was claimed by someone else first"
        mv "$draft" "${AGENT_DIR}/queue/rejected/${item}"

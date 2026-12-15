@@ -78,11 +78,7 @@ IFS="	" read -r RULE KEY _ <<< "$pick"
 REPO="${KEY%#*}"; NUM="${KEY##*#}"
 
 # --- 3. queue item --------------------------------------------------------------------------------
-if [ "$ACTION" = address-feedback ]; then
-  gr_issue_feedback_fetch "$TMPD/issue.json" "$REPO" "$NUM" || { err "could not read ${KEY}: $(gr_graphql_error "$TMPD/issue.json")"; exit 1; }
-else
-  gr_issue_fetch "$TMPD/issue.json" "$REPO" "$NUM" || { err "could not read ${KEY}: $(gr_graphql_error "$TMPD/issue.json")"; exit 1; }
-fi
+gr_issue_fetch "$TMPD/issue.json" "$REPO" "$NUM" "$SLUG" "$IDX" || { err "could not read ${KEY}: $(gr_graphql_error "$TMPD/issue.json")"; exit 1; }
 I='.data.repository.issue'
 # The key written to the queue is the API's, never one parsed from issue text.
 [ "$(jq -r "\"\(${I}.repository.nameWithOwner // \"\")#\(${I}.number // \"\")\"" "$TMPD/issue.json")" = "$KEY" ] \
@@ -129,7 +125,9 @@ if [ "${EA_WORKFLOW_HISTORY:-}" = 1 ]; then
   workflow_observe pick "$ITEM" "$SID" "$JOB" "${EA_JOB_RUN_ID:-}" <<< "$EA_JOBS_CFG"
 fi
 DRAFT="${AGENT_DIR}/queue/drafts/${ITEM}"
-mkdir -p "$(dirname "$DRAFT")"
+mkdir -p "$(dirname "$DRAFT")" "$PR_PIPELINE_DIR/${ITEM%.md}" &&
+  gr_pick_digest "$TMPD/issue.json" "$SLUG" "$IDX" > "$PR_PIPELINE_DIR/${ITEM%.md}/pick.sha256" ||
+  { err "could not record pick for $KEY"; exit 1; }
 write_ticket_item --path "$DRAFT" --type ticket --source github --source-url "$URL" --source-id "$SID" \
   --title "$(jq -r "${I}.title // \"\"" "$TMPD/issue.json")" --priority "$prio" \
   --created-at "$(iso_now)" --project "$SLUG" --ticket-key "#${NUM}" --state Open \
@@ -209,7 +207,7 @@ case "$rc" in
   4) err "PR verification unresolved for ${KEY}; claim retained, inspect state/pr-pipeline/${ITEM%.md}/needs-reconciliation"
      push_ack urgent "PR verification unresolved for ${KEY}. Claim and worktree retained for review."
      exit 1 ;;
-  3) exit 0 ;;
+  3|5) exit 0 ;;
   *) if [ -e "$DRAFT" ]; then   # release failed: see autopilot_release
        err "implementation of ${KEY} did not complete and releasing its claim failed; the claim may still be held"
        push_ack urgent "⚠️ Autopilot failed on ${KEY} — the claim may still be held; item left in drafts/"

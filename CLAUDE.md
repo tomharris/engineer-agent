@@ -73,6 +73,10 @@ docs/architecture/          detailed design rationale (read before changing that
 - **Unattended `implement-next` needs `implement` + claim tier + trusted authorship**, checked from
   one fetch; the confined run gets no tracker access. The listener trusts
   `state/autopilot-items.tsv`, never frontmatter.
+- **Recheck GitHub picks before writing.** Scheduled and approved claims share `gh-claim.sh`.
+  Refresh query membership, `gr_eval`, ticket kind and reopen identity. Compare the fresh
+  content with the controller's `pick.sha256`. A stale pick (rc 5) must remain eligible for
+  future selection. Keep API failures and lost assignment races distinct.
 - **The controller owns GitHub autopilot completion.** For unattended and approved
   `implement-next` and `address-feedback`, use `scripts/lib-implementation-pr.sh` on normal exit
   and handled interrupts. A worker report alone cannot complete the item. Verify the clean
