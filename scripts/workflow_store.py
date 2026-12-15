@@ -56,6 +56,24 @@ MIGRATIONS = (
         "ALTER TABLE events ADD COLUMN generation INTEGER NOT NULL DEFAULT 0",
         "CREATE INDEX attempt_history ON events(attempt, id)",
     ),
+    (
+        """CREATE TABLE github_picks (
+            attempt INTEGER PRIMARY KEY REFERENCES attempts(id),
+            item TEXT NOT NULL UNIQUE,
+            job TEXT NOT NULL,
+            run TEXT,
+            cycle INTEGER
+        )""",
+        """CREATE TABLE observations (
+            id INTEGER PRIMARY KEY,
+            item TEXT NOT NULL REFERENCES github_picks(item),
+            event TEXT NOT NULL,
+            failure TEXT,
+            head TEXT,
+            recorded_at INTEGER NOT NULL
+        )""",
+        "CREATE INDEX item_history ON observations(item, id)",
+    ),
 )
 
 STAGES = {
@@ -82,11 +100,11 @@ def _backup(path, version):
 class Store:
     """One connection per owner. All times are UTC epoch seconds."""
 
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, timeout=10):
         path = Path(path)
         self.clock = clock
         self.backup = None
-        self.db = sqlite3.connect(str(path), isolation_level=None, timeout=10)
+        self.db = sqlite3.connect(str(path), isolation_level=None, timeout=timeout)
         try:
             self.db.execute("PRAGMA foreign_keys = ON")
             with self._write():
@@ -121,7 +139,7 @@ class Store:
             self.db.rollback()
             raise
 
-    def start(self, issue, key, policy_sha256):
+    def start(self, issue, key, policy_sha256, *, pick=None):
         """Create an attempt exactly once per canonical issue and caller key."""
         if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[1-9][0-9]*", issue):
             raise ValueError("expected owner/repo#number")
@@ -141,6 +159,11 @@ class Store:
             except sqlite3.IntegrityError as exc:
                 raise Conflict("duplicate attempt") from exc
             self._record(attempt)
+            if pick is not None:
+                self.db.execute("INSERT INTO github_picks VALUES (?, ?, ?, ?, ?)",
+                                (attempt, key, *pick))
+                self.db.execute("""INSERT INTO observations(item, event, recorded_at)
+                                   VALUES (?, 'queue_intent', ?)""", (key, now))
             return attempt
 
     def _record(self, attempt):

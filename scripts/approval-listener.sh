@@ -456,6 +456,7 @@ handle_line() {
     # An item the implement-next job picked (per the bash-owned ledger, never frontmatter) is
     # claimed in Jira first; this tap is the human Approve that authorizes the claim.
     if autopilot_lookup "$item" >/dev/null; then
+      workflow_event "$item" approved
       autopilot_implement "$item" "$budget" --approved; ap_rc=$?
     else
       run_ticket_implementation "$item" "$budget" || true
@@ -463,7 +464,15 @@ handle_line() {
   elif [ "$decision" = "approve" ] && [ "$item_type" = "ticket-investigation" ]; then
     run_ticket_investigation "$item" "$budget" || true
   else
+    [ "$decision" != reject ] || workflow_event "$item" reject_intent
     run_generic_execute "$item" "$decision" "$budget"
+    if [ "$decision" = reject ]; then
+      if [ -f "$AGENT_DIR/queue/rejected/$item" ]; then
+        workflow_event "$item" rejected
+      else
+        workflow_event "$item" reject_failed
+      fi
+    fi
   fi
 
   # Trust the filesystem, not claude -p's exit code (which is 0 whenever the CLI ran,

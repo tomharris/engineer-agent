@@ -58,6 +58,7 @@ pushed_desc() { if [ -n "$NEW_SHA" ]; then printf 'pushed %s' "${NEW_SHA:0:7}"; 
 decide() { dlog_row "$D/decisions.tsv" "$1" "$2" "$(printf '%s' "$3" | _neutral | cut -c1-200)" "$4" "$5"; }
 # result also closes the decision log and copies it into the completed item for the reviewer.
 result() {
+  workflow_event "$ITEM" "$1" "${sha:-}"
   printf '%s\t%s\n' "$1" "$2" > "$D/result"; log "result: $1 — $2"
   decide result "$1" "$2" "${sha:+head ${sha:0:7}}" "$1"
   dlog_attach "$D/decisions.tsv" "${AGENT_DIR}/queue/completed/${ITEM}"
@@ -1111,10 +1112,12 @@ if [ -n "$EXPECT_HEAD" ] && [ "$sha" != "$EXPECT_HEAD" ]; then
   if [ -f "$D/verified-pr" ] && [ ! -s "$D/stopped_head" ]; then
     stop "the PR head moved before initial verification could start"
   fi
+  workflow_event "$ITEM" head_moved "$sha"
   log "the PR head is ${sha:0:7}, not the checked ${EXPECT_HEAD:0:7}; leaving it to the next sweep"
   exit 0
 fi
 START_HEAD="$sha"
+workflow_event "$ITEM" pipeline_started "$sha"
 rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by"
 HOLD=""   # review stages skipped for a missing tier: the PR must not reach reviewers
 SEC=0 REVIEWED_SHA=""
@@ -1224,6 +1227,7 @@ fi
 # Everything above vouched for $sha; a push since then has been through none of it.
 [ "$(pr_head)" = "$sha" ] || stop "the PR head moved after it was checked; not marking it ready"
 if [ "$PR_DRAFT" = true ]; then
+  workflow_event "$ITEM" ready_intent "$sha"
   with_timeout "$GH_TIMEOUT" gh pr ready "$PR" --repo "$REPO" >>"$LOG_FILE" 2>&1
 fi
 [ "$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null)" = false ] \

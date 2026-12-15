@@ -40,7 +40,7 @@ docs/architecture/          detailed design rationale (read before changing that
 | Confined ticket implementation/investigation, read-only poll invariant | `docs/architecture/confined-runs.md` |
 | gh / Slack shim / Jira / Slite / ntfy integration details | `docs/architecture/integrations.md` |
 | Scripted collectors (Phase A/B), Slack relevance, bash/awk gotchas | `docs/architecture/deterministic-polling.md` |
-| SQLite prototype, leases, schema upgrades and rollback | `docs/architecture/workflow-store.md` |
+| GitHub observations, SQLite leases, upgrades and rollback | `docs/architecture/workflow-store.md` |
 | Scheduled jobs, `implement-next`, claims, trust checks | `docs/architecture/scheduled-jobs.md` |
 
 ## Core invariants
@@ -133,8 +133,9 @@ docs/architecture/          detailed design rationale (read before changing that
 
 ## Workflow store prototype
 
-`scripts/workflow_store.py` is opt-in and disconnected from dispatch. Keep agent and network
-calls outside transactions. Stage changes require a live owner, generation and expected stage.
+`EA_WORKFLOW_HISTORY=1` enables passive GitHub history via `scripts/workflow_history.py`.
+Never use observations to grant permissions, recover claims or trigger work. Keep agent and
+network calls outside transactions. Stage changes require a live owner, generation and expected stage.
 Keep tracker text out of events. Run `bash tests/workflow-store.test.sh` with Python 3.9+ and
 SQLite support when changing this module.
 

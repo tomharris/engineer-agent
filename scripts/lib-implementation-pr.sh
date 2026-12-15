@@ -76,6 +76,7 @@ implementation_verify() {
     printf '\nVerified PR https://github.com/%s/pull/%s at %s\n' "$IMPL_REPO" "$number" "$head" >> "$d/completion.tmp" &&
     mv "$d/completion.tmp" "$completed" || return 4
   IMPL_VERIFIED="$head"
+  workflow_event "$item" verified_pr "$head"
   log "verified ${IMPL_REPO}#${number} at ${head} for ${item}"
 }
 
@@ -83,6 +84,7 @@ implementation_finish() {
   local rc=0 IMPL_REASON=""
   implementation_verify "$1" || rc=$?
   if [ "$rc" = 4 ]; then
+    workflow_event "$1" unverified
     log "WARN: cannot verify PR for $1 ($IMPL_REASON); retaining claim and worktree $IMPL_WT"
     inflight_end "$1"
     printf '%s\n' "$IMPL_WT" > "$PR_PIPELINE_DIR/${1%.md}/needs-reconciliation"

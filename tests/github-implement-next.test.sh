@@ -271,7 +271,7 @@ eq "another, final rejection of the issue is absorbing" "$ABSORBED" "$(verdicts)
 blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; mv "$Q/rejected/a.md" "$Q/completed/"
 eq "a completed item never expires" "acme/web#1 skip  already queued (completed)" "$(verdicts)"
 blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"; run_job
-eq "the job queues the issue again" "1" "$(ls "$Q/drafts" | grep -c 'ticket-gh-1.md')"
+eq "the job queues the issue again" "1" "$(ls "$Q/drafts" | grep -Ec 'ticket-gh-1-[0-9a-f]{24}\.md$')"
 blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"
 grep -v '^rejected_at' "$Q/rejected/a.md" > "$TMP/i" && mv "$TMP/i" "$Q/rejected/a.md"
 eq "a missing rejected_at keeps the rejection" "$ABSORBED" "$(verdicts)"
@@ -279,7 +279,7 @@ blocked_case "$LATER"; rej a "blocked: needs the API" "$AT"
 write_config "[implement, github-claim]" "{ project_statuses: [Ready], no_open_blockers: true }"; run_job
 eq "full autonomy: a re-pick is neither claimed nor implemented" "0|0" "$(writes)|$(grep -c . "$CLAUDE_LOG")"
 eq "full autonomy: a re-pick waits in drafts/ with the reason" "1" \
-  "$(grep -lF "Unattended run not allowed: previously rejected; a re-pick needs Approve." "$Q/drafts/"*-ticket-gh-1.md 2>/dev/null | grep -c .)"
+  "$(grep -lF "Unattended run not allowed: previously rejected; a re-pick needs Approve." "$Q/drafts/"*-ticket-gh-1-*.md 2>/dev/null | grep -c .)"
 eq "full autonomy: a re-pick is pushed for Approve" "1" "$(grep -F -- "--item-id" "$NOTIFY_LOG" | grep -cF "previously rejected; a re-pick needs Approve")"
 
 echo "== claim / release"
@@ -326,7 +326,7 @@ echo "== job: gate"
 reset; write_config "[implement]"
 run_job; eq "exits ok" "0" "$?"
 ITEM="$(drafts)"
-case "$ITEM" in *-ticket-gh-1.md) ok "first eligible issue queued in drafts/" ;; *) bad "drafts/ holds [$ITEM]" ;; esac
+case "$ITEM" in *-ticket-gh-1-*.md) ok "first eligible issue queued in drafts/" ;; *) bad "drafts/ holds [$ITEM]" ;; esac
 eq "item fields" "github|acme/web#1|#1|true|web.auto|ready|drafted" \
   "$(for k in source source_id ticket_key autopilot autopilot_job autopilot_rule status; do awk -F': ' -v k=$k '$1==k {gsub(/"/,"",$2); printf "%s|", $2}' "$Q/drafts/$ITEM"; done | sed 's/|$//')"
 eq "ledger records the pick with its tracker" "${ITEM}	web.auto	ready	acme/web#1	github" "$(cat "$EA_AGENT_DIR/state/autopilot-items.tsv")"
@@ -364,7 +364,7 @@ reset; mkissue 1 Lead "" '.edits = {totalCount: 1, nodes: [{__typename: "Labeled
 write_config "[implement, github-claim]"
 run_job; eq "implemented run exits ok" "0" "$?"
 eq "issue claimed and moved (logins compared case-insensitively)" "tom|In Progress" "$(state 1)"
-case "$(ls "$Q/completed")" in *-ticket-gh-1.md) ok "completed/ record present" ;; *) bad "completed/ holds [$(ls "$Q/completed")]" ;; esac
+case "$(ls "$Q/completed")" in *-ticket-gh-1-*.md) ok "completed/ record present" ;; *) bad "completed/ holds [$(ls "$Q/completed")]" ;; esac
 eq "drafts/ reconciled" "" "$(drafts)"
 eq "the trusted ticket text is kept for the review guard" "$(printf '# Fix thing 1\n\nDo it.\n- [ ] works')" \
   "$(cat "$EA_AGENT_DIR/state/pr-pipeline/$(ls "$Q/completed" | sed "s/\.md$//")/ticket.md" 2>/dev/null)"
@@ -400,7 +400,7 @@ eq "no after_pr: no pipeline" "" "$(cat "$TMP/pipeline.log")"
 reset; write_config "[implement, github-claim]"
 awk '{print} /^        guards: /{print "        after_pr: { mark_ready: true }"}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
 run_job
-case "$(cat "$TMP/pipeline.log")" in "--item "*-ticket-gh-1.md" --expect-head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") ok "after_pr launches the pipeline for the item" ;; *) bad "pipeline args [$(cat "$TMP/pipeline.log")]" ;; esac
+case "$(cat "$TMP/pipeline.log")" in "--item "*-ticket-gh-1-*.md" --expect-head bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") ok "after_pr launches the pipeline for the item" ;; *) bad "pipeline args [$(cat "$TMP/pipeline.log")]" ;; esac
 : > "$TMP/pipeline.log"; reset; write_config "[implement, github-claim]"
 awk '{print} /^        guards: /{print "        after_pr: { mark_ready: true }"}' "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
 touch "$ST/pr_outage"
@@ -441,7 +441,7 @@ grep -q "base prototype/catalog @ deadbee" "$EA_AGENT_DIR/state/jobs.log" && ok 
 
 reset; write_config "[implement, github-claim]"; touch "$ST/race_on_assign"
 run_job; eq "lost race exits ok" "0" "$?"
-grep -qE '^rejected_at: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"$' "$Q/rejected/"*ticket-gh-1.md && ok "lost race: rejected_at recorded" || bad "lost race: rejected_at"
+grep -qE '^rejected_at: "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"$' "$Q/rejected/"*ticket-gh-1-*.md && ok "lost race: rejected_at recorded" || bad "lost race: rejected_at"
 eq "lost race: rejected, nothing implemented, other assignee kept" "1|0|other" \
   "$(ls "$Q/rejected" | grep -c ticket-gh-1)|$(grep -c . "$CLAUDE_LOG")|$(cat "$ST/1.assignees")"
 
@@ -450,11 +450,23 @@ run_job; eq "a failed search is an error, never a fall-through" "1|" "$?|$(draft
 reset; write_config "[implement, github-claim]"; touch "$ST/board_fail"
 run_job; eq "a failed board query is an error, never a fall-through" "1||0" "$?|$(drafts)|$(grep -c . "$ST/queries" 2>/dev/null || echo 0)"
 
+observe=0
+if python3 -c 'import sqlite3, sys; assert sys.version_info >= (3, 9)' 2>/dev/null; then
+  observe=1
+  export EA_WORKFLOW_HISTORY=1
+fi
+comparison() { python3 -B "$REPO_ROOT/scripts/workflow_history.py" "$EA_AGENT_DIR/state" compare; }
+
 echo "== dispatcher"
 reset; write_config "[implement, github-claim]"
 bash "$REPO_ROOT/scripts/jobs-tick.sh" --only web.auto --force --foreground
 R="$EA_AGENT_DIR/state/jobs/web.auto.receipt"
 eq "receipt ok with one item" "ok|1" "$(awk -F': ' '/^status:/ {gsub(/"/,"",$2); s=$2} /^items:/ {i=$2} END {print s "|" i}' "$R")"
+
+if [ "$observe" = 1 ]; then
+  eq "history links the pick to its scheduler receipt" "$(awk -F'"' '/^run_id:/ {print $2}' "$R")|verified_pr" \
+    "$(comparison | jq -r '[.run,.observed] | join("|")')"
+fi
 
 echo "== listener Approve"
 export EA_NTFY_SERVER="https://example.invalid" EA_NTFY_TOPIC="t" EA_NTFY_COMMAND_TOPIC="c" EA_NTFY_AUTH_TOKEN=""
@@ -465,11 +477,24 @@ run_job; ITEM="$(drafts)"; : > "$REQ_LOG"
 eq "Approve claims without the github-claim tier" "tom|In Progress" "$(state 1)"
 eq "Approve implements it" "1|" "$(ls "$Q/completed" | grep -c ticket-gh-1)|$(drafts)"
 
+if [ "$observe" = 1 ]; then
+  eq "approval history follows the same item" "$ITEM|queue_intent,queued,awaiting_approval,approved,claim_intent,claimed,implementation_intent,verified_pr" \
+    "$(comparison | jq -r '.item + "|" + ([.history[].event] | join(","))')"
+  unset EA_WORKFLOW_HISTORY
+fi
+
 reset; write_config "[]"
 printf -- '---\ntype: ticket\nsource: github\nsource_id: "acme/web#2"\nproject: "web"\nautopilot: true\nautopilot_job: "web.auto"\nautopilot_rule: "ready"\n---\n' \
   > "$Q/drafts/20251110-000000-ticket-gh-2.md"
 ( source "$REPO_ROOT/scripts/approval-listener.sh"; handle_line "$(msg m2 "approve|20251110-000000-ticket-gh-2.md")" ) >/dev/null 2>&1
 eq "frontmatter alone never triggers a GitHub claim" "0|Ready" "$(writes)|$(cat "$ST/2.status")"
+
+echo "== history unavailable"
+reset; write_config "[implement, github-claim]"
+echo invalid > "$EA_AGENT_DIR/state/workflows.db"
+EA_WORKFLOW_HISTORY=1 run_job
+eq "unavailable history leaves the verified implementation intact" "0|1" "$?|$(ls "$Q/completed" | grep -c ticket-gh-1-)"
+eq "the missing observation is logged" 1 "$(grep -c 'WARN: could not record workflow pick for' "$EA_AGENT_DIR/state/jobs.log")"
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"

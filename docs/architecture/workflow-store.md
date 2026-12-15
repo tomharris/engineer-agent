@@ -2,9 +2,9 @@
 
 ## Runtime decision
 
-Keep Python optional for now. Only the prototype needs Python 3.9+ with the standard
-`sqlite3` module and its backup API. The dispatcher, job handlers and approval listener never
-open this database. There is no import of queue items or replay of past picks.
+Python remains optional. The prototype and observation mode use Python 3.9+ with the
+standard `sqlite3` module and its backup API. By default jobs and approvals use only
+their existing files.
 
 On Linux, the prototype suite passed with Python 3.12.3 and SQLite 3.45.1. A cron job can
 have a different PATH from an interactive shell. On macOS, check the interpreter available
@@ -18,6 +18,40 @@ command -v python3
 python3 -c 'import sys, sqlite3; print(sys.executable, sys.version, sqlite3.sqlite_version); assert sys.version_info >= (3, 9) and hasattr(sqlite3.Connection, "backup")'
 bash tests/workflow-store.test.sh
 ```
+
+## GitHub observation mode
+
+Set `EA_WORKFLOW_HISTORY=1` in both the scheduler and approval listener environments.
+Restart the listener after changing its environment. The PR pipeline inherits the setting.
+The first new GitHub pick creates or upgrades `$EA_AGENT_DIR/state/workflows.db`.
+Keep the state directory private and on local storage. Unset the variable in both
+environments to stop recording. Existing history stays on disk.
+
+Run this from the repository root, with `EA_AGENT_DIR` set to the agent data directory.
+
+```sh
+python3 -B scripts/workflow_history.py "${EA_AGENT_DIR:?}/state" compare
+```
+
+The command prints one JSON object per GitHub pick. It reads the ledger, queue, pipeline
+files and any existing database without importing, migrating or replaying work.
+`legacy` gives the queue location or pipeline result. A shared old filename with conflicting
+ledger identities yields `unknown`. A completed file alone provides no proof of review readiness.
+`observed` gives the last event, or `unknown` for missing history. An intent without a result
+leaves the outcome unresolved. `history` includes UTC epoch seconds, failure categories and
+full heads when available.
+
+Each attempt uses the queue filename as its key under the lowercase owner/repo#number.
+`cycle` is the reopen epoch for feedback. `run` links the job to its scheduler receipt
+and is null for direct handler runs. The policy fingerprint hashes the configuration dump
+at selection. The observer stores no config contents, tracker text or approval credentials.
+Repeated registration of one item is idempotent. Distinct picks remain visible even if they
+race. Observation mode does not reserve capacity.
+
+The observer appends events separately from leased controller transitions. It never
+claims work or supplies authorization. The ledger, trusted ticket snapshot and live checks
+retain their roles. A busy database or missing interpreter can leave gaps. Check the job
+and listener logs for workflow warnings. Observer failures do not block the existing adapters.
 
 ## Try it locally
 
