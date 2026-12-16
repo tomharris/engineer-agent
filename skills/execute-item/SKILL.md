@@ -190,18 +190,21 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
   (See "Auto-execute: draft-pr" below for when this is allowed to run without a human approval.)
   Look up `projects.<project>.github.owner` and repo.
   `{base}` is the base branch the run prompt names, else the one `origin/HEAD` points to.
+  Write the body to `{scratchpad}/pr-body.md` (the scratchpad the run prompt names, else the
+  session scratchpad directory), never inside the worktree: an untracked file there fails the
+  controller's clean-checkout check.
   - tracker `github-issues` (extract issue number from `ticket_key` stripping `#`; slug =
     title lowercased, non-alphanumeric → hyphens, truncated to 40 chars, trailing hyphens
     stripped):
     ```bash
     gh pr create --repo {owner}/{repo} --title "#{number}: {title}" \
-      --body "{body with 'Closes: {issue_ref}' as the first line}" \
+      --body-file "{scratchpad}/pr-body.md" \
       --head "{branch_prefix}/issue-{number}-{slug}" --base "{base}" --draft
     ```
   - tracker `jira`:
     ```bash
     gh pr create --repo {owner}/{repo} --title "{ticket_key}: {title}" \
-      --body "{body with '**Ticket:** [{ticket_key}]({source_url})' as the first line}" \
+      --body-file "{scratchpad}/pr-body.md" \
       --head "{branch_prefix}/{ticket_key}" --base "{base}" --draft
     ```
   The source-ticket attribution line is **required on every PR** (same rule as

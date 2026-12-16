@@ -365,7 +365,7 @@ run_ticket_implementation() {
   # Separate `local`: one `local` expands all its words before assigning any, so ${item} here
   # would be the caller's variable, not $1 (it only worked because every caller names it item).
   local draft="${AGENT_DIR}/queue/drafts/${item}"
-  local project project_path base wt
+  local project project_path base wt scratch
 
   project="$(grep -m1 '^project:' "$draft" 2>/dev/null | sed 's/^project:[[:space:]]*//; s/["'\'' ]//g')"
   if [ -z "$project" ] || [ "$project" = "_unrouted" ]; then
@@ -405,6 +405,12 @@ run_ticket_implementation() {
     return 1
   fi
   prepare_run_worktree "$project" "$wt"
+  # Scratch files left in the worktree fail implementation_verify's clean-checkout check.
+  if ! scratch="$(mktemp -d "${TMPDIR:-/tmp}/ea-scratch-${item%.md}.XXXXXX")"; then
+    log "WARN: could not create scratchpad for ${item}; cannot implement"
+    teardown_run_worktree "$project_path" "$wt"
+    return 1
+  fi
   project_validate_command "$project"
   log "implementing ticket ${item} in isolated worktree ${wt} (project ${project}, base $(wt_base_desc)); build tools: ${build_rules[*]}; validate: ${VALIDATE_CMD:-none}; test: ${TEST_CMD:-none}"
   local dlog="${PR_PIPELINE_DIR}/${item%.md}/decisions.tsv"
@@ -444,7 +450,7 @@ run_ticket_implementation() {
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
 The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs, and open the PR against it with gh pr create --base '${base}'). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. \
 $(validation_prompt) \
-${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
+${STAGING_RULE} SCRATCHPAD: ${scratch} is this run's scratchpad. Write the PR body there as ${scratch}/pr-body.md and pass it with gh pr create --body-file ${scratch}/pr-body.md. Put any other scratch file (notes, helper scripts, logs) there too, never in the worktree: an untracked file left in the worktree blocks completion. PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
 Read config from ${EA_CONFIG_FILE}. \
 ${finalize} \
 ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
@@ -477,10 +483,12 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
       --plugin-dir "$PLUGIN_ROOT" \
       --model sonnet \
       --permission-mode acceptEdits \
+      --add-dir "$scratch" \
       --allowedTools "${allowed_tools[@]}" \
       --max-budget-usd "$budget" \
       "$prompt" \
       </dev/null ) >> "$LOG_FILE" 2>&1
+  rm -rf "$scratch"
 
   if [ -n "${IMPL_GH_KEY:-}" ]; then
     local verify_rc=0
