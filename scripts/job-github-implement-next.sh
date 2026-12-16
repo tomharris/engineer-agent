@@ -45,6 +45,11 @@ NOTIFY="${EA_NOTIFY_BIN:-${PLUGIN_ROOT}/scripts/notify.sh}"
 log() { printf '%s %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$JOB" "$*" >> "$LOG_FILE"; }
 push_ack() { "$NOTIFY" --fyi --title "engineer-agent" --priority "$1" --message "$2" </dev/null >>"$LOG_FILE" 2>&1 || true; }
 err() { printf '%s\n' "$*" >> "$ERRORS"; log "ERROR: $*"; }
+defer_selection() {
+  log "skipped: $*"
+  [ -z "${EA_JOB_DEFERRED_FILE:-}" ] || touch "$EA_JOB_DEFERRED_FILE"
+  exit 0
+}
 echo 0 > "$ITEMS"
 
 jobs_cfg_load
@@ -62,10 +67,10 @@ max="$(_jcfg "${P}.max_in_flight")"; max="${max:-1}"
 cap="$(_jcfg "${P}.daily_cap")";     cap="${cap:-1}"
 if [ "${EA_WORKFLOW_CAPACITY:-}" != 1 ]; then
   n="$(inflight_count "$SLUG")"
-  [ "$n" -lt "$max" ] || { log "skipped: ${n} implementation(s) in flight for ${SLUG} (max_in_flight ${max})"; exit 0; }
+  [ "$n" -lt "$max" ] || defer_selection "${n} implementation(s) in flight for ${SLUG} (max_in_flight ${max})"
 fi
 n="$(job_picks_today "$JOB")"
-[ "$n" -lt "$cap" ] || { log "skipped: daily_cap ${cap} reached (${n} picked today)"; exit 0; }
+[ "$n" -lt "$cap" ] || defer_selection "daily_cap ${cap} reached (${n} picked today)"
 
 # --- 2. select ------------------------------------------------------------------------------------
 gr_init || { err "GitHub unavailable: ${GR_ERR}"; exit 3; }
@@ -125,7 +130,7 @@ if [ "${EA_WORKFLOW_CAPACITY:-}" = 1 ]; then
   capacity_reserve "$JOB" "$KEY" "${FB_BRANCH:-}" "$wait_secs"; rc=$?
   case "$rc" in
     0) ;;
-    3) log "skipped: capacity or branch busy for $KEY"; exit 0 ;;
+    3) defer_selection "capacity or branch busy for $KEY" ;;
     *) err "cannot reserve capacity for $KEY"; exit 1 ;;
   esac
 fi

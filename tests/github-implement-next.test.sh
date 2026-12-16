@@ -513,6 +513,8 @@ if [ "$observe" = 1 ]; then
   python3 -B "$REPO_ROOT/scripts/workflow_capacity.py" "$EA_AGENT_DIR/state/workflows.db" start "$$" web web.other 1 1 acme/web other implement-next 0 >/dev/null
   EA_WORKFLOW_CAPACITY=1 run_job
   eq "a competing job at capacity skips before queueing or claiming" "0|0|0|" "$?|$(cat "$TMP/items")|$(writes)|$(drafts)"
+  EA_WORKFLOW_CAPACITY=1 bash "$REPO_ROOT/scripts/jobs-tick.sh" --only web.auto --force --foreground
+  eq "busy branch or capacity defers selection" "selection: deferred" "$(grep "^selection:" "$EA_AGENT_DIR/state/jobs/web.auto.receipt")"
 fi
 
 echo "== dispatcher"

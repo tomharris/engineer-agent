@@ -1,6 +1,6 @@
 ---
 description: "List, run, pause, or resume scheduled jobs (per-project, per-integration work on its own interval)"
-argument-hint: "[list | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]"
+argument-hint: "[list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]"
 allowed-tools: ["Bash", "Read"]
 ---
 
@@ -20,6 +20,7 @@ Run exactly one of:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh list
+${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh workflows
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh run <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh pause <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh resume <project>.<id>
@@ -33,6 +34,8 @@ Print the output. **Do not recompute any of it.**
   is not `ok` prints its first error. Both are worth pointing out. A `window:` line shows the
   job's effective run window and where it comes from: `(job)` for its own `hours`/`days` or
   `window: always`, `(default)` for `agent.jobs.default_window`. No line means no window.
+- `workflows` shows scheduler receipts and GitHub attempts. Report repeated stage failures even
+  when the latest scheduler receipt is healthy. Requires Python 3.9+ with SQLite.
 - `run`: runs the job now in the foreground, ignoring `every` and `hours`/`days` but not pause,
   validation or the lock, and prints the receipt. A `slack` / `watch` run may start a drafting model
   session if it finds anything. A `jira` / `implement-next` run may queue a ticket and, with both

@@ -76,7 +76,7 @@ job_body() {
       rc=$?
       [ "$rc" = 0 ] && items="$(cat "$w/items" 2>/dev/null || echo 0)" ;;
     github-issues:implement-next|github-issues:address-feedback)
-      EA_JOB_RUN_ID="$run_id" bash "${EA_JOB_HANDLER_GITHUB_IMPLEMENT_NEXT:-${PLUGIN_ROOT}/scripts/job-github-implement-next.sh}" --job "$key" \
+      EA_JOB_DEFERRED_FILE="$w/deferred" EA_JOB_RUN_ID="$run_id" bash "${EA_JOB_HANDLER_GITHUB_IMPLEMENT_NEXT:-${PLUGIN_ROOT}/scripts/job-github-implement-next.sh}" --job "$key" \
         --errors "$w/errors" --items "$w/items" ${budget:+--budget "$budget"} >> "$LOG_FILE" 2>&1
       rc=$?
       [ "$rc" = 0 ] && items="$(cat "$w/items" 2>/dev/null || echo 0)" ;;
@@ -143,7 +143,13 @@ run_job() {
     echo "job body exited without a result" >> "$w/errors"
   fi
 
-  job_write_receipt "$key" "$run_id" "$started" "$status" "$items" "$w/errors" "$drafting"
+  local selection=""
+  if [[ "$kind" = github-issues:* && "$status" = ok ]]; then
+    if [ -f "$w/deferred" ]; then selection=deferred
+    elif [ "$items" = 0 ]; then selection=idle
+    else selection=picked; fi
+  fi
+  job_write_receipt "$key" "$run_id" "$started" "$status" "$items" "$w/errors" "$drafting" "$selection"
   log "${key}: finished run ${run_id} status=${status} items=${items} drafting=${drafting}"
 
   outcome="$(job_record_outcome "$key" "$status" "$pause_after")"

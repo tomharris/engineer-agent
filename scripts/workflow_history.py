@@ -48,22 +48,25 @@ def event(store, item, name, head=""):
                      (name, FAILURES.get(name), head or None, int(time.time()), item))
 
 
+RESULTS = {"passed", "ready", "stopped", "refused", "retry", "held", "closed", "merged"}
+
+
 def legacy(state, item):
     queue = state.parent / "queue"
     locations = [name for name in ("drafts", "completed", "rejected") if (queue / name / item).is_file()]
     pipeline = state / "pr-pipeline" / item[:-3]
     if (pipeline / "needs-reconciliation").exists():
-        return "unverified"
+        return "unverified", ""
     result = pipeline / "result"
     if result.is_file():
         with result.open() as stream:
-            status = stream.readline().split("\t")[0].strip()
-        if status in {"passed", "ready", "stopped", "refused", "retry", "held", "closed", "merged"}:
-            return status
-    return locations[0] if len(locations) == 1 else "unknown"
+            status, _, reason = stream.readline().strip().partition("\t")
+        if status in RESULTS:
+            return status, reason
+    return (locations[0] if len(locations) == 1 else "unknown"), ""
 
 
-def compare(state, path):
+def attempts(state, path):
     rows = {}
     observed = {}
     ledger = state / "autopilot-items.tsv"
@@ -90,8 +93,14 @@ def compare(state, path):
     counts = Counter(row["item"] for row in rows.values())
     for row in rows.values():
         item = row["item"]
-        row["legacy"] = legacy(state, item) if counts[item] == 1 else "unknown"
+        unique = counts[item] == 1
+        row["legacy"], reason = legacy(state, item) if unique else ("unknown", "")
         row["observed"] = row["history"][-1]["event"] if row["history"] else "unknown"
+        yield row, unique, reason
+
+
+def compare(state, path):
+    for row, _, _ in attempts(state, path):
         print(json.dumps(row))
 
 

@@ -549,7 +549,7 @@ job_lock() {
 }
 job_unlock() { rm -f "$(job_path "$1" lock)"; }
 
-# job_write_receipt <key> <run_id> <started_iso> <status> <items> <errors-file> [drafting]
+# job_write_receipt <key> <run_id> <started_iso> <status> <items> <errors-file> [drafting] [selection]
 # drafting: none | done | deferred (the poll held the lock) | incomplete
 job_write_receipt() {
   local key="$1" f tmp e
@@ -561,6 +561,7 @@ job_write_receipt() {
     printf 'status: %s\n' "$4"
     printf 'items: %s\n' "${5:-0}"
     printf 'drafting: %s\n' "${7:-none}"
+    [ -z "${8:-}" ] || printf 'selection: %s\n' "$8"
     if [ -s "${6:-}" ]; then
       printf 'errors:\n'
       while IFS= read -r e; do
