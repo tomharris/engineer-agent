@@ -3,6 +3,7 @@
 #
 # Usage:
 #   jobs-ctl.sh list               one line per job: key, schedule, state, last receipt, next due
+#   jobs-ctl.sh workflows          GitHub attempts, stage failures and scheduler receipts
 #   jobs-ctl.sh run <key>          run a job now in the foreground (ignores every/hours/days;
 #                                  honors validation, pause and lock)
 #   jobs-ctl.sh pause <key>        stop a job running until resumed (never expires)
@@ -118,6 +119,10 @@ cmd_preview() {
 
 case "${1:-}" in
   list) cmd_list ;;
+  workflows)
+    command -v python3 >/dev/null || die "workflows requires Python 3.9+ with sqlite3"
+    exec python3 -B "$PLUGIN_ROOT/scripts/workflow_status.py" "$EA_AGENT_DIR/state" "$(jobs_now)"
+    ;;
   preview)
     [ -n "${2:-}" ] || die "usage: jobs-ctl.sh preview <project>.<id>"
     cmd_preview "$2"
@@ -147,6 +152,6 @@ case "${1:-}" in
     rm -f "$(job_path "$2" paused)" "$(job_path "$2" failures)"
     echo "resumed $2"
     ;;
-  ""|-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  ""|-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'" ;;
 esac

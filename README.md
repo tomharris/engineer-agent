@@ -384,10 +384,13 @@ shows each job's interval, state (`idle` / `running` / `paused` / `invalid`), la
 time, plus its effective run window and its source (`job` or `default`). `run` runs one now, ignoring its interval and hours. `resume` clears a pause, including the
 automatic one after repeated failures. `preview` dry-runs a Jira or GitHub `implement-next` job's rules
 (read-only): it fetches each rule's tickets and shows which one would be picked and why each other
-one was skipped.
+one was skipped. `workflows` shows GitHub attempts, checked commits and stage failures alongside
+scheduler receipts. See [workflow status](docs/architecture/workflow-store.md#workflow-status)
+for the Python requirement and how to interpret missing evidence.
 
 ```
 /engineer-agent jobs
+/engineer-agent jobs workflows
 /engineer-agent jobs run billing-api.slack-watch
 /engineer-agent jobs preview billing-api.jira-autopilot
 ```

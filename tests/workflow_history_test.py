@@ -1,4 +1,6 @@
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,70 @@ class HistoryTest(unittest.TestCase):
 
     def rows(self):
         return [json.loads(line) for line in self.invoke("compare").splitlines()]
+
+    def status(self):
+        return subprocess.check_output(
+            ["bash", SCRIPT.with_name("jobs-ctl.sh"), "workflows"], text=True,
+            env=dict(os.environ, EA_AGENT_DIR=str(self.state.parent), EA_NOW="1000")
+        ).splitlines()
+
+    def test_idle_tick_preserves_repeated_pipeline_failures(self):
+        jobs = self.state / "jobs"
+        jobs.mkdir()
+        (jobs / "web.auto.receipt").write_text("status: ok\nitems: 0\nselection: idle\n")
+        self.invoke("pick", "a.md", "org/a#1", "web.auto", "tick")
+        for head in ("b", "c"):
+            self.invoke("event", "a.md", "pipeline_started", head * 40)
+            self.invoke("event", "a.md", "stopped", head * 40)
+        pipeline = self.state / "pr-pipeline/a"
+        pipeline.mkdir(parents=True)
+        (pipeline / "verified-pr").write_text("org/a\t12\tmain\t" + "a"*40 + "\n")
+        (pipeline / "result").write_text("stopped\tchecks failed\n")
+        self.assertEqual(self.status(), [
+            "web.auto scheduler=ok selection=idle streak=0 stage_failures=pipeline:2",
+            "  org/a#1 a.md stage=stopped state=failed age=0s pr=org/a#12 checked=" +
+            "c"*40 + " error=checks failed next=inspect pipeline"])
+
+    def test_missing_result_and_approval_stay_distinct(self):
+        self.ledger.write_text("old.md\tweb.auto\tready\torg/a#1\tgithub\n")
+        completed = self.state.parent / "queue/completed/old.md"
+        completed.parent.mkdir(parents=True)
+        completed.touch()
+        self.invoke("pick", "a.md", "org/a#2", "web.auto", "tick")
+        self.invoke("event", "a.md", "awaiting_approval")
+        self.assertEqual(self.status(), [
+            "web.auto scheduler=unknown selection=unknown streak=0 stage_failures=-",
+            "  org/a#1 old.md stage=completed state=unknown age=- pr=- checked=- error=- next=check evidence",
+            "  org/a#2 a.md stage=awaiting_approval state=waiting_approval age=0s pr=- checked=- error=- next=review draft"])
+
+    def test_legacy_retry_is_read_only(self):
+        self.ledger.write_text("a.md\tweb.auto\tready\torg/a#1\tgithub\n")
+        pipeline = self.state / "pr-pipeline/a"
+        pipeline.mkdir(parents=True)
+        (pipeline / "result").write_text("retry\tAPI unavailable\n")
+        (pipeline / "recovery").write_text("retry 0 1 1060 -\n")
+        self.assertEqual(self.status()[1],
+            "  org/a#1 a.md stage=retry state=deferred age=- pr=- checked=- error=API unavailable next=retry in 60s")
+        self.assertFalse((self.state / "workflows.db").exists())
+
+    def test_resumed_pipeline_does_not_inherit_a_previous_result(self):
+        self.invoke("pick", "a.md", "org/a#1", "web.auto", "tick")
+        self.invoke("event", "a.md", "stopped", "b" * 40)
+        self.invoke("event", "a.md", "pipeline_started", "c" * 40)
+        pipeline = self.state / "pr-pipeline/a"
+        pipeline.mkdir(parents=True)
+        (pipeline / "result").write_text("stopped\told failure\n")
+        with sqlite3.connect(self.state / "workflows.db") as db:
+            db.execute("UPDATE observations SET recorded_at=900 WHERE event='queue_intent'")
+        self.assertEqual(self.status()[1],
+            "  org/a#1 a.md stage=pipeline_started state=unknown age=100s pr=- checked=- error=pipeline next=check evidence")
+
+    def test_legacy_receipt_cannot_distinguish_idle_from_deferred(self):
+        jobs = self.state / "jobs"
+        jobs.mkdir()
+        (jobs / "web.auto.receipt").write_text("status: ok\nitems: 0\n")
+        self.assertEqual(self.status(), [
+            "web.auto scheduler=ok selection=unknown streak=0 stage_failures=-"])
 
     def test_distinct_repos_and_cycles_survive_duplicate_pick(self):
         self.invoke("pick", "a.md", "Org/A#1", "web.auto", "tick1")

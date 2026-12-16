@@ -53,6 +53,29 @@ claims work or supplies authorization. The ledger, trusted ticket snapshot and l
 retain their roles. A busy database or missing interpreter can leave gaps. Check the job
 and listener logs for workflow warnings. Observer failures do not block the existing adapters.
 
+## Workflow status
+
+Run `scripts/jobs-ctl.sh workflows` or `/engineer-agent jobs workflows` with Python 3.9+
+and SQLite. This reads local records without creating or upgrading the database, invoking
+GitHub or starting jobs. History recording is optional.
+
+- Each job header shows the latest scheduler receipt. Successful GitHub issue runs record
+  `idle` for no pick, `deferred` for a capacity, branch or daily limit, and `picked` for a
+  new item. Older receipts leave selection unknown. The scheduler streak counts consecutive
+  error receipts since the last reset. Idle runs can clear it.
+- Stage failures count recorded failure events by category across all retained GitHub
+  attempts for that job. Two stops on one attempt count twice. A current file failure
+  adds one when it differs from the observed result. Skipped claims, retries and missing
+  results contribute zero. Legacy files retain only the latest result, so counts can
+  understate failures. These are totals, independent of tick count and scheduler resets.
+- Each issue row uses the queue filename as the attempt key. Age runs from the first
+  observation in seconds. The PR comes from verified identity evidence. The checked SHA
+  comes from the matching pipeline outcome, never the original PR tip alone. A dash
+  means unavailable or inapplicable. A missing outcome remains unknown even if the queue
+  item moved to completed. Explicit approval waits require an observation.
+- Retry delays show the earliest retry in seconds. Job cadence, pauses and capacity
+  still apply. Inspect `state/pr-pipeline/<item without .md>/` for details.
+
 ## GitHub capacity reservations
 
 After checking the runtime above, drain existing workers and set `EA_WORKFLOW_CAPACITY=1`
