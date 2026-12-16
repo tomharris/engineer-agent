@@ -373,16 +373,20 @@ Then the **Intent block** from Step 1, then the changes summary and test results
 **Findings & Disposition** ledger from the Implementation Result (when non-empty). This makes
 the PR self-contained as an intent + integrate record — a reviewer can see where the work came
 from, the goal, the definition of done, and how each finding was resolved without opening the
-ticket. Create the PR based on tracker type (`{base}` is the base branch from Step 4):
+ticket. Write the body to `{scratchpad}/pr-body.md` and pass it with `--body-file`.
+`{scratchpad}` is the scratchpad the run prompt names, else the session scratchpad directory.
+Never write it, or any other scratch file, inside the worktree: an untracked file there fails the
+controller's clean-checkout check and strands the item. Create the PR based on tracker type
+(`{base}` is the base branch from Step 4):
 
-**If tracker is `github-issues`:**
+**If tracker is `github-issues`** (body: `Closes: {issue_ref}`; Intent block; changes summary; test results; Findings & Disposition ledger):
 ```bash
-gh pr create --repo {owner}/{repo} --title "#{number}: {title}" --body "{'Closes: {issue_ref}'; Intent block; changes summary; test results; Findings & Disposition ledger}" --head "{branch_prefix}/issue-{number}-{slug}" --base "{base}" --draft
+gh pr create --repo {owner}/{repo} --title "#{number}: {title}" --body-file "{scratchpad}/pr-body.md" --head "{branch_prefix}/issue-{number}-{slug}" --base "{base}" --draft
 ```
 
-**If tracker is `jira`:**
+**If tracker is `jira`** (body: `**Ticket:** [{ticket_key}]({source_url})`; Intent block; changes summary; test results; Findings & Disposition ledger):
 ```bash
-gh pr create --repo {owner}/{repo} --title "{ticket_key}: {title}" --body "{'**Ticket:** [{ticket_key}]({source_url})'; Intent block; changes summary; test results; Findings & Disposition ledger}" --head "{branch_prefix}/{ticket_key}" --base "{base}" --draft
+gh pr create --repo {owner}/{repo} --title "{ticket_key}: {title}" --body-file "{scratchpad}/pr-body.md" --head "{branch_prefix}/{ticket_key}" --base "{base}" --draft
 ```
 
 ### 7. Update Queue Item

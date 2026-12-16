@@ -62,6 +62,10 @@ cat > "$TMP/bin/claude" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$CLAUDE_ARGS"
 printf '%s' "$*" | grep -q "Generate a QA test plan" && exit 0
+prev=""; for a in "$@"; do
+  if [ "$prev" = --add-dir ] && [ -d "$a" ]; then echo body > "$a/pr-body.md" && printf '%s\n%s\n' "$a" "$PWD" > "$ST/scratch"; fi
+  prev="$a"
+done
 item="$(printf '%s' "$*" | sed -nE "s/.*queue item '([^']+)'.*/\1/p")"
 printf '%s\n' "$item" >> "$CLAUDE_LOG"
 if [ "${FAKE_IMPL:-ok}" != fail ]; then
@@ -412,6 +416,15 @@ eq "drafts/ reconciled" "" "$(drafts)"
 eq "the trusted ticket text is kept for the review guard" "$(printf '# Fix thing 1\n\nDo it.\n- [ ] works')" \
   "$(cat "$EA_AGENT_DIR/state/pr-pipeline/$(ls "$Q/completed" | sed "s/\.md$//")/ticket.md" 2>/dev/null)"
 grep -q "Autopilot implemented acme/web#1" "$NOTIFY_LOG" && ok "success push" || bad "success push"
+scratch="$(sed -n 1p "$ST/scratch" 2>/dev/null)"; run_wt="$(sed -n 2p "$ST/scratch" 2>/dev/null)"
+case "$scratch" in
+  "") bad "worker is granted a writable scratchpad" ;;
+  "$run_wt"/*) bad "scratchpad $scratch is inside the worktree" ;;
+  *) ok "worker is granted a scratchpad outside the worktree" ;;
+esac
+grep -qF -- "gh pr create --body-file $scratch/pr-body.md" "$CLAUDE_ARGS" && ok "prompt sends the PR body from the scratchpad" \
+  || bad "prompt sends the PR body from the scratchpad"
+[ -n "$scratch" ] && [ ! -e "$scratch" ] && ok "scratchpad removed after the run" || bad "scratchpad removed after the run"
 for r in "Bash(gh issue view" "Bash(gh pr view" "Bash(gh pr list" "Bash(gh api" "Bash(curl"; do
   grep -qF -- "$r" "$CLAUDE_ARGS" && bad "unattended run grants $r" || ok "unattended run omits $r"
 done
