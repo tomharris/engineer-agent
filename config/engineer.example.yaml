@@ -553,6 +553,8 @@ projects:
     #         fix_attempts: 1            # 0-3 fix runs on a fail verdict; each goes through CI, then a retest
     #         on_failed:                 # optional; when the last fix still fails, before the pipeline stops
     #           ticket_comment: true     #   comment the failure report and ask how to proceed (tier "ticket-comment")
+    #         read_files: ["/abs/api/db/seeds.rb"]  # with ticket_comment the run reads only the branch, ticket
+    #                                    #   and diff; list any other file the instructions point at
     #         heal: "docker restart api" # optional; on an env verdict (backing service broken, not the
     #                                    #   branch) run once, then retest the same head (heal_timeout, default 10m)
     #         instructions: "Log in as the seeded demo user (password in db/seeds.rb)."  # never a secret

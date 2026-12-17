@@ -548,11 +548,21 @@ browser_test() {
   fi
   serve_branch "$P.browser" || { cleanup; BT="$SERVE_ERR"; return; }
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
-  local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" )
+  local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" ) f
+  local change="\`git diff origin/${BASE}...HEAD\` in the current directory"
+  # A report that can be published must not hold what a page talked the run into reading: scope its
+  # reads as qa_stage does (no git verb, `git diff --no-index` reads any file), plus read_files.
+  if [ "$(_arc "$P.browser.on_failed.ticket_comment")" = true ]; then
+    git -C "$WT" diff "origin/${BASE}...HEAD" > "$D/browser-change.diff" 2>>"$LOG_FILE" \
+      || { cleanup; BT="could not diff the branch against origin/${BASE}"; return; }
+    tools=( "Read(/${WT}/**)" "Read(/$(ticket_source))" "Read(/${D}/browser-change.diff)" "${CHROME_TOOLS[@]}" )
+    while IFS= read -r f; do [ -z "$f" ] || tools+=( "Read(/${f})" ); done < <(_arcl "$P.browser.read_files")
+    change="in ${D}/browser-change.diff (the current directory is the branch; you can read only it and the files named here)"
+  fi
   # Only with a pinned (dedicated) device: page text could otherwise steer the run onto another
   # connected browser, or run JS in a tab with your sign-ins. Checked against the transcript below.
   [ -z "$dev" ] || tools+=( mcp__claude-in-chrome__select_browser mcp__claude-in-chrome__javascript_tool )
-  local prompt="Browser-test the change on this branch before it goes to review. The ticket, with its acceptance criteria, is $(ticket_source); the change is \`git diff origin/${BASE}...HEAD\` in the current directory. \
+  local prompt="Browser-test the change on this branch before it goes to review. The ticket, with its acceptance criteria, is $(ticket_source); the change is ${change}. \
 The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} \
 Exercise every acceptance criterion and the UI the diff touches, and check the console for errors. Do not modify any file. \
 Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. The report may be posted on the ticket: never put a password, one-time code, token or other secret in it. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \

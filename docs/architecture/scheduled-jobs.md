@@ -402,7 +402,9 @@ reader will otherwise "fix" back:
   deduped on the PR head (`on-failed.head`), and a handler failure is added to the stop's reason,
   never replacing it. The comment is posted as a trusted author but carries model text, so it opens
   with `EA_OWN_COMMENT_PREFIX` and both trackers' comment readers drop it; otherwise a later run
-  would read the browser report as trusted ticket text.
+  would read the browser report as trusted ticket text. With `ticket_comment` on, the browser run's
+  reads are scoped as QA's are (no bare Read/Glob/Grep, no git verb), so a page cannot steer it into
+  publishing a local file; `browser.read_files` re-admits named files such as login seeds.
 - **A stop leaves the claim.** Unlike a failed implementation, the PR exists, so `on_fail` does not
   apply.
 - **A stop resumes on new commits.** A stop after the run has started writes two files under

@@ -1555,6 +1555,14 @@ YAML
 BROWSER=fail run >/dev/null
 has "with a feedback job, says how a reply is picked up" "reopen it with a comment saying what to do" "$(cat "$ST/issue-comment.md" 2>/dev/null)"
 
+browser_args() { grep -- '--chrome' "$CLAUDE_ARGS" | head -1; }
+reset; write_config '["pr-ready", "ticket-comment"]' "${OF1/fix_attempts: 1/fix_attempts: 1, read_files: [\"/srv/seeds.rb\"]}"
+BROWSER=pass run >/dev/null
+has "a publishable report's run may read the configured file" "Read(//srv/seeds.rb)" "$(browser_args)"
+has "and the diff bash wrote" "Read(/$PD/browser-change.diff)" "$(browser_args)"
+browser_args | grep -qE -- '--allowedTools (.* )?(Read|Glob|Grep) |Bash\(git' && bad "publishable run has unscoped reads: $(browser_args | cut -c1-400)" || ok "a publishable report's run has no unscoped read or git verb"
+grep -q '^+++ b/a.txt' "$PD/browser-change.diff" && ok "the diff file holds the branch's change" || bad "no branch diff"
+
 reset
 printf '%s\tweb.auto\tready\tENG-7\tjira\n' "$ITEM" > "$EA_AGENT_DIR/state/autopilot-items.tsv"
 AGENT_EXTRA='  jira:
@@ -1973,6 +1981,8 @@ write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", on_failed
 eq "an unknown on_failed key is refused" "after_pr.browser.on_failed: unknown key 'coment' (allowed: ticket_comment)" "$(valid)"
 write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", on_failed: { ticket_comment: maybe } } }'
 eq "a non-boolean ticket_comment is refused" "after_pr.browser.on_failed.ticket_comment 'maybe' must be true or false" "$(valid)"
+write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", read_files: ["/srv/**"] } }'
+eq "a read_files glob is refused" "after_pr.browser.read_files '/srv/**' must be an absolute file path" "$(valid)"
 write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", on_failed: comment } }'
 eq "a scalar on_failed is refused" "after_pr.browser.on_failed must be a map (ticket_comment: true)" "$(valid)"
 write_config '[]' '{ security: { fix_attempts: 1 } }'

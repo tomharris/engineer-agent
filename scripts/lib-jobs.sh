@@ -382,7 +382,7 @@ jobs_validate_after_pr() {
   jobs_validate_contract_checks "$1" || return 1
   _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce" "after_pr" || return 1
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
-  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts heal heal_timeout on_failed" "after_pr.browser" || return 1
+  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts heal heal_timeout on_failed read_files" "after_pr.browser" || return 1
   _ar_check_keys "$p.browser.on_failed" "ticket_comment" "after_pr.browser.on_failed" || return 1
   _ar_check_keys "$p.security" "command fix_attempts review_last_fix timeout" "after_pr.security" || return 1
   _ar_check_keys "$p.qa" "document server auth unit repl script instructions" "after_pr.qa" || return 1
@@ -408,6 +408,11 @@ jobs_validate_after_pr() {
   [ -z "$v" ] || [[ "$v" =~ ^[0-3]$ ]] || { echo "after_pr.browser.fix_attempts '${v}' must be 0-3"; return 1; }
   v="$(_arc "$p.browser.on_failed")"
   [ -z "$v" ] || { echo "after_pr.browser.on_failed must be a map (ticket_comment: true)"; return 1; }
+  while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    [[ "$v" =~ ^/[A-Za-z0-9._/-]+$ && "$v" != *..* && "$v" != */ ]] \
+      || { echo "after_pr.browser.read_files '${v}' must be an absolute file path"; return 1; }
+  done < <(_arcl "$p.browser.read_files")
   v="$(_arc "$p.browser.on_failed.ticket_comment")"
   _ar_bool "$v" || { echo "after_pr.browser.on_failed.ticket_comment '${v}' must be true or false"; return 1; }
   v="$(_arc "$p.mark_ready")"
