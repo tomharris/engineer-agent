@@ -1559,6 +1559,8 @@ browser_args() { grep -- '--chrome' "$CLAUDE_ARGS" | head -1; }
 reset; write_config '["pr-ready", "ticket-comment"]' "${OF1/fix_attempts: 1/fix_attempts: 1, read_files: [\"/srv/seeds.rb\"]}"
 BROWSER=pass run >/dev/null
 has "a publishable report's run may read the configured file" "Read(//srv/seeds.rb)" "$(browser_args)"
+has "and loads no settings or MCP servers from the branch" "--setting-sources user --strict-mcp-config" "$(browser_args)"
+has "and is denied shell, write, web and delegation tools" "--disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Agent Skill --allowedTools" "$(browser_args)"
 has "and the diff bash wrote" "Read(/$PD/browser-change.diff)" "$(browser_args)"
 browser_args | grep -qE -- '--allowedTools (.* )?(Read|Glob|Grep) |Bash\(git' && bad "publishable run has unscoped reads: $(browser_args | cut -c1-400)" || ok "a publishable report's run has no unscoped read or git verb"
 grep -q '^+++ b/a.txt' "$PD/browser-change.diff" && ok "the diff file holds the branch's change" || bad "no branch diff"

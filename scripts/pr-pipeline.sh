@@ -548,15 +548,18 @@ browser_test() {
   fi
   serve_branch "$P.browser" || { cleanup; BT="$SERVE_ERR"; return; }
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
-  local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" ) f
+  local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" ) strict=() f
   local change="\`git diff origin/${BASE}...HEAD\` in the current directory"
   # A report that can be published must not hold what a page talked the run into reading: scope its
-  # reads as qa_stage does (no git verb, `git diff --no-index` reads any file), plus read_files.
+  # reads as qa_stage does (no git verb, `git diff --no-index` reads any file), plus read_files. The strict
+  # flags keep the branch's .claude/ settings and .mcp.json, and other MCP servers, from widening that.
   if [ "$(_arc "$P.browser.on_failed.ticket_comment")" = true ]; then
     git -C "$WT" diff "origin/${BASE}...HEAD" > "$D/browser-change.diff" 2>>"$LOG_FILE" \
       || { cleanup; BT="could not diff the branch against origin/${BASE}"; return; }
     tools=( "Read(/${WT}/**)" "Read(/$(ticket_source))" "Read(/${D}/browser-change.diff)" "${CHROME_TOOLS[@]}" )
     while IFS= read -r f; do [ -z "$f" ] || tools+=( "Read(/${f})" ); done < <(_arcl "$P.browser.read_files")
+    strict=( --setting-sources user --strict-mcp-config
+             --disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Agent Skill )
     change="in ${D}/browser-change.diff (the current directory is the branch; you can read only it and the files named here)"
   fi
   # Only with a pinned (dedicated) device: page text could otherwise steer the run onto another
@@ -571,7 +574,7 @@ Some criteria cannot be measured in a browser at all, such as sub-pixel sizes ro
 ${NO_MEMORY_RULE}"
   log "browser test at ${url} (budget ${BUDGET})"
   ( cd "$WT" && "$CLAUDE_BIN" -p --chrome --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
-      --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-budget-usd "$BUDGET" "$prompt" \
+      ${strict[@]+"${strict[@]}"} --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-budget-usd "$BUDGET" "$prompt" \
       </dev/null ) > "$D/browser-run.jsonl" 2>>"$LOG_FILE"
   cleanup
   jq -r 'select(.type == "result") | .result // empty' "$D/browser-run.jsonl" > "$D/browser-report.md" 2>/dev/null
