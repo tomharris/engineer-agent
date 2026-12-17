@@ -396,6 +396,13 @@ reader will otherwise "fix" back:
   COLLABORATOR authors (as `pr-feedback.sh` does); other rows keep their place with the body
   replaced by `[body withheld: author is <ASSOC>, ...]`. Commit headlines are kept: pushing to the
   pipeline's branch needs write access.
+- **`browser.on_failed` runs on the final product failure only**: the last fix still fails, a fix
+  pushed nothing, or no attempts are left. `env` and could-not-run results retry, so they post
+  nothing. It is a map of actions (today `ticket_comment`, tier `ticket-comment`). The comment is
+  deduped on the PR head (`on-failed.head`), and a handler failure is added to the stop's reason,
+  never replacing it. The comment is posted as a trusted author but carries model text, so it opens
+  with `EA_OWN_COMMENT_PREFIX` and both trackers' comment readers drop it; otherwise a later run
+  would read the browser report as trusted ticket text.
 - **A stop leaves the claim.** Unlike a failed implementation, the PR exists, so `on_fail` does not
   apply.
 - **A stop resumes on new commits.** A stop after the run has started writes two files under
