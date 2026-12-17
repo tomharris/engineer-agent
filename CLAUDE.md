@@ -99,7 +99,8 @@ docs/architecture/          detailed design rationale (read before changing that
 - **`after_pr` (`pr-pipeline.sh`) keeps every external write in bash**: PR from the bash-recorded
   branch, checks, logs, `gh pr ready`, the security adapter, Slite note, PR/Jira comments, Jira transition and
   Slack announce are bash, each behind its own tier (`pr-ready`, `security-review`, `qa-publish`,
-  `jira-transition`, `slack-post`). Fix, browser and QA runs get no `gh`/tracker/network verb and
+  `jira-transition`, `slack-post`, `ticket-comment`). Ticket comments it posts open with
+  `EA_OWN_COMMENT_PREFIX`, which the trusted-comment readers drop. Fix, browser and QA runs get no `gh`/tracker/network verb and
   pass only by side effect (branch moved; nonce-bearing verdict or plan). `contract_checks` are config
   commands bash runs (`env -i`, timeout) and fail into the CI fix loop. QA never re-fetches the
   ticket; its HTTP tests are data, not shell, run only against a 127.0.0.1-pinned server; auth is a

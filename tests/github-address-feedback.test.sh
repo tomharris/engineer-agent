@@ -172,6 +172,12 @@ eq "never reopened, no feedback, closed again, and eligible" \
   "$(verdicts | paste -sd'|' -)"
 
 reset; write_config "[]"
+fb_issue 1 '.comments.nodes[1].body = "engineer-agent: browser test failed for acme/web#1"'
+echo "1" > "$ST/search"
+eq "the pipeline's own comment is not feedback" \
+  "acme/web#1 skip  reopened_with_feedback: no comment since it was closed" "$(verdicts | paste -sd'|' -)"
+
+reset; write_config "[]"
 fb_issue 1 '.comments.nodes[1].createdAt = "2025-11-08T10:00:00Z"'
 fb_issue 2 '.comments.nodes[1].createdAt = "2025-11-08T09:59:59Z"'
 fb_issue 3 '.comments.nodes[1].createdAt = "2025-11-05T09:59:59Z"'

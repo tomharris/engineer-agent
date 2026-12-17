@@ -1182,6 +1182,12 @@ it rechecks the PR identity and starts on the verified commit.
    A `fail` verdict gets up to `browser.fix_attempts` (default 1, max 3) confined fix runs, each
    handed that round's report (`browser-failure-<n>.md`). A fix's new head goes back through step 2,
    with its own CI fix attempts, then the browser test runs again. A fix that pushes nothing stops.
+   With `browser.on_failed: { ticket_comment: true }` and the `ticket-comment` tier, bash comments on
+   the GitHub issue or Jira ticket before that final stop: the reason, the report (links stripped, in
+   a literal block) and a question on how to proceed. One comment per PR head; environment failures
+   post none. Since its report can be published, such a browser run reads only the worktree, the ticket,
+   the diff and the absolute paths in `browser.read_files` (list any file `instructions` names). Replies are not read, but a project with an `address-feedback` job picks up a comment
+   left when the issue is closed and reopened.
    A `VERDICT: env <nonce>` marks a failure outside the branch, such as a backing API answering
    500. It never passes and never gets a fix run. With `browser.heal` (a config command such as
    `docker restart api`, run from the project path under the same `env -i` and the serving lock,

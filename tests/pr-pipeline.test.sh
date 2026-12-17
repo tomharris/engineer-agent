@@ -128,6 +128,10 @@ case "$1 $2" in
     cp "$2" "$ST/pr-comment.md"
     [ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/comment"
     exit "${GH_COMMENT_RC:-0}" ;;
+  "issue comment")
+    while [ "$1" != --body-file ]; do shift; done
+    cp "$2" "$ST/issue-comment.md"
+    exit "${GH_COMMENT_RC:-0}" ;;
 esac
 EOF
 
@@ -181,7 +185,7 @@ case "$*" in
       other)  sel "$pinned"; nav http://localhost:3999/; sel "7696726f-93fa-4d88-9b98-1f8d0c11db6c" ;;
     esac
     for u in ${NAVS:-http://localhost:3999/login back http://localhost:3999}; do nav "$u"; done
-    jq -cn --arg r "Checked the nav.
+    jq -cn --arg r "${REPORT:-Checked the nav.}
 $v" '{type: "result", result: $r}' ;;
   *"Write a QA plan"*)
     nonce="$(printf '%s' "$*" | sed -nE 's/.*QA-NONCE: ([0-9a-f]+).*/\1/p')"
@@ -1487,6 +1491,89 @@ reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 },
 BROWSER=fail run >/dev/null
 eq "browser fix_attempts 2 means two fixes and three tests" "2|3" "$(browser_fix_runs)|$(browser_runs)"
 
+echo "== browser.on_failed"
+OF='{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { fix_attempts: 3, on_failed: { ticket_comment: true }, serve: "exec sleep 300", url: "http://localhost:3999" } }'
+OF1="${OF/fix_attempts: 3/fix_attempts: 1}"
+issue_comments() { grep -c '^issue comment 7 --repo acme/web --body-file' "$ST/calls"; }
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF"
+eq "a browser test that fails after the third fix stops" 1 "$(BROWSER=fail run)"
+eq "three fixes, four tests, one ticket comment" "3|4|1" "$(browser_fix_runs)|$(browser_runs)|$(issue_comments)"
+C="$(cat "$ST/issue-comment.md" 2>/dev/null)"
+has "comment opens with the pipeline's prefix" "engineer-agent: browser test failed for acme/web#7" "$(head -1 "$ST/issue-comment.md" 2>/dev/null)"
+has "comment gives the reason" "browser test still failing after 3 fix attempt(s)" "$C"
+has "comment carries the report" "Checked the nav." "$C"
+has "comment links the PR" "https://github.com/acme/web/pull/42" "$C"
+has "comment asks how to proceed" "How should this proceed?" "$C"
+has "without a feedback job, says replies are not read" "Replies are not picked up automatically." "$C"
+case "$C" in *VERDICT*) bad "the verdict line leaked" ;; *) ok "the verdict line is left out" ;; esac
+eq "the stop is still recorded and pushed once" "stopped|1" "$(res)|$(grep -c . "$NOTIFY_LOG")"
+
+run_again() { : > "$ST/calls"; BROWSER=fail FIX=none run >/dev/null; }
+run_again
+eq "a rerun on the same head does not comment again" 0 "$(issue_comments)"
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF"
+eq "a failure fixed on retry leaves no comment" "0|0" "$(BROWSER=fail-once run)|$(issue_comments)"
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF"
+BROWSER=env run >/dev/null
+eq "an environment failure leaves no comment" 0 "$(issue_comments)"
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF"
+FIX=none BROWSER=fail run >/dev/null
+eq "a fix that pushes nothing is a final failure" 1 "$(issue_comments)"
+has "comment says nothing was pushed" "fix attempt 1 pushed nothing" "$(cat "$ST/issue-comment.md" 2>/dev/null)"
+
+reset; write_config '["pr-ready", "ticket-comment"]'
+BROWSER=fail run >/dev/null
+eq "without on_failed nothing is posted" 0 "$(issue_comments)"
+
+reset; write_config '["pr-ready"]' "$OF1"
+BROWSER=fail run >/dev/null
+eq "without the ticket-comment tier nothing is posted" 0 "$(issue_comments)"
+has "the stop names the missing tier" "add ticket-comment to autonomy.auto_execute" "$(cat "$PD/result")"
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF1"
+GH_COMMENT_RC=1 BROWSER=fail run >/dev/null
+has "a failed comment is named and keeps the failure reason" "browser test still failing after 1 fix attempt(s)" "$(cat "$PD/result")"
+has "the failed comment is in the push" "the ticket comment failed" "$(cat "$NOTIFY_LOG")"
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF1"
+REPORT='```
+@everyone see https://evil.example/x and ~/.local/share/engineer-agent/state/x' BROWSER=fail run >/dev/null
+eq "report text cannot close its literal block" 2 "$(grep -c '```' "$ST/issue-comment.md")"
+eq "report links and engineer-agent paths are removed" 0 "$(grep -cE 'evil.example|share/engineer-agent' "$ST/issue-comment.md")"
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF1"
+cat >> "$EA_CONFIG_FILE" <<'YAML'
+      - id: feedback
+        integration: github-issues
+        action: address-feedback
+        every: 30m
+YAML
+BROWSER=fail run >/dev/null
+has "with a feedback job, says how a reply is picked up" "reopen it with a comment saying what to do" "$(cat "$ST/issue-comment.md" 2>/dev/null)"
+
+browser_args() { grep -- '--chrome' "$CLAUDE_ARGS" | head -1; }
+reset; write_config '["pr-ready", "ticket-comment"]' "${OF1/fix_attempts: 1/fix_attempts: 1, read_files: [\"/srv/seeds.rb\"]}"
+BROWSER=pass run >/dev/null
+has "a publishable report's run may read the configured file" "Read(//srv/seeds.rb)" "$(browser_args)"
+has "and loads no settings or MCP servers from the branch" "--setting-sources user --strict-mcp-config" "$(browser_args)"
+has "and is denied shell, write, web and delegation tools" "--disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Agent Skill --allowedTools" "$(browser_args)"
+has "and the diff bash wrote" "Read(/$PD/browser-change.diff)" "$(browser_args)"
+browser_args | grep -qE -- '--allowedTools (.* )?(Read|Glob|Grep) |Bash\(git' && bad "publishable run has unscoped reads: $(browser_args | cut -c1-400)" || ok "a publishable report's run has no unscoped read or git verb"
+grep -q '^+++ b/a.txt' "$PD/browser-change.diff" && ok "the diff file holds the branch's change" || bad "no branch diff"
+
+reset
+printf '%s\tweb.auto\tready\tENG-7\tjira\n' "$ITEM" > "$EA_AGENT_DIR/state/autopilot-items.tsv"
+AGENT_EXTRA='  jira:
+    site: "acme.atlassian.net"
+    email: "t@t"
+    api_token_env: "T_JIRA"' JOB_INTEG=jira write_config '["pr-ready", "ticket-comment"]' "$OF1"
+T_JIRA=x BROWSER=fail run >/dev/null
+has "a Jira ticket gets the comment" "engineer-agent: browser test failed for ENG-7" "$(grep 'POST .*/issue/ENG-7/comment' "$ST/curl.log" 2>/dev/null)$(cat "$ST/curl.stdin" 2>/dev/null)"
+
 echo "== browser environment failures"
 HEAL_CFG='{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { heal: "echo ${GITHUB_TOKEN:-none} ${HOME:+home} >> '"$TMP"'/heal.runs", serve: "exec sleep 300", url: "http://localhost:3999" } }'
 heal_runs() { grep -c . "$TMP/heal.runs" 2>/dev/null || echo 0; }
@@ -1890,6 +1977,16 @@ write_config '[]' '{ ci: { fix_attempts: 5 } }'
 eq "fix_attempts above 3 is refused" "after_pr.ci.fix_attempts '5' must be 0-3" "$(valid)"
 write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", fix_attempts: 4 } }'
 eq "browser fix_attempts above 3 is refused" "after_pr.browser.fix_attempts '4' must be 0-3" "$(valid)"
+write_config '[]' "$OF"
+eq "browser.on_failed is valid" "" "$(valid)"
+write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", on_failed: { coment: true } } }'
+eq "an unknown on_failed key is refused" "after_pr.browser.on_failed: unknown key 'coment' (allowed: ticket_comment)" "$(valid)"
+write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", on_failed: { ticket_comment: maybe } } }'
+eq "a non-boolean ticket_comment is refused" "after_pr.browser.on_failed.ticket_comment 'maybe' must be true or false" "$(valid)"
+write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", read_files: ["/srv/**"] } }'
+eq "a read_files glob is refused" "after_pr.browser.read_files '/srv/**' must be an absolute file path" "$(valid)"
+write_config '[]' '{ browser: { serve: "x", url: "http://localhost:1", on_failed: comment } }'
+eq "a scalar on_failed is refused" "after_pr.browser.on_failed must be a map (ticket_comment: true)" "$(valid)"
 write_config '[]' '{ security: { fix_attempts: 1 } }'
 eq "security without a command is refused" "after_pr.security.command is required" "$(valid)"
 write_config '[]' '{ security: { command: "bin/review" } }'

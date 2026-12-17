@@ -222,6 +222,7 @@ agent:
   #   slack-react      status emoji on the Slack message an item came from (agent.slack.reactions)
   #   pr-comment       cr-qa: post the review verdict on the PR
   #   jira-comment     cr-qa: post the QA result on the ticket
+  #   ticket-comment   after_pr: browser.on_failed comment on the GitHub issue or Jira ticket
   # Everything not named here (Slack answers, PR approve/request-changes, issue creation,
   # non-draft PRs) always requires approval.
   # A jira implement-next job runs unattended only with BOTH "implement" (start the confined
@@ -550,6 +551,10 @@ projects:
     #         setup_timeout: 20m         # default 20m
     #         lock: cloud-agent          # optional machine-wide lock while serving (lock_timeout, default 20m)
     #         fix_attempts: 1            # 0-3 fix runs on a fail verdict; each goes through CI, then a retest
+    #         on_failed:                 # optional; when the last fix still fails, before the pipeline stops
+    #           ticket_comment: true     #   comment the failure report and ask how to proceed (tier "ticket-comment")
+    #         read_files: ["/abs/api/db/seeds.rb"]  # with ticket_comment the run reads only the branch, ticket
+    #                                    #   and diff; list any other file the instructions point at
     #         heal: "docker restart api" # optional; on an env verdict (backing service broken, not the
     #                                    #   branch) run once, then retest the same head (heal_timeout, default 10m)
     #         instructions: "Log in as the seeded demo user (password in db/seeds.rb)."  # never a secret

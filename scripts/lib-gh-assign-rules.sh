@@ -160,7 +160,7 @@ _gr_fields() {
   [ -n "$board" ] && printf '%s' ' projectItems(first: 50) { pageInfo { hasNextPage } nodes { id isArchived project { id number owner { ... on Organization { login } ... on User { login } } } status: fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
   [ "$linked" = 1 ] && printf '%s' ' closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount } linkedBranches(first: 1) { totalCount } xrefs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) { totalCount nodes { ... on CrossReferencedEvent { source { ... on PullRequest { state } } } } }'
   [ "$blockers" = 1 ] && printf '%s' ' blockedBy(first: 50) { totalCount nodes { state closedAt } }'
-  [ "$reopen" = 1 ] && printf '%s' " $GR_REOPEN_FIELDS comments(last: 100) { totalCount nodes { createdAt } }"
+  [ "$reopen" = 1 ] && printf '%s' " $GR_REOPEN_FIELDS comments(last: 100) { totalCount nodes { createdAt body } }"
   return 0
 }
 
@@ -245,7 +245,7 @@ _gr_facts() {
      | ([.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt <= $r) | .createdAt] | max // $r) as $w
      | l("reopened_at"; $r),
        l("closed_after_reopen"; $r != "" and ([.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt > $r)] | length) > 0),
-       l("feedback_count"; if $r == "" then 0 else [.comments.nodes[]? | select(.createdAt > $w)] | length end))
+       l("feedback_count"; if $r == "" then 0 else [.comments.nodes[]? | select(.createdAt > $w and ((.body // "") | startswith("engineer-agent: ") | not))] | length end))
   ' "$1"
 }
 
@@ -599,8 +599,11 @@ gr_untrusted_reason() {
 
 # _GR_FEEDBACK_JQ — defines $r (latest reopen), $w (the close it undid; $r if none is known) and $fb
 # (comments after $w) on the fetched issue. The window starts at the close, not the reopen: GitHub's
-# "Reopen with comment" stamps the comment at, or a second before, the reopen.
-_GR_FEEDBACK_JQ='.data.repository.issue as $i
+# "Reopen with comment" stamps the comment at, or a second before, the reopen. Comments the pipeline
+# posted (EA_OWN_COMMENT_PREFIX) are dropped first: they carry model text under a trusted login.
+_GR_FEEDBACK_JQ='def own: (.body // "") | startswith("engineer-agent: ");
+  (.data.repository.issue | ([.comments.nodes[]? | select(own)] | length) as $n
+    | if $n == 0 then . else .comments.nodes |= map(select(own | not)) | .comments.totalCount -= $n end) as $i
   | ([$i.reopens.nodes[]? | select(.__typename == "ReopenedEvent")] | max_by(.createdAt)) as $ev
   | ($ev.createdAt // "") as $r
   | ([$i.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt <= $r) | .createdAt] | max // $r) as $w
