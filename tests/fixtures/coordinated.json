@@ -1,0 +1,9 @@
+[
+  [{"consumer":null},"implement consumer"],
+  [{"producer":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"recheck consumer contract"],
+  [{"closed":true},"human recovery"],
+  [{"approved":false},"await approval"],
+  [{"verified":null},"verify pair"],
+  [{"required":["web"]},"handoff"],
+  [{},"human review"]
+]
