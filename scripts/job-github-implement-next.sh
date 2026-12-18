@@ -146,8 +146,14 @@ if [ "${EA_WORKFLOW_HISTORY:-}" = 1 ]; then
 fi
 DRAFT="${AGENT_DIR}/queue/drafts/${ITEM}"
 mkdir -p "$(dirname "$DRAFT")" "$PR_PIPELINE_DIR/${ITEM%.md}" &&
+  gr_block_digest "$TMPD/issue.json" "$SLUG" "$IDX" > "$PR_PIPELINE_DIR/${ITEM%.md}/inputs" &&
   gr_pick_digest "$TMPD/issue.json" "$SLUG" "$IDX" > "$PR_PIPELINE_DIR/${ITEM%.md}/pick.sha256" ||
   { err "could not record pick for $KEY"; exit 1; }
+block="$EA_AGENT_DIR/state/blocked/$JOB-${KEY/\//_}.json"
+if [ -f "$block" ]; then
+  [ "$(jq -r .digest "$block")" != "$(cat "$PR_PIPELINE_DIR/${ITEM%.md}/inputs")" ] || defer_selection "unchanged blocker"
+  mv "$block" "$block.resumed" || defer_selection "cannot retire blocker"
+fi
 write_ticket_item --path "$DRAFT" --type ticket --source github --source-url "$URL" --source-id "$SID" \
   --title "$(jq -r "${I}.title // \"\"" "$TMPD/issue.json")" --priority "$prio" \
   --created-at "$(iso_now)" --project "$SLUG" --ticket-key "#${NUM}" --state Open \
@@ -227,6 +233,7 @@ case "$rc" in
   4) err "PR verification unresolved for ${KEY}; claim retained, inspect state/pr-pipeline/${ITEM%.md}/needs-reconciliation"
      push_ack urgent "PR verification unresolved for ${KEY}. Claim and worktree retained for review."
      exit 1 ;;
+  7) exit 0 ;;
   3|5) exit 0 ;;
   *) if [ -e "$DRAFT" ]; then   # release failed: see autopilot_release
        err "implementation of ${KEY} did not complete and releasing its claim failed; the claim may still be held"

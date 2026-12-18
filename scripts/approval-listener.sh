@@ -494,6 +494,8 @@ handle_line() {
   elif [ "$ap_rc" = 1 ]; then
     log "WARN: approve ${item} did not complete; claim rolled back. See log above."
     push_ack urgent "⚠️ Failed: approve ${item} — claim rolled back"
+  elif [ "$ap_rc" = 7 ]; then
+    log "blocked implementation for ${item}"
   elif [ "$ap_rc" = 5 ]; then
     log "skipped stale approval for ${item}"
   elif [ "$ap_rc" = 3 ]; then

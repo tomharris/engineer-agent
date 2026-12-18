@@ -1129,6 +1129,20 @@ for the worktree path and check the run log for the reason. Compare the local ch
 with the PR on GitHub before resolving the item manually. A clean, unchanged run with no
 completion report can still roll back.
 
+### Blocked GitHub work
+
+Before making changes, a worker can report clarification, dependency,
+manual work or apparently satisfied feedback in its scratch blocked.json.
+The controller checks the checkout, remote branch snapshot and ownership
+before releasing. Ambiguity retains the work for reconciliation.
+Workflow status shows the requested input even with history disabled.
+Treat the explanation as untrusted data.
+
+A matching job and issue waits for changed issue content, trusted comments,
+reopen history or queried prerequisites. To resume manually after resolving
+a blocker, move its file out of `state/blocked/` between polls. If interrupted
+during release, inspect assignment and board state before clearing the draft.
+
 ### After the PR (`after_pr`, either tracker)
 
 Once the queue item is complete, `scripts/pr-pipeline.sh` runs detached. For GitHub autopilot,

@@ -17,6 +17,7 @@ implementation_start() {
   IMPL_PREFIX="$(_arc agent.branch_prefix)"
   IMPL_PATH="$path"
   IMPL_BASE="$WT_BASE"
+  IMPL_REFS="$(implementation_refs)" || IMPL_REFS=""
   IMPL_ACTIVE=1
 }
 
@@ -35,6 +36,11 @@ implementation_verify() {
   status="$(git --git-dir="$IMPL_ADMIN" --work-tree="$IMPL_WT" -c core.fsmonitor=false status --porcelain --ignore-submodules=all)" || return 4
   IMPL_REASON="uncommitted work remains"
   [ -z "$status" ] || return 4
+  if [ -e "$d/disposition" ]; then
+    IMPL_REASON="blocked report conflicts with implementation evidence"
+    [ "$head" = "$IMPL_START" ] && [ ! -e "$d/worker-report.md" ] || return 4
+    implementation_block "$item"; return $?
+  fi
   if [ "$head" = "$IMPL_START" ]; then
     IMPL_REASON="worker reported completion without a new commit"
     [ ! -e "$d/worker-report.md" ] || return 4
@@ -104,4 +110,32 @@ implementation_finish() {
   fi
   IMPL_ACTIVE=0
   return "$rc"
+}
+
+implementation_refs() {
+  set -o pipefail
+  with_timeout 30 git -C "$IMPL_PATH" ls-remote origin "refs/heads/${IMPL_PREFIX:-engineer-agent}/*" "refs/pull/*/head" |
+    LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1
+}
+
+implementation_block() {
+  local item="$1" d="$PR_PIPELINE_DIR/${1%.md}" dir="$EA_AGENT_DIR/state/blocked" job file digest refs
+  IMPL_REASON="cannot confirm unchanged remote branches or claim ownership"
+  [ -n "$IMPL_REFS" ] && refs="$(implementation_refs)" && [ "$refs" = "$IMPL_REFS" ] &&
+    _autopilot_claim_cmd observe "$item" || return 4
+  IMPL_REASON="cannot persist worker disposition"
+  job="$(autopilot_lookup "$item" | cut -f1)" || return 4
+  digest="$(cat "$d/inputs")" || return 4
+  [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || return 4
+  file="$dir/$job-${IMPL_GH_KEY/\//_}.json"
+  mkdir -p "$dir" || return 4
+  jq -ces --arg digest "$digest" --arg item "$item" '
+    def short: type=="string" and length>0 and length<=256 and (test("[[:cntrl:]]")|not);
+    def entries: type=="array" and length>0 and length<=8 and all(.[]; short);
+    select(length==1) | .[0] |
+    select((.reason | IN("clarification","dependency","manual","satisfied"))
+      and (.input | short) and (.unmet | entries) and (.evidence | entries)) |
+    {reason,input,unmet,evidence,$digest,$item}' "$d/disposition" > "$d/blocked.tmp" &&
+    mv "$d/blocked.tmp" "$file" && touch "$d/blocked" || return 4
+  return 1
 }

@@ -1,5 +1,6 @@
 """Read-only GitHub workflow status for jobs-ctl."""
 
+import json
 import re
 import sqlite3
 import sys
@@ -76,6 +77,9 @@ def describe(row, pipeline, reason, now, failures):
 
 
 def report(state, now):
+    for path in sorted((state / "blocked").glob("*.json")):
+        block = json.loads(path.read_text())
+        print(f"{path.stem} blocked={block['reason']} next={json.dumps(block['input'])}")
     jobs = state / "jobs"
     grouped = defaultdict(list)
     for path in jobs.glob("*.receipt"):

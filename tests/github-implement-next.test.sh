@@ -37,6 +37,7 @@ printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$NOTIFY_LOG"\n' > "$TMP/bin/notify
 cat > "$TMP/bin/git" <<'EOF'
 #!/bin/bash
 case "$*" in
+  *"ls-remote origin "*"refs/pull/"*) [ ! -e "$ST/remote-outage" ]; exit ;;
   *"ls-remote origin refs/heads/engineer-agent/issue-1-fix") printf '%s\trefs/heads/engineer-agent/issue-1-fix\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; exit ;;
   *"config --get remote.origin.url") echo git@github.com:acme/web.git; exit ;;
   *"rev-parse --git-common-dir") echo "$ST/common"; exit ;;
@@ -68,6 +69,11 @@ prev=""; for a in "$@"; do
 done
 item="$(printf '%s' "$*" | sed -nE "s/.*queue item '([^']+)'.*/\1/p")"
 printf '%s\n' "$item" >> "$CLAUDE_LOG"
+if [ "${FAKE_IMPL:-}" = blocked ]; then
+  [ -z "${REMOTE_OUTAGE:-}" ] || touch "$ST/remote-outage"
+  echo '{"reason":"clarification","unmet":["login"],"evidence":["issue"],"input":"which account"}' > "$(head -1 "$ST/scratch")/blocked.json"
+  exit 0
+fi
 if [ "${FAKE_IMPL:-ok}" != fail ]; then
   row="$EA_AGENT_DIR/state/pr-pipeline/${item%.md}/feedback_branch"
   if [ -s "$row" ]; then cut -d'|' -f2 "$row"; else echo engineer-agent/issue-1-fix; fi > "$ST/pushed"
@@ -428,6 +434,33 @@ reset; mkissue 1 lead "" '.userContentEdits = {totalCount: 200, nodes: []}'
 untrusted_case "truncated edit history" "edit history truncated; cannot verify edits"
 reset
 untrusted_case "no trusted_authors" "no trusted_authors configured" "[]"
+
+reset; write_config "[implement, github-claim]"
+echo 1 > "$ST/search"
+mkdir "$TMP/release"
+EA_CAPTURE="$TMP/release" FAKE_IMPL=blocked run_job
+eq "blocked claim released" "|Ready" "$(state 1)"
+run_job
+eq "unchanged blocker skips the next poll" 1 "$(grep -c . "$CLAUDE_LOG")"
+eq "no completed ticket" 0 "$(ls "$Q/completed" | wc -l | tr -d ' ')"
+python3 "$REPO_ROOT/scripts/workflow_status.py" "$EA_AGENT_DIR/state" "$EA_NOW" | grep -q 'clarification.*which account' && ok "resume input shown" || bad "missing blocker"
+echo "1 2" > "$ST/search"
+run_job
+eq "other issues remain eligible" "tom|In Progress" "$(state 2)"
+echo 1 > "$ST/search"
+mkissue 1 lead ready '.comments={totalCount:1,nodes:[{author:{login:"lead"},body:"Use account two",createdAt:"2025-11-10T21:00:00Z"}]}'
+run_job
+eq "trusted answer permits a new attempt" 3 "$(grep -c . "$CLAUDE_LOG")"
+mv "$EA_AGENT_DIR" "$TMP/after"
+cp -R "$TMP/release/unassign" "$EA_AGENT_DIR"
+before="$(writes)"
+EA_WORKFLOW_RECONCILE=1 run_job
+eq "interrupted release never repeats a write" "$before" "$(writes)"
+
+reset; write_config "[implement, github-claim]"
+REMOTE_OUTAGE=1 FAKE_IMPL=blocked run_job
+eq "unknown remote effects retain claim" "tom|In Progress" "$(state 1)"
+eq "remote outage leaves a reconciliation marker" 1 "$(find "$EA_AGENT_DIR/state" -name needs-reconciliation | wc -l | tr -d ' ')"
 
 echo "== job: full autonomy"
 reset; write_config "[implement, github-claim]"
