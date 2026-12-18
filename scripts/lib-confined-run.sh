@@ -444,7 +444,7 @@ run_ticket_implementation() {
   # notify.sh FYI on top of the listener's own outcome ack.
   local finalize="To finalize the queue item, WRITE the completed record to ${AGENT_DIR}/queue/completed/${item} (status: completed). You do NOT need to delete the drafts/ original — the listener reconciles that afterward; do not spend effort trying to remove it. Operate ONLY inside this working directory (plus writing that one completed/ queue file)."
   if [ -n "${IMPL_GH_KEY:-}" ]; then
-    finalize="For a new PR include the exact line 'Closes: ${IMPL_GH_KEY}' in its body. The controller handles queue completion after verifying GitHub. Override skill instructions to write or move queue files. Leave the draft untouched and stay on the pushed branch."
+    finalize="For a new PR include the exact line 'Closes: ${IMPL_GH_KEY}' in its body. The controller handles queue completion after verifying GitHub. Override skill instructions to write or move queue files. Leave the draft untouched and stay on the pushed branch. If blocked BEFORE edits or remote writes, leave the checkout untouched and write only ${scratch}/blocked.json with reason (clarification, dependency, manual, or satisfied for apparently resolved feedback), input (what would allow resume), unmet and evidence (each a list of 1-8 short strings, e.g. criterion and issue references). No secrets. Keep every string under 256 characters."
   fi
   local prompt="Execute the approved engineer-agent queue item '${item}' (decision: approve). \
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
@@ -488,6 +488,15 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
       --max-budget-usd "$budget" \
       "$prompt" \
       </dev/null ) >> "$LOG_FILE" 2>&1
+  if [ -n "${IMPL_GH_KEY:-}" ] && { [ -e "$scratch/blocked.json" ] || [ -L "$scratch/blocked.json" ]; }; then
+    local disposition="$PR_PIPELINE_DIR/${item%.md}/disposition"
+    if [ -f "$scratch/blocked.json" ] && [ ! -L "$scratch/blocked.json" ]; then
+      head -c 8193 "$scratch/blocked.json" > "$disposition" || return 4
+      [ "$(wc -c < "$disposition")" -le 8192 ] || : > "$disposition"
+    else
+      : > "$disposition" || return 4
+    fi
+  fi
   rm -rf "$scratch"
 
   if [ -n "${IMPL_GH_KEY:-}" ]; then
@@ -788,6 +797,9 @@ autopilot_claim()   { _autopilot_claim_cmd claim "$@"; }
 # other failure may leave the claim held: the draft stays as the human's handle on it.
 autopilot_release() {
   local rc
+  if [ -f "$PR_PIPELINE_DIR/${1%.md}/blocked" ]; then
+    mkdir "$PR_PIPELINE_DIR/${1%.md}/release-started" || return 4
+  fi
   workflow_event "$1" release_intent
   _autopilot_claim_cmd release "$1"; rc=$?
   case "$rc" in
@@ -940,6 +952,7 @@ autopilot_implement() {
 
 _autopilot_run() {
   local item="$1" budget="$2" rc draft="${AGENT_DIR}/queue/drafts/$1" unattended=1 tgt from
+  local IMPL_REFS=""
   shift 2
   [ "${1:-}" = --approved ] && unattended=0
   local IMPL_GH_KEY="" IMPL_VERIFIED="" IMPL_ACTIVE=0 IMPL_PATH IMPL_START IMPL_ADMIN IMPL_REPO IMPL_PREFIX IMPL_BASE IMPL_WT=""
@@ -980,7 +993,7 @@ _autopilot_run() {
   workflow_event "$item" implementation_intent
   run_ticket_implementation "$item" "$budget" "$unattended"; rc=$?
   [ "$rc" != 4 ] || return 4
-  if [ -z "$IMPL_VERIFIED" ] && [ -e "$draft" ] && tgt="$(_handoff_accept "$item" "$unattended")"; then
+  if [ ! -f "$PR_PIPELINE_DIR/${item%.md}/blocked" ] && [ -z "$IMPL_VERIFIED" ] && [ -e "$draft" ] && tgt="$(_handoff_accept "$item" "$unattended")"; then
     if [ -n "$CAPACITY_TOKEN" ]; then
       if [ -f "$PR_PIPELINE_DIR/${item%.md}/feedback_branch" ]; then
         IFS='|' read -r _ branch _ < "$PR_PIPELINE_DIR/${item%.md}/feedback_branch"
@@ -1002,6 +1015,11 @@ _autopilot_run() {
     [ "$rc" != 4 ] || return 4
   fi
   HANDOFF_PROMPT="" HANDOFF_NONCE=""
+  if [ -f "$PR_PIPELINE_DIR/${item%.md}/blocked" ]; then
+    autopilot_release "$item" || return 1
+    push_ack normal "Blocked on $key. See workflow status for required input."
+    return 7
+  fi
   if [ -n "$IMPL_GH_KEY" ] && [ -n "$IMPL_VERIFIED" ]; then
     pr_pipeline_launch "$item" "$IMPL_VERIFIED"
     return 0

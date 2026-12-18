@@ -487,6 +487,10 @@ gr_select() {
         [[ "$sid" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]+$ ]] || { _ar_trace "  ?  skip  not an issue"; continue; }
         qsid="$(gr_queue_sid "$TMPD/issue.json" "$sid" "$action")"
         [ -n "$qsid" ] || { _ar_trace "  ${sid}  skip  reopened_with_feedback: never reopened"; continue; }
+        if gr_blocked "$slug" "$idx" "$sid"; then
+          _ar_trace "  ${sid}  skip  waiting for changed inputs"
+          continue
+        fi
         hit="$(queue_lookup ticket "$qsid")"
         if [ -n "$hit" ] && ! { [ "$action" = implement-next ] && _gr_rejection_expired "$TMPD/issue.json" "$qsid" "${hit%%	*}"; }; then
           _ar_trace "  ${sid}  skip  already queued (${hit%%	*})"
@@ -540,6 +544,7 @@ gr_issue_fetch() {
       edits: timelineItems(itemTypes: [RENAMED_TITLE_EVENT, LABELED_EVENT, UNLABELED_EVENT], first: 100) {
         totalCount nodes { __typename ... on RenamedTitleEvent { actor { login } } ... on LabeledEvent { actor { login } } ... on UnlabeledEvent { actor { login } } } }
       $GR_COMMENT_FIELDS
+      cycle: timelineItems(itemTypes: [REOPENED_EVENT], last: 1) { nodes { ... on ReopenedEvent { createdAt } } }
       $extra
     } } }" "${vars[@]}"
 }
@@ -720,4 +725,26 @@ gr_branch_pusher_verdict() {
     else ([.[] | (.actor.login // "") | ascii_downcase | select(. != $me)] | first) as $o
       | if $o == null then "ok" elif $o == "" then "pushed by an unknown user" else "pushed by \($o)" end
     end' 2>/dev/null || echo "branch activity unreadable"
+}
+
+# Ignore assignment, board transitions, updatedAt and untrusted comments.
+gr_block_digest() {
+  jq -ceS --arg trusted "$(_arcl "projects.$2.job.$3.trusted_authors")" '
+    ($trusted | ascii_downcase | split("\n")) as $ok |
+    def trusted: (.login // "" | ascii_downcase) as $l | $l != "" and ($ok | index($l)) != null;
+    .data.repository.issue | select(.id) |
+    {id,title,body,labels,blockedBy,cycle,reopens,feedbackPrs,refPrs,
+     comments:[.comments.nodes[]? | select((.author | trusted)
+       and ((.body // "") | startswith("engineer-agent: ") | not)
+       and (.userContentEdits.totalCount // 0) <= (.userContentEdits.nodes // [] | length)
+       and all(.userContentEdits.nodes[]?; .editor | trusted))]}' "$1" | shasum -a 256 | cut -d' ' -f1
+}
+
+gr_blocked() {
+  local file="$EA_AGENT_DIR/state/blocked/$1.$(_arc "projects.$1.job.$2.id")-${3/\//_}.json" digest
+  [ -f "$file" ] || return 1
+  gr_issue_fetch "$TMPD/current.json" "${3%#*}" "${3##*#}" "$1" "$2" || return 0
+  digest="$(gr_block_digest "$TMPD/current.json" "$1" "$2")" || return 0
+  [ "$digest" = "$(jq -r .digest "$file")" ] && return 0
+  return 1
 }
