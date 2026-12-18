@@ -209,3 +209,5 @@ PY
 Confirm the printed version matches the backup.
 Changes made after the backup stay in the preserved database. Opening the restored copy with
 newer code would immediately upgrade it again.
+
+The Workflow store PR check exercises the runner-provided Python on Linux and macOS. Check the actual scheduler PATH separately before rollout.
