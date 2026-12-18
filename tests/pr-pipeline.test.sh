@@ -88,6 +88,15 @@ case "$1 $2" in
   "api user") echo "${GH_ME:-tom}" ;;
   "api repos/acme/web/issues/7") cat "$ST/issue" ;;
   "api repos/acme/web/pulls/42") cat "$ST/pull" ;;
+  "api repos/acme/web/actions/jobs/1/rerun")
+    [ "${DENY_RERUN:-}" != 1 ] || exit 1
+    echo 2 > "$ST/attempt"
+    [ "${EXHAUST:-}" != 1 ] || exit 0
+    printf 'pass\tBuild\thttps://github.com/acme/web/actions/runs/11/job/2\n' > "$ST/checks.default" ;;
+  "api repos/acme/web/actions/runs/11")
+    jq -n --arg sha "$(head)" --argjson n "$(cat "$ST/attempt" 2>/dev/null || echo 1)" '{id:11,repository:{full_name:"acme/web"},head_sha:$sha,pull_requests:[{number:42}],run_attempt:$n,status:"completed",conclusion:(if $n==1 then "failure" else "success" end)}' ;;
+  "api repos/acme/web/actions/jobs/1")
+    jq -n --arg sha "$(head)" '{id:1,run_id:11,head_sha:$sha,run_attempt:1,conclusion:"failure",steps:[{name:"Run actions/checkout@v4",conclusion:"failure"}]}' ;;
   "api repos/"*)   # repository activity: $ST/activity.json; GH_API_FAIL=1 fails it
     [ -z "${GH_API_FAIL:-}" ] || exit 1
     cat "$ST/activity.json" 2>/dev/null || echo '[]' ;;
@@ -119,7 +128,7 @@ case "$1 $2" in
                   conclusion: ({"pass": "SUCCESS", "fail": "FAILURE", "skipping": "SKIPPED", "cancel": "CANCELLED"}[.[0]] // null)} end]}' \
           | jq -r "$2" ;;
     esac ;;
-  "run view")  echo "log of run $3: expected 1 got 2" ;;
+  "run view")  if [ "${TRANSPORT:-}" = 1 ]; then echo "${OTHER_ERROR:-}"; printf 'Build\tRun actions/checkout@v4\tfatal: unable to access repo GnuTLS recv error\n'; exit; fi; echo "log of run $3: expected 1 got 2" ;;
   "pr ready")
     echo false > "$ST/isdraft"
     [ -z "${EA_CAPTURE:-}" ] || cp -R "$EA_AGENT_DIR" "$EA_CAPTURE/ready" ;;
@@ -1390,6 +1399,37 @@ eq "without the tiers: no transition, no announce, still ready" "0|0|ready" "$(t
 grep -q 'add jira-transition to autonomy.auto_execute' "$NOTIFY_LOG" && grep -q 'add slack-post to autonomy.auto_execute' "$NOTIFY_LOG" \
   && ok "pushes say how to enable each" || bad "push: $(cat "$NOTIFY_LOG")"
 
+reset; write_config '["pr-ready"]' '{ mark_ready: true, rerun_checkout: true }'
+printf 'fail\tBuild\thttps://github.com/acme/web/actions/runs/11/job/1\n' > "$ST/checks.default"
+export TRANSPORT=1
+eq "checkout transport rerun succeeds" 0 "$(run)"
+eq "one rerun and no code fix" "1|0|1" "$(grep -c 'actions/jobs/1/rerun' "$ST/calls")|$(fix_runs)|$(readied)"
+for mode in manual denied exhausted moved; do
+  reset
+  allow=true
+  [ "$mode" != manual ] || allow=false
+  write_config '["pr-ready"]' "{ mark_ready: true, rerun_checkout: $allow }"
+  printf 'fail\tBuild\thttps://github.com/acme/web/actions/runs/11/job/1\n' > "$ST/checks.default"
+  case "$mode" in
+    denied) DENY_RERUN=1 run >/dev/null; run >/dev/null ;;
+    exhausted) EXHAUST=1 run >/dev/null ;;
+    moved) LATE_PUSH=1 run >/dev/null ;;
+    manual) run >/dev/null ;;
+  esac
+  case "$mode" in
+    denied|exhausted) count=1 ;;
+    *) count=0 ;;
+  esac
+  eq "$mode checkout leaves PR in draft" "$count|0|0" "$(grep -c 'actions/jobs/1/rerun' "$ST/calls")|$(fix_runs)|$(readied)"
+done
+for error in "authentication failed" "couldn't find remote ref" "merge conflict"; do
+  reset; write_config '["pr-ready"]' '{ mark_ready: true, rerun_checkout: true }'
+  printf 'fail\tBuild\thttps://github.com/acme/web/actions/runs/11/job/1\n' > "$ST/checks.default"
+  OTHER_ERROR="$error" FIX=none run >/dev/null
+  eq "$error excludes rerun" 0 "$(grep -c 'actions/jobs/1/rerun' "$ST/calls")"
+done
+unset TRANSPORT
+
 echo "== CI fix"
 reset; write_config '["pr-ready"]'
 printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\npass\tlint\thttps://x\n' > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
@@ -2011,7 +2051,9 @@ valid() { ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.
 write_config '[]'
 eq "the default after_pr is valid" "" "$(valid)"
 write_config '[]' '{ mark_redy: true }'
-eq "unknown after_pr key is refused" "after_pr: unknown key 'mark_redy' (allowed: budget_usd max_runtime mark_ready ci browser security qa transition announce)" "$(valid)"
+eq "unknown after_pr key is refused" "after_pr: unknown key 'mark_redy' (allowed: budget_usd max_runtime mark_ready ci browser security qa transition announce rerun_checkout)" "$(valid)"
+write_config '[]' '{ rerun_checkout: maybe }'
+eq "invalid rerun permission is refused" "after_pr.rerun_checkout must be true or false" "$(valid)"
 write_config '[]' '{ browser: { serve: "npm run dev", url: "https://staging.example.com" } }'
 eq "a non-localhost browser url is refused" "after_pr.browser.url must be an http://localhost[:port] URL (the branch is served locally)" "$(valid)"
 write_config '[]' '{ browser: { url: "http://localhost:3000" } }'
