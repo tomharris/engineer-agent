@@ -1,0 +1,44 @@
+profiles:
+  standard:
+    integration: github-issues
+    every: 10m
+    trusted_authors: [alice, bob]
+    budget_usd: 5
+    guards: {daily_cap: 2}
+    board: {owner: demo, number: 1}
+    after_pr: {mark_ready: false}
+projects:
+  api:
+    tracker: github-issues
+    github: {owner: demo, repos: [api]}
+    exec: {allowed_commands: [make]}
+    jobs:
+      - id: build
+        profile: standard
+        action: implement-next
+        rules:
+          - name: ready
+            query: label:ready
+            claim: {assign: self}
+  web:
+    tracker: github-issues
+    github: {owner: demo, repos: [web]}
+    exec: {allowed_commands: [npm]}
+    jobs:
+      - id: feedback
+        profile: standard
+        action: address-feedback
+        trusted_authors: [alice]
+        rules:
+          - name: reopened
+            query: label:web
+            require: {reopened_with_feedback: true}
+            claim: {assign: self}
+  legacy:
+    tracker: github-issues
+    github: {owner: demo, repos: [legacy], issues: {assignee: alice}}
+    jobs:
+      - id: watch
+        integration: github-issues
+        action: watch
+        every: 1h
