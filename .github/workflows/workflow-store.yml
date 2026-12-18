@@ -1,0 +1,19 @@
+name: Workflow store
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  prototype:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check runner runtime and exercise SQLite recovery
+        run: |
+          python3 -c 'import sys, sqlite3; print(sys.executable, sys.version, sqlite3.sqlite_version); assert sys.version_info >= (3, 9) and hasattr(sqlite3.Connection, "backup")'
+          bash tests/workflow-store.test.sh
