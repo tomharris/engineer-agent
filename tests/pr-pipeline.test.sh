@@ -344,7 +344,18 @@ browser_fix_runs() { grep -c 'A browser test of pull request' "$CLAUDE_ARGS"; }
 browser_runs() { cat "$ST/browser.n" 2>/dev/null || echo 0; }
 sec_fix_runs() { grep -c 'A security review of pull request' "$CLAUDE_ARGS"; }
 secrev_calls() { if [ -f "$ST/secrev.args" ]; then grep -c . "$ST/secrev.args"; else echo 0; fi; }
+reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', smoke: { dependency: 'test -f $TMP/recovered || { touch $TMP/recovered; exit 1; }' } } }"
+eq "second setup reacquires the lock and serves" 0 "$(run)"
+eq "only healthy server explored" "1|0|1" "$(browser_runs)|$(browser_fix_runs)|$(readied)"
 SECCMD="command: \"$TMP/bin/security-review\""
+
+for probe in dependency device login; do
+  reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', smoke: { $probe: 'echo secret; exit 1' } } }"
+  eq "$probe outage stops" 1 "$(run)"
+  eq "$probe prevents exploration and code fixes" "0|0|0" "$(browser_runs)|$(browser_fix_runs)|$(readied)"
+  eq "$probe retried once" 2 "$(grep -c "$probe failed" "$PD/smoke.log")"
+done
+
 SEC="{ mark_ready: true, ci: { fix_attempts: 0 }, security: { $SECCMD } }"
 
 # sweep [job] — one autopilot tick's resume sweep; relaunched pipelines run in the foreground.

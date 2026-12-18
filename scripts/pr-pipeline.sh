@@ -534,6 +534,22 @@ heal_env() {
   [ "$rc" = 0 ] || { SERVE_ERR="browser.heal failed (see ${D}/serve.log)"; return 1; }
 }
 
+# Only stage and outcome are persisted. Login helpers may handle credentials.
+browser_smoke() {
+  local stage cmd
+  for stage in dependency device login; do
+    cmd="$(_arc "$P.browser.smoke.$stage")"
+    [ -n "$cmd" ] || continue
+    if ! ( cd "$WT" && with_timeout 30 env -i "${SERVE_ENV[@]}" EA_BROWSER_URL="$url" \
+        EA_CHROME_DEVICE="$dev" bash -c "$cmd" ) </dev/null >/dev/null 2>&1; then
+      printf '%s %s failed\n' "$sha" "$stage" >> "$D/smoke.log"
+      BT="$stage smoke check failed (see $D/smoke.log)"
+      return 1
+    fi
+    printf '%s %s passed\n' "$sha" "$stage" >> "$D/smoke.log"
+  done
+}
+
 browser_test() {
   local url nonce instr dev
   url="$(_arc "$P.browser.url")"
@@ -546,7 +562,13 @@ browser_test() {
   if [ -n "$CAPACITY_TOKEN" ]; then
     capacity_cmd device "$CAPACITY_TOKEN" "${dev:-default}" "$MAX" || stop "cannot reserve browser device"
   fi
-  serve_branch "$P.browser" || { cleanup; BT="$SERVE_ERR"; return; }
+  SMOKE_FAILED=1
+  serve_branch "$P.browser" || {
+    printf '%s server failed\n' "$sha" >> "$D/smoke.log"
+    cleanup; BT="$SERVE_ERR"; return
+  }
+  browser_smoke || { cleanup; return; }
+  SMOKE_FAILED=0
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
   local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" ) strict=() f
   local change="\`git diff origin/${BASE}...HEAD\` in the current directory"
@@ -1295,10 +1317,17 @@ done
 
 [ -n "$(_arc "$P.browser.serve")" ] || break
 # An environment failure gets one heal per pipeline and a retest of the same head, never a fix run.
+SMOKE_RETRIED=0
 while :; do
+  SMOKE_FAILED=0
   browser_test
   if [ -n "$CAPACITY_TOKEN" ]; then
     capacity_cmd device "$CAPACITY_TOKEN" "" 0 || stop "lost browser reservation"
+  fi
+  if [ "$SMOKE_FAILED" = 1 ] && [ "$SMOKE_RETRIED" = 0 ]; then
+    SMOKE_RETRIED=1
+    log "retrying browser setup: $BT"
+    continue
   fi
   [ "$BT" = env ] || break
   [ -n "$(_arc "$P.browser.heal")" ] \
