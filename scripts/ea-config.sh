@@ -163,6 +163,7 @@ _emit_jobs() {
     _emit_list "projects.${slug}.job.${i}.channel" "${p}.channel"
     _emit_list "projects.${slug}.job.${i}.watch" "${p}.watch"
     _emit_list "projects.${slug}.job.${i}.trusted_authors" "${p}.trusted_authors"
+    _emit_list "projects.${slug}.job.${i}.capability_probes" "${p}.capability_probes"
     _emit_list "projects.${slug}.job.${i}.trusted_slack_users" "${p}.trusted_slack_users"
     _emit_list "projects.${slug}.job.${i}.ignore_authors" "${p}.ignore_authors"
     _emit_rules "$slug" "$i"

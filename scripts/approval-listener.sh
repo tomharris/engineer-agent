@@ -484,6 +484,8 @@ handle_line() {
   # claim race: autopilot_implement already pushed that, and the item is in rejected/, not done.
   if [ "$ap_rc" = 6 ]; then
     push_ack normal "Could not reserve capacity for ${item}. Still in drafts, retry approval later."
+  elif [ "$ap_rc" = 8 ]; then
+    log "approval deferred for ${item} by capability preflight"
   elif [ "$ap_rc" = 4 ]; then
     push_ack urgent "PR verification unresolved for ${item}. Claim and worktree retained for review."
   elif [ "$ap_rc" = 1 ] && [ -e "${AGENT_DIR}/queue/drafts/${item}" ]; then
