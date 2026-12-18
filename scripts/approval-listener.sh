@@ -484,6 +484,8 @@ handle_line() {
   # claim race: autopilot_implement already pushed that, and the item is in rejected/, not done.
   if [ "$ap_rc" = 6 ]; then
     push_ack normal "Could not reserve capacity for ${item}. Still in drafts, retry approval later."
+  elif [ "$ap_rc" = 8 ]; then
+    log "approval deferred for ${item} by capability preflight"
   elif [ "$ap_rc" = 4 ]; then
     push_ack urgent "PR verification unresolved for ${item}. Claim and worktree retained for review."
   elif [ "$ap_rc" = 1 ] && [ -e "${AGENT_DIR}/queue/drafts/${item}" ]; then
@@ -492,6 +494,8 @@ handle_line() {
   elif [ "$ap_rc" = 1 ]; then
     log "WARN: approve ${item} did not complete; claim rolled back. See log above."
     push_ack urgent "⚠️ Failed: approve ${item} — claim rolled back"
+  elif [ "$ap_rc" = 7 ]; then
+    log "blocked implementation for ${item}"
   elif [ "$ap_rc" = 5 ]; then
     log "skipped stale approval for ${item}"
   elif [ "$ap_rc" = 3 ]; then

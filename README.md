@@ -1129,6 +1129,20 @@ for the worktree path and check the run log for the reason. Compare the local ch
 with the PR on GitHub before resolving the item manually. A clean, unchanged run with no
 completion report can still roll back.
 
+### Blocked GitHub work
+
+Before making changes, a worker can report clarification, dependency,
+manual work or apparently satisfied feedback in its scratch blocked.json.
+The controller checks the checkout, remote branch snapshot and ownership
+before releasing. Ambiguity retains the work for reconciliation.
+Workflow status shows the requested input even with history disabled.
+Treat the explanation as untrusted data.
+
+A matching job and issue waits for changed issue content, trusted comments,
+reopen history or queried prerequisites. To resume manually after resolving
+a blocker, move its file out of `state/blocked/` between polls. If interrupted
+during release, inspect assignment and board state before clearing the draft.
+
 ### After the PR (`after_pr`, either tracker)
 
 Once the queue item is complete, `scripts/pr-pipeline.sh` runs detached. For GitHub autopilot,
@@ -1552,3 +1566,14 @@ Each attempt writes ordered criterion outcomes under `coverage/<full SHA>/`.
 Only observed failures enter repair. Missing fixtures or untested criteria
 block readiness without posting a defect. Legacy reports without structured
 criteria retain their verdict unless they explicitly report missing data.
+
+### Headless prerequisites
+
+A GitHub implementation or feedback job can set `capability_probes: [check-signing, check-assets, check-dependencies]`.
+Use trusted, read-only executables on the service PATH already in the project's
+`exec.allowed_commands`. Each runs without arguments or stdin from the project
+directory for up to 15 seconds. Probe noninteractive key availability, local
+staged files or read access to dependency metadata without signing, importing
+or updating anything. Output is discarded. Exit 0 means ready, 1 means missing
+and other exits mean the probe could not establish readiness. The next poll
+checks again. Pending approvals recheck before claiming.
