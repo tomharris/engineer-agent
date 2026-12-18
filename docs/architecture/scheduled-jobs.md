@@ -734,3 +734,22 @@ comment. Things not to undo:
 - **A queued check with no start time counts from when the job first saw that head**, so it is
   never stuck on first sight.
 - **Merged/closed is terminal** (`done=`); that PR is never read again.
+
+## Optional structured readiness
+
+Set EA_WORKFLOW_READINESS=1 for GitHub implement-next. After selection, a trusted
+author and trusted edit history are required for assessment. Use unique lines in
+the issue body, for example
+
+    Repository: org/api
+    Scope: single
+    Dependencies: ready
+    Acceptance: invalid requests return 400
+    Verification: run request specs
+
+This checks declarations only. Use require.no_open_blockers for live dependencies.
+Use multiple or oversized for Scope to request a split. Review the latest decision
+under state/readiness/<job>/<owner>/<repo>-<number>.json. A deferred candidate
+remains eligible for reassessment and may hold up the next pick. Correct the issue
+or exclude it with the selection rule. Assessment grants no approval or claim.
+Unset the flag to restore normal selection. Feedback remains unchanged.

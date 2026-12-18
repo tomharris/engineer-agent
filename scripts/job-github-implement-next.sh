@@ -91,6 +91,22 @@ I='.data.repository.issue'
 [ "$(jq -r "\"\(${I}.repository.nameWithOwner // \"\")#\(${I}.number // \"\")\"" "$TMPD/issue.json")" = "$KEY" ] \
   || { err "issue response key mismatch for ${KEY}"; exit 1; }
 jq -r "${I}.body // \"\""                 "$TMPD/issue.json" > "$TMPD/body"
+if [ "${EA_WORKFLOW_READINESS:-}" = 1 ] && [ "$ACTION" = implement-next ]; then
+  trust=unavailable
+  if reason="$(gr_untrusted_reason "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")")" && [ -z "$reason" ]; then
+    trust=trusted
+    jq -er "${I}.body // \"\"" "$TMPD/issue.json" > "$TMPD/assessment" || trust=unavailable
+  fi
+  [ "$trust" = trusted ] || : > "$TMPD/assessment"
+  assessment="$(bash "$PLUGIN_ROOT/scripts/readiness.sh" "$REPO" "$trust" < "$TMPD/assessment")" \
+    || assessment='{"decision":"manual","rationale":"Assessment unavailable","verification":"Inspect issue manually"}'
+  dir="$AGENT_DIR/state/readiness/$JOB/${REPO%/*}"
+  mkdir -p "$dir" && record="$(mktemp "$dir/.record.XXXXXX")" &&
+    printf '%s\n' "$assessment" > "$record" && mv "$record" "$dir/${REPO#*/}-$NUM.json" \
+    || defer_selection "$KEY manual review required (cannot record assessment)"
+  decision="$(jq -r .decision <<< "$assessment")"
+  [ "$decision" = implement ] || defer_selection "$KEY readiness: $decision (see state/readiness)"
+fi
 # Scope decisions and answers to the issue's open questions often live only in comments.
 gr_trusted_comments_md "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")" >> "$TMPD/body"
 SID="$KEY" SHORT="gh-${NUM}"
