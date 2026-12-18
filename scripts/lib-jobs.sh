@@ -382,7 +382,8 @@ jobs_validate_after_pr() {
   jobs_validate_contract_checks "$1" || return 1
   _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce" "after_pr" || return 1
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
-  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts heal heal_timeout on_failed read_files" "after_pr.browser" || return 1
+  _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts smoke heal heal_timeout on_failed read_files" "after_pr.browser" || return 1
+  _ar_check_keys "$p.browser.smoke" "dependency device login" "after_pr.browser.smoke" || return 1
   _ar_check_keys "$p.browser.on_failed" "ticket_comment" "after_pr.browser.on_failed" || return 1
   _ar_check_keys "$p.security" "command fix_attempts review_last_fix timeout" "after_pr.security" || return 1
   _ar_check_keys "$p.qa" "document server auth unit repl script instructions" "after_pr.qa" || return 1

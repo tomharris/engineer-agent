@@ -1510,3 +1510,22 @@ config/
 ## Maintenance
 
 When adding, changing, or removing commands, skills, config options, or integrations, check `CLAUDE.md`, `README.md` and `docs/architecture/` for needed updates. Keep them in sync with each other and with actual plugin behavior.
+
+### Browser smoke checks
+
+Set optional commands under `after_pr.browser.smoke` in trusted job configuration.
+
+```yaml
+smoke:
+  dependency: /opt/qa/check-local-api
+  device: /opt/qa/check-selected-browser
+  login: /opt/qa/check-seeded-login
+```
+
+After the server responds, each helper gets 30 seconds in the served worktree
+under the server lock, with the scrubbed serve environment plus
+`EA_BROWSER_URL` and `EA_CHROME_DEVICE`. Have the device helper select and
+verify that device and the login helper authenticate an isolated seed user.
+Exit nonzero to block exploration. The controller tears down and retries setup
+once, then defers without a product fix. Only the commit, stage and outcome
+are appended to the pipeline's smoke.log. Helper output is discarded.
