@@ -629,6 +629,7 @@ Skills are auto-invoked while drafting and processing queue items:
 | `create-tickets` | `/engineer-agent create-tickets` | Breaks design doc into phased tickets |
 | `audit-gaps` | `/engineer-agent audit-gaps` | Compares pipeline artifacts across boundaries, produces gap checklist |
 | `generate-qa` | `/engineer-agent qa` | Generates hybrid QA test plan (curl, unit and REPL tests + manual checklist) from ticket AC and code changes, then runs and self-fixes the scripted tests |
+| `technical-writing` | Drafting or rewriting a document for others | Writes specs, design docs, spikes, ADRs and findings so a reader who missed the meetings can follow them (interactive, no queue) |
 | `vet-feedback` | `/engineer-agent vet-feedback` | Vets review comments on your PR against code and ticket AC, fixes the ones you pick, replies on their threads (interactive, no queue) |
 | `audit-code` | `/engineer-agent audit-code` | Scans a project for bugs and security issues; Sonnet finds, Opus verifies, verified findings become queue items |
 | `codify-learnings` | `/engineer-agent codify` | Scans recent completed/rejected work for recurring learnings, drafts memory-file / skill-note / CLAUDE.md candidates |
@@ -1453,6 +1454,7 @@ skills/
   audit-gaps/SKILL.md          Pipeline gap auditing
   generate-qa/SKILL.md         QA test plan generation
   vet-feedback/SKILL.md        Review-feedback vetting, fixes and thread replies (interactive)
+  technical-writing/           Technical document writing and rewrites (SKILL.md, examples.md)
   execute-item/SKILL.md        Shared approve/reject action logic (terminal + remote)
 agents/
   adversarial-reviewer.md      Read-only challenger used by every review
