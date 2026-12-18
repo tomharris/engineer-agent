@@ -121,6 +121,9 @@ case "${1:-}" in
   list) cmd_list ;;
   workflows)
     command -v python3 >/dev/null || die "workflows requires Python 3.9+ with sqlite3"
+    if [ -n "${EA_WORKFLOW_BUDGET:-}" ]; then
+      python3 "$PLUGIN_ROOT/scripts/workflow_spend.py" "$EA_AGENT_DIR/state" status "$(jobs_now)" || exit 1
+    fi
     exec python3 -B "$PLUGIN_ROOT/scripts/workflow_status.py" "$EA_AGENT_DIR/state" "$(jobs_now)"
     ;;
   preview)

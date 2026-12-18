@@ -478,8 +478,12 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
   # expansion is an unbound-variable error on bash 3.2, which macOS still ships.
   # EA_PUSH_BASE is the base confined-push.sh refuses to push and diffs stray files against. The
   # model cannot reset it: `EA_PUSH_BASE=x confined-push.sh` does not match the push rule's prefix.
+  local model=("$CLAUDE_BIN")
+  if [ -n "${EA_WORKFLOW_BUDGET:-}" ] && [ -n "${IMPL_GH_KEY:-}" ]; then
+    model=(python3 "$PLUGIN_ROOT/scripts/workflow_spend.py" "$AGENT_DIR/state" "$IMPL_GH_KEY" "$project" implementation "$CLAUDE_BIN")
+  fi
   ( cd "$wt" && env "EA_TURN_NOTIFY=${turn_notify}" "EA_TURN_NOTIFY_LABEL=${item%.md}" "EA_PUSH_BASE=${base}" \
-      "$CLAUDE_BIN" -p \
+      "${model[@]}" -p \
       --plugin-dir "$PLUGIN_ROOT" \
       --model sonnet \
       --permission-mode acceptEdits \
@@ -723,7 +727,11 @@ ${NO_MEMORY_RULE} Be concise."
   mkdir -p "${AGENT_DIR}/state"
   : > "$marker"
 
-  ( cd "$wt" && "$CLAUDE_BIN" -p \
+  local model=("$CLAUDE_BIN")
+  if [ -n "${EA_WORKFLOW_BUDGET:-}" ] && [ -n "${IMPL_GH_KEY:-}" ]; then
+    model=(python3 "$PLUGIN_ROOT/scripts/workflow_spend.py" "$AGENT_DIR/state" "$IMPL_GH_KEY" "$project" qa "$CLAUDE_BIN")
+  fi
+  ( cd "$wt" && "${model[@]}" -p \
       --plugin-dir "$PLUGIN_ROOT" \
       --model sonnet \
       --permission-mode acceptEdits \
