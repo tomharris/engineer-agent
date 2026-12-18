@@ -134,6 +134,9 @@ if [ "${EA_WORKFLOW_CAPACITY:-}" = 1 ]; then
     *) err "cannot reserve capacity for $KEY"; exit 1 ;;
   esac
 fi
+if ! reason="$(capability_preflight "$JOB")"; then
+  defer_selection "$reason (will recheck on next poll)"
+fi
 repick="$(queue_lookup ticket "$SID")"   # before the new item exists
 nonce="$(od -An -N12 -tx1 /dev/urandom | tr -d '[:space:]')"
 [[ "$nonce" =~ ^[0-9a-f]{24}$ ]] || { err "cannot allocate queue ID"; exit 1; }

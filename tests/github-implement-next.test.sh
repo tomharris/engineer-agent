@@ -125,6 +125,33 @@ run_job() { bash "$HANDLER" --job web.auto --errors "$TMP/errors" --items "$TMP/
 drafts()  { ls "$Q/drafts" | tr '\n' ' ' | sed 's/ $//'; }
 state()   { printf '%s|%s' "$(cat "$ST/$1.assignees")" "$(cat "$ST/$1.status")"; }
 writes()  { grep -c . "$REQ_LOG"; }
+
+reset; write_config "[implement, github-claim]"
+sed -i.bak '/action: implement-next/a\
+        capability_probes: [signing, assets, dependencies]
+' "$EA_CONFIG_FILE"
+sed -i.bak 's/"make"/"make"\
+        - "signing"\
+        - "assets"\
+        - "dependencies"/' "$EA_CONFIG_FILE"
+for name in signing assets dependencies; do
+  printf '#!/bin/bash\n[ -f "%s/%s" ]\n' "$TMP" "$name" > "$TMP/bin/$name"
+  chmod +x "$TMP/bin/$name"
+done
+for name in signing assets dependencies; do
+  run_job
+  eq "$name unavailable prevents claim and spend" '0|0' "$(writes)|$(grep -c . "$CLAUDE_LOG")"
+  touch "$TMP/$name"
+done
+run_job
+eq "restored capabilities permit implementation" 1 "$(grep -c . "$CLAUDE_LOG")"
+for outcome in "124:timed out" "2:unavailable"; do
+  printf '#!/bin/bash\nexit %s\n' "${outcome%%:*}" > "$TMP/bin/signing"
+  run_job
+  grep -q "signing: probe ${outcome#*:}" "$EA_AGENT_DIR/state/jobs.log" && ok "probe ${outcome#*:}" || bad "probe ${outcome#*:}"
+  eq "probe failure spends nothing" 1 "$(grep -c . "$CLAUDE_LOG")"
+done
+
 valid()   { ( . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-jobs.sh"
               rows="$(jobs_enumerate)"; jobs_validate "$(printf '%s\n' "$rows" | head -1)" "$rows" ); }
 # verdicts — "<sid> <verdict>" per fetched issue, from a read-only preview.

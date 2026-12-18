@@ -1510,3 +1510,14 @@ config/
 ## Maintenance
 
 When adding, changing, or removing commands, skills, config options, or integrations, check `CLAUDE.md`, `README.md` and `docs/architecture/` for needed updates. Keep them in sync with each other and with actual plugin behavior.
+
+### Headless prerequisites
+
+A GitHub implementation or feedback job can set `capability_probes: [check-signing, check-assets, check-dependencies]`.
+Use trusted, read-only executables on the service PATH already in the project's
+`exec.allowed_commands`. Each runs without arguments or stdin from the project
+directory for up to 15 seconds. Probe noninteractive key availability, local
+staged files or read access to dependency metadata without signing, importing
+or updating anything. Output is discarded. Exit 0 means ready, 1 means missing
+and other exits mean the probe could not establish readiness. The next poll
+checks again. Pending approvals recheck before claiming.
