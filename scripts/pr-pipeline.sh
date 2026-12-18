@@ -258,6 +258,8 @@ base_conflicts() {
   [ $? = 1 ]
 }
 
+. "$PLUGIN_ROOT/scripts/lib-checkout-retry.sh"
+
 # --- CI -------------------------------------------------------------------------------------------
 # ci_state — pass | fail | pending | none, for the PR's current head. Writes failing rows to $D/ci.fail.
 ci_state() {
@@ -1239,7 +1241,7 @@ if [ -n "$(_ar_children "$P.security")" ]; then
 fi
 attempts="$(_arc "$P.ci.fix_attempts")"; attempts="${attempts:-1}"
 btries="$(_arc "$P.browser.fix_attempts")"; btries="${btries:-1}"
-bn=0 HEALED=0
+bn=0 HEALED=0 CHECKOUT_SUBMITTED=""
 # A browser fix moves the head, so the new head goes through CI (and security) again before the retest.
 while :; do
 n=0 pass=0
@@ -1252,24 +1254,32 @@ while :; do
       capacity_cmd ci "$CAPACITY_TOKEN" || stop "lost branch reservation"
       inflight_end "${ITEM%.md}.pipeline"
     fi
+    checkout_reconcile
     ci="$(ci_wait "$sha")"
     if [ -n "$CAPACITY_TOKEN" ]; then
       capacity_cmd resume "$CAPACITY_TOKEN" "$MAX" || transient "cannot reacquire pipeline capacity"
       inflight_begin "${ITEM%.md}.pipeline" "$SLUG"
+    fi
+    if [ "$ci" = pass ] && [ -n "$CHECKOUT_OUTCOME" ] && [ "$CHECKOUT_OUTCOME" != success ]; then
+      transient "rollup disagrees with checkout rerun"
     fi
     rm -f "$D/contract.fail"
     [ "$ci" = pass ] && contract_stage
     log "CI on ${sha:0:7}: ${ci}"
     decide ci "CI ${ci}" "checks on the PR head" "${sha:0:7}" \
       "$([ "$ci" = fail ] && cut -f2 "$D/ci.fail" 2>/dev/null | paste -sd, - | _neutral | cut -c1-200)"
-    [ "$ci" = fail ] && [ "$n" -lt "$attempts" ] || break
-    n=$((n+1))
+    [ "$ci" = fail ] || break
     ci_logs
     MERGE_BASE=0
     if base_conflicts "$sha"; then
       MERGE_BASE=1; log "CI failed and ${sha:0:7} conflicts with origin/${BASE}: the fix run merges it first"
       decide ci "merge origin/${BASE} in the fix run" "the head conflicts with its base" "${sha:0:7}" "merge started"
     fi
+    if [ "$MERGE_BASE" = 0 ] && checkout_failure && checkout_retry; then
+      continue
+    fi
+    [ "$n" -lt "$attempts" ] || break
+    n=$((n+1))
     logless=""
     [ -z "$CI_LOGLESS" ] || logless=" No failure output is available for: ${CI_LOGLESS}. Their CI does not expose logs to gh, so reproduce them: run the project's check command, which may cover them. For a check it does not cover (a suite that needs services this worktree lacks), search the tests for expectations the change made stale (versions, constants, messages, fixtures this branch changed) and fix those. Push only a fix you can tie to this branch's diff."
     contract=""

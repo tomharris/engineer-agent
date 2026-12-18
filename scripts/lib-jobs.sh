@@ -379,8 +379,10 @@ jobs_validate_contract_checks() {
 jobs_validate_after_pr() {
   local p="projects.$1.job.$2.after_pr" k v
   [ -n "$(_ar_children "$p")" ] || return 0
+  v="$(_arc "$p.rerun_checkout")"
+  case "$v" in ""|true|false) ;; *) echo "after_pr.rerun_checkout must be true or false"; return 1 ;; esac
   jobs_validate_contract_checks "$1" || return 1
-  _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce" "after_pr" || return 1
+  _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce rerun_checkout" "after_pr" || return 1
   _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
   _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts heal heal_timeout on_failed read_files" "after_pr.browser" || return 1
   _ar_check_keys "$p.browser.on_failed" "ticket_comment" "after_pr.browser.on_failed" || return 1

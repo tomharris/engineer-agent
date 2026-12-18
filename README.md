@@ -1275,6 +1275,16 @@ How it behaves:
   `state/drafting.lock` and retries next tick. Not run by `/engineer-agent jobs run`.
 - **Invalid entries are reported, not run.** `/engineer-agent jobs` shows the reason.
 
+### Checkout failures
+
+A single failed Actions checkout with a transport error prompts a manual
+rerun. To authorize one automatic job rerun per pipeline head, set
+`after_pr.rerun_checkout: true` and grant Actions write access to the
+service account. GitHub must link the run to the PR and head. An intent
+file survives process interruption. If submission is uncertain, check
+Actions before manually rerunning. A newer completed attempt and a green
+check rollup on the same head are required before promotion.
+
 ## Push Notifications & Remote Approval
 
 With an `agent.notify.ntfy` block configured, the agent pushes work to your phone and lets you approve it remotely. The whole loop runs over [ntfy](https://ntfy.sh) — no custom server.
