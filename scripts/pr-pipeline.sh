@@ -169,6 +169,16 @@ case "$TRACKER" in
     TICKET_URL="https://github.com/${KEY%%#*}/issues/${KEY##*#}" ;;
 esac
 
+pipeline_model() {
+  local stage="$1"
+  shift
+  if [ "$TRACKER" = github ] && [ -n "${EA_WORKFLOW_BUDGET:-}" ]; then
+    python3 "$PLUGIN_ROOT/scripts/workflow_spend.py" "$AGENT_DIR/state" "$KEY" "$SLUG" "$stage" "$CLAUDE_BIN" "$@"
+  else
+    "$CLAUDE_BIN" "$@"
+  fi
+}
+
 BUDGET="$(_arc "$P.budget_usd")"; BUDGET="${BUDGET:-3.00}"
 
 # --- watchdog + cleanup ---------------------------------------------------------------------------
@@ -435,7 +445,7 @@ Never skip, delete or weaken a test, lint rule or type check, and never suppress
 ${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (plain git push is denied). Do not open, edit or comment on PRs. \
 ${NO_MEMORY_RULE} Be concise."
   log "fix run on ${BRANCH} (budget ${BUDGET})"
-  ( cd "$WT" && EA_PUSH_BASE="$BASE" "$CLAUDE_BIN" -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode acceptEdits \
+  ( cd "$WT" && EA_PUSH_BASE="$BASE" pipeline_model fix -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode acceptEdits \
       --allowedTools "${tools[@]}" --max-budget-usd "$BUDGET" "$prompt" </dev/null ) >> "$LOG_FILE" 2>&1
   cleanup
   after="$(remote_head)"
@@ -606,7 +616,7 @@ Some criteria cannot be measured in a browser at all, such as sub-pixel sizes ro
 Some criteria need data the local database does not hold (no record of the kind the criterion describes, after you looked for one beyond the first page you tried) and that you cannot create through the app. For those, exercise the nearest case the data allows, read the code the diff changes for that case and the tests covering it, and mark the criterion 'not exercised: no local data' with what you looked for. Do not fail on that alone. Fail it only if the code or the nearest case shows it is wrong. \
 ${NO_MEMORY_RULE}"
   log "browser test at ${url} (budget ${BUDGET})"
-  ( cd "$WT" && "$CLAUDE_BIN" -p --chrome --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
+  ( cd "$WT" && pipeline_model browser -p --chrome --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
       ${strict[@]+"${strict[@]}"} --allowedTools "${tools[@]}" --output-format stream-json --verbose --max-budget-usd "$BUDGET" "$prompt" \
       </dev/null ) > "$D/browser-run.jsonl" 2>>"$LOG_FILE"
   cleanup
@@ -775,7 +785,7 @@ Write the plan to ${plan} (a new file; it is the only file you may write) with e
 ${script_rule}'## Manual Checklist' — '- [ ] ' items only a person can judge. \
 ${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, with the line 'QA-NONCE: ${nonce}'. ${NO_MEMORY_RULE} Be concise."
   log "QA run on ${sha:0:7} (budget ${QA_BUDGET_USD})"
-  ( cd "$WT" && "$CLAUDE_BIN" -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
+  ( cd "$WT" && pipeline_model qa -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
       --allowedTools "${tools[@]}" --max-budget-usd "$QA_BUDGET_USD" "$prompt" </dev/null ) >> "$LOG_FILE" 2>&1
   last="$(grep -v '^[[:space:]]*$' "$plan" 2>/dev/null | tail -1)"
   if [ "$last" != "QA-NONCE: ${nonce}" ] || ! grep -qx '## Summary' "$plan" \
@@ -1152,7 +1162,7 @@ ac_guard() {
   [ -s "$t" ] || return 0
   printf '%s' "$1" > "$f"; ac_guard_input "$f" > "$in"; rm -f "$v"
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
-  ( cd "$2" && "$CLAUDE_BIN" -p --model sonnet --permission-mode default --setting-sources user --strict-mcp-config \
+  ( cd "$2" && pipeline_model acceptance -p --model sonnet --permission-mode default --setting-sources user --strict-mcp-config \
       --allowedTools "Read(/${in})" "Read(/${t})" "Edit(/${v})" --max-budget-usd "$AC_GUARD_BUDGET_USD" \
       "$(ac_guard_prompt "$in" "$t" "$v" "$nonce")" </dev/null ) >> "$LOG_FILE" 2>&1
   split="$(ac_guard_split "$f" "$v" "$t" "$nonce")" || { log "AC guard: unreadable findings; all kept"; return 0; }

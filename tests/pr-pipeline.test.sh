@@ -578,6 +578,14 @@ eq "jobs.log has no carriage returns" 0 "$(LC_ALL=C tr -cd '\r' < "$EA_AGENT_DIR
 eq "no fix run when CI passes" 0 "$(fix_runs)"
 grep -qE 'Bash\(gh |Bash\(git push' "$CLAUDE_ARGS" && bad "a model run was granted gh or raw git push" || ok "model runs get no gh verbs or raw git push"
 
+reset; write_config '["pr-ready"]' '{ mark_ready: true, browser: { serve: "exec sleep 300", url: "http://localhost:3999" } }'
+eq "zero budget" 1 "$(EA_WORKFLOW_BUDGET='{"workflow":"0"}' run)"
+eq "no model launched" 0 "$(browser_runs)"
+eq "no readiness" 0 "$(readied)"
+reset; write_config '["pr-ready"]' '{ mark_ready: true, browser: { serve: "exec sleep 300", url: "http://localhost:3999" } }'
+eq "admitted" 0 "$(EA_WORKFLOW_BUDGET='{"workflow":"3"}' run)"
+eq "browser launched" 1 "$(browser_runs)"
+eq "ready" 1 "$(readied)"
 reset; write_config '["pr-ready"]'
 eq "runs under macOS's bash 3.2" "0 ready" "$(/bin/bash "$PIPE" --item "$ITEM" >/dev/null 2>&1; echo "$? $(res)")"
 
