@@ -377,12 +377,12 @@ valid, unpaused `watch` job, so nothing discovers new work there); and sums job 
 `partial` / `error` / `paused` / `invalid` / `never run`), listing each job that is not ok with its
 first error. With no jobs configured it says that nothing discovers new work.
 
-### `/engineer-agent jobs [list | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]`
+### `/engineer-agent jobs [list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]`
 
 Inspect and control scheduled jobs (see [Scheduled Jobs](#scheduled-jobs)). `list` (the default)
 shows each job's interval, state (`idle` / `running` / `paused` / `invalid`), last run and next due
 time, plus its effective run window and its source (`job` or `default`). `run` runs one now, ignoring its interval and hours. `resume` clears a pause, including the
-automatic one after repeated failures. `preview` dry-runs a Jira or GitHub `implement-next` job's rules
+automatic one after repeated failures. `preview` dry-runs the rules for Jira or GitHub `implement-next` and GitHub `address-feedback`
 (read-only): it fetches each rule's tickets and shows which one would be picked and why each other
 one was skipped. `workflows` shows GitHub attempts, checked commits and stage failures alongside
 scheduler receipts. See [workflow status](docs/architecture/workflow-store.md#workflow-status)
@@ -636,11 +636,11 @@ Skills are auto-invoked while drafting and processing queue items:
 
 ## Discovery (watch jobs)
 
-New work is found only by per-project `watch` [scheduled jobs](#scheduled-jobs). There is no global
+Routine queue discovery runs through per-project `watch` [scheduled jobs](#scheduled-jobs). There is no global
 poll and no model-driven discovery. `/engineer-agent setup` installs the jobs dispatcher, and
 `/engineer-agent add-project` offers one `watch` job per configured source
-(`scripts/jobs-default-watch.sh <slug>`). Until a project has watch jobs, nothing discovers work
-for it, and `/engineer-agent status` says so. Moving from an older install that ran the global poll
+(`scripts/jobs-default-watch.sh <slug>`). Without watch jobs, routine collection is disabled
+for the project and `/engineer-agent status` says so. Moving from an older install that ran the global poll
 (`cron-poll.sh`)? Run `scripts/migrate-poll-to-jobs.sh` (see [Scheduled Jobs](#scheduled-jobs)).
 
 Two consequences to know:
@@ -853,13 +853,13 @@ crontab -l | grep engineer-agent            # verify
 
 ## Scheduled Jobs
 
-[Optional GitHub workflow history](docs/architecture/workflow-store.md#github-observation-mode)
-links scheduled picks, approvals, feedback cycles and PR outcomes. Set `EA_WORKFLOW_HISTORY=1`
-for the scheduler and listener with Python 3.9+ and SQLite available. Existing installations
-need no changes. The queue and trusted ledger still control dispatch.
+Each job has its own interval. Watch jobs collect items for drafting. Implementation
+and feedback jobs select tickets independently using their own rules.
 
-Scheduled jobs give one project's integration its **own** interval. They are the only scheduler:
-`watch` jobs are the only way new work is discovered.
+To share settings across GitHub jobs, [preview development profiles](docs/architecture/job-profiles.md)
+offline with `python3 scripts/job_profiles.py < development.yaml` (Python 3.9+ and PyYAML).
+Review the expanded YAML privately and copy the validated jobs into `engineer.yaml`.
+Profiles are an authoring aid. The scheduler reads ordinary jobs.
 
 ```yaml
 projects:
@@ -1105,6 +1105,36 @@ one comment was posted since the close it undid, which includes "Reopen with com
   and draft PR referencing the original. Both paths require PR verification before `after_pr`.
 - Use `assignee: any` and `on_fail.unassign: false`; see the commented `gh-feedback` example.
 
+### Optional GitHub workflow controls
+
+All controls below default to off. Set environment variables in the services that
+run the jobs, then restart them. Keep the scheduler and approval listener settings
+consistent. History, capacity and budget accounting require Python 3.9+ with SQLite.
+
+| Setting | Effect |
+|---|---|
+| `EA_WORKFLOW_HISTORY=1` | [Record picks, approvals and PR outcomes](docs/architecture/workflow-store.md#github-observation-mode) for the [pilot report](docs/architecture/workflow-pilot.md). History grants no permissions. |
+| `EA_WORKFLOW_CAPACITY=1` | [Reserve project and job slots, branches and browser devices](docs/architecture/workflow-store.md#github-capacity-reservations). Drain workers before switching modes. |
+| `EA_WORKFLOW_RECONCILE=1` | Requires capacity mode. [Recheck interrupted work](docs/architecture/workflow-store.md#github-reconciliation) before new picks. Inspect held attempts manually. |
+| `EA_WORKFLOW_READINESS=1` | For GitHub `implement-next` only, check [structured fields in the trusted issue body](docs/architecture/scheduled-jobs.md#optional-structured-readiness) before queueing. Review deferred decisions in `state/readiness/`. |
+| `EA_WORKFLOW_BUDGET` | [Reserve model spend](docs/architecture/workflow-spend.md) across attempts and handoffs. Set the same value in the shell running `/engineer-agent jobs workflows` to see spend and remaining allowances. |
+
+For example, `export EA_WORKFLOW_BUDGET='{"workflow":"30","project":"60","global":"100"}'`
+caps each issue at $30 across attempts, each project at $60 per UTC day and all projects
+sharing the ledger at $100 per UTC day. Use `{}` for tracking alone. Per-call limits
+still apply. Missing usage keeps the full reservation charged.
+
+### Headless prerequisites
+
+A GitHub implementation or feedback job can set `capability_probes: [check-signing, check-assets, check-dependencies]`.
+Use trusted, read-only executables on the service PATH already in the project's
+`exec.allowed_commands`. Each runs without arguments or stdin from the project
+directory for up to 15 seconds. Probe noninteractive key availability, local
+staged files or read access to dependency metadata without signing, importing
+or updating anything. Output is discarded. Exit 0 means ready, 1 means missing
+and other exits mean the probe could not establish readiness. The next poll
+checks again. Pending approvals recheck before claiming.
+
 ### GitHub autopilot claim checks
 
 Before either GitHub job claims an issue, it reruns the rule query and checks current eligibility,
@@ -1246,10 +1276,14 @@ it rechecks the PR identity and starts on the verified commit.
    plan goes to Slite under `projects.<slug>.qa.document_parent`. Bash then posts one comment (QA
    summary with links stripped, check counts, skipped checks, the Slite link) on the PR and, for
    Jira, on the ticket. A failed check stops after publishing.
-5. With `mark_ready: true` and `pr-ready` in `agent.autonomy.auto_execute`, marks the PR ready for
+5. If `$EA_AGENT_DIR/acceptance/<slug>.json` exists, [check acceptance evidence](docs/architecture/acceptance.md)
+   with Python 3. The policy maps project or changed-path criteria to CI, named contracts,
+   browser exploration, QA or manual review. Missing required evidence or a changed head
+   stops promotion. Inspect `state/pr-pipeline/<item>/evidence/<full-head>/report.json`.
+6. With `mark_ready: true` and `pr-ready` in `agent.autonomy.auto_execute`, marks the PR ready for
    review (which requests reviews). Without the tier it pushes that the PR passed and leaves it draft.
    A `security` or `qa` block whose tier is missing also leaves it draft, with a push.
-6. After ready: `transition` (Jira jobs, `jira-transition` tier) moves the ticket by status or
+7. After ready: `transition` (Jira jobs, `jira-transition` tier) moves the ticket by status or
    transition name, and `announce.channel` (one of the project's `slack.channels`, `slack-post` tier)
    posts `CR+QA: <PR urls> <ticket url>`: this PR first, then any other open, non-fork PR in
    `github.repos` whose title or branch names the Jira key. Both texts are built by bash. A failure here pushes;
@@ -1258,12 +1292,13 @@ it rechecks the PR identity and starts on the verified commit.
 Any stop (CI still red, no checks, browser fail or no verdict, a security finding left, a QA
 failure, `max_runtime` exceeded, default 2h) pushes once, urgently, and leaves the PR in draft. The
 issue stays claimed: its PR exists. Push a fix to the branch and the pipeline starts again from the
-top on the job's next tick, even when the job's guards block a new pick. It doesn't start again
-while the branch is unchanged, and stops watching once the branch is deleted. Only pushes made by
+top on the job's next tick, even when the job's guards block a new pick. By default it waits for a new push and stops watching once the branch is deleted.
+With [GitHub reconciliation](docs/architecture/workflow-store.md#github-reconciliation),
+eligible transient failures can retry on the same head up to three times. Only pushes made by
 the `gh` user resume it, judged by who pushed, not by commit authors. If anyone else has pushed
 since the stop, you get one urgent push with the command to run the pipeline yourself.
 
-Claiming a ticket (assign to you, transition by status name) needs either a human Approve or
+Claiming a Jira ticket (assign to you, transition by status name) needs either a human Approve or
 `jira-claim` in `agent.autonomy.auto_execute`. The ticket is re-read before and after the assignment,
 and the run backs off if someone else got there first. On a failed implementation, `on_fail` undoes only
 what the run itself changed, and only if nobody has changed it since. A successful rollback also deletes the
@@ -1288,6 +1323,48 @@ How it behaves:
   duplicates that need a decision (`scripts/queue-hygiene.sh`). It skips while a drafter holds
   `state/drafting.lock` and retries next tick. Not run by `/engineer-agent jobs run`.
 - **Invalid entries are reported, not run.** `/engineer-agent jobs` shows the reason.
+
+### Browser smoke checks
+
+Set optional commands under `after_pr.browser.smoke` in trusted job configuration.
+
+```yaml
+smoke:
+  dependency: /opt/qa/check-local-api
+  device: /opt/qa/check-selected-browser
+  login: /opt/qa/check-seeded-login
+```
+
+After the server responds, each helper gets 30 seconds in the served worktree
+under the server lock, with the scrubbed serve environment plus
+`EA_BROWSER_URL` and `EA_CHROME_DEVICE`. Have the device helper select and
+verify that device and the login helper authenticate an isolated seed user.
+Exit nonzero to block exploration. The controller tears down and retries setup
+once, then defers without a product fix. Only the commit, stage and outcome
+are appended to the pipeline's smoke.log. Helper output is discarded.
+
+### Browser fixtures
+
+For isolated test data, set all three trusted commands in `after_pr.browser.fixtures`.
+
+```yaml
+fixtures:
+  probe: /opt/qa/check-fresh-users
+  setup: /opt/qa/seed-two-users
+  cleanup: /opt/qa/remove-test-users
+```
+
+On missing coverage the pipeline retries once on the same head. Probe exits
+zero if the scenario is available. Otherwise setup must seed deterministic
+local data scoped to `EA_FIXTURE_ID` and the second probe must pass. Cleanup
+runs even after partial setup. Helpers inherit the scrubbed server environment
+and `EA_BROWSER_URL`, have 60 seconds each and run under the server lock.
+Use idempotent helpers that refuse non-test databases.
+
+Each attempt writes ordered criterion outcomes under `coverage/<full SHA>/`.
+Only observed failures enter repair. Missing fixtures or untested criteria
+block readiness without posting a defect. Legacy reports without structured
+criteria retain their verdict unless they explicitly report missing data.
 
 ### Checkout failures
 
@@ -1471,7 +1548,7 @@ scripts/
   jobs-tick.sh                 Scheduled-jobs dispatcher (every 60s)
   install-jobs.sh              Installs the scheduled-jobs dispatcher
   migrate-poll-to-jobs.sh      Replaces the global poll with per-project watch jobs (dry run unless --apply)
-  jobs-ctl.sh                  List / run / pause / resume scheduled jobs
+  jobs-ctl.sh                  List, preview and control jobs, show workflow status
   jobs-draft.sh                Drafting run for a job's collected items
   job-watch.sh                 <integration>/watch job collector (github, github-issues, jira, slite, slack)
   job-slack-cr-qa.sh           slack/cr-qa job: review + QA a requested PR
@@ -1487,7 +1564,17 @@ scripts/
   job-jira-implement-next.sh   The implement-next job handler
   lib-gh-assign-rules.sh       GitHub implement-next rules: validation, predicates, selection, trust check
   gh-claim.sh                  Claim / release a GitHub issue (assignee + Projects board status)
-  job-github-implement-next.sh The GitHub implement-next job handler
+  job-github-implement-next.sh GitHub implement-next and address-feedback handler
+  job_profiles.py              Expand and validate job profiles offline
+  readiness.sh                 Assess trusted GitHub issue fields before queueing
+  workflow_store.py            SQLite migrations, attempts and leases
+  workflow_history.py          Record observations and compare with queue and pipeline state
+  workflow_status.py           Read local workflow and scheduler outcomes
+  workflow_pilot.py            Summarize observed attempts for rollout
+  workflow_capacity.py         Reserve compute, branches and browser devices
+  workflow_spend.py            Reserve model budgets and reconcile reported costs
+  lib-workflow-reconcile.sh    Inspect interrupted attempts before dispatch
+  evidence.py                  Archive acceptance evidence for the checked head
   lib-confined-run.sh          Confined headless ticket implementation (listener + implement-next)
   lib-implementation-pr.sh     Verifies GitHub autopilot PRs and writes completed queue items
   pr-pipeline.sh               implement-next after_pr: security review + fix, CI wait + fix, browser
@@ -1511,6 +1598,7 @@ config/
 ### User-level data
 ```
 ~/.local/share/engineer-agent/
+  acceptance/                  Optional per-project evidence policies
   engineer.yaml                User config (all projects in one file)
   queue/
     incoming/                  Newly detected items (all projects)
@@ -1526,6 +1614,12 @@ config/
     ntfy-listener.since        Last-seen ntfy command timestamp (listener stream resume point)
     approval-listener.log      Listener activity log
     jobs.log                   Scheduled-jobs dispatcher log
+    autopilot-items.tsv        Trusted pick ledger
+    workflows.db               Optional workflow history and capacity reservations
+    spend.db                   Optional model reservations and reported costs
+    readiness/                 Latest structured assessments by job and issue
+    blocked/                   Blocked issues and requested input
+    pr-pipeline/               Per-item verification, recovery and evidence files
     jobs/                      Per job (<project>.<id>.*): last-run, receipt, lock, failures, paused, invalid, state.yaml
     turn-notify/               One marker per session armed for turn-completion pushes
     turn-notify.log            Turn-completion hook diagnostics (only with EA_TURN_NOTIFY_DEBUG=1)
@@ -1533,57 +1627,7 @@ config/
 
 ## Maintenance
 
+Run `bash tests/run-all.sh` locally. [PR CI](.github/workflows/workflow-store.yml) runs the
+workflow store, capacity and history suites on Ubuntu and macOS.
+
 When adding, changing, or removing commands, skills, config options, or integrations, check `CLAUDE.md`, `README.md` and `docs/architecture/` for needed updates. Keep them in sync with each other and with actual plugin behavior.
-
-### Browser smoke checks
-
-Set optional commands under `after_pr.browser.smoke` in trusted job configuration.
-
-```yaml
-smoke:
-  dependency: /opt/qa/check-local-api
-  device: /opt/qa/check-selected-browser
-  login: /opt/qa/check-seeded-login
-```
-
-After the server responds, each helper gets 30 seconds in the served worktree
-under the server lock, with the scrubbed serve environment plus
-`EA_BROWSER_URL` and `EA_CHROME_DEVICE`. Have the device helper select and
-verify that device and the login helper authenticate an isolated seed user.
-Exit nonzero to block exploration. The controller tears down and retries setup
-once, then defers without a product fix. Only the commit, stage and outcome
-are appended to the pipeline's smoke.log. Helper output is discarded.
-
-### Browser fixtures
-
-For isolated test data, set all three trusted commands in `after_pr.browser.fixtures`.
-
-```yaml
-fixtures:
-  probe: /opt/qa/check-fresh-users
-  setup: /opt/qa/seed-two-users
-  cleanup: /opt/qa/remove-test-users
-```
-
-On missing coverage the pipeline retries once on the same head. Probe exits
-zero if the scenario is available. Otherwise setup must seed deterministic
-local data scoped to `EA_FIXTURE_ID` and the second probe must pass. Cleanup
-runs even after partial setup. Helpers inherit the scrubbed server environment
-and `EA_BROWSER_URL`, have 60 seconds each and run under the server lock.
-Use idempotent helpers that refuse non-test databases.
-
-Each attempt writes ordered criterion outcomes under `coverage/<full SHA>/`.
-Only observed failures enter repair. Missing fixtures or untested criteria
-block readiness without posting a defect. Legacy reports without structured
-criteria retain their verdict unless they explicitly report missing data.
-
-### Headless prerequisites
-
-A GitHub implementation or feedback job can set `capability_probes: [check-signing, check-assets, check-dependencies]`.
-Use trusted, read-only executables on the service PATH already in the project's
-`exec.allowed_commands`. Each runs without arguments or stdin from the project
-directory for up to 15 seconds. Probe noninteractive key availability, local
-staged files or read access to dependency metadata without signing, importing
-or updating anything. Output is discarded. Exit 0 means ready, 1 means missing
-and other exits mean the probe could not establish readiness. The next poll
-checks again. Pending approvals recheck before claiming.

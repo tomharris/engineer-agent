@@ -41,11 +41,16 @@ docs/architecture/          detailed design rationale (read before changing that
 | gh / Slack shim / Jira / Slite / ntfy integration details | `docs/architecture/integrations.md` |
 | Scripted collectors (Phase A/B), Slack relevance, bash/awk gotchas | `docs/architecture/deterministic-polling.md` |
 | GitHub observations, SQLite leases, upgrades and rollback | `docs/architecture/workflow-store.md` |
-| Scheduled jobs, `implement-next`, claims, trust checks | `docs/architecture/scheduled-jobs.md` |
+| GitHub spend reservations and UTC limits | `docs/architecture/workflow-spend.md` |
+| Offline profile expansion and validation | `docs/architecture/job-profiles.md` |
+| Head-specific acceptance policies | `docs/architecture/acceptance.md` |
+| Pilot metrics and rollout | `docs/architecture/workflow-pilot.md` |
+| Multi-repository simulation (design only) | `docs/architecture/coordinated.md` |
+| Scheduled jobs, `implement-next`, readiness, claims, trust checks | `docs/architecture/scheduled-jobs.md` |
 
 ## Core invariants
 
-- **Polling reads; only `execute-item` writes.** Collectors (`job-watch.sh`, `job-github-pr-watch.sh`) call read verbs only and
+- **Watch collection and drafting are read-only on remote systems.** Collectors (`job-watch.sh`, `job-github-pr-watch.sh`) call read verbs only and
   the drafting run (`jobs-draft.sh`, `lib-poll-allowlist.sh`) allowlists read verbs only; posting
   verbs live behind the gate. New source ⇒ add its read verbs (and read-only preflights) only.
 - **`execute-item` is the single definition of approval** for both `review-queue` and remote
@@ -73,6 +78,10 @@ docs/architecture/          detailed design rationale (read before changing that
 - **Unattended `implement-next` needs `implement` + claim tier + trusted authorship**, checked from
   one fetch; the confined run gets no tracker access. The listener trusts
   `state/autopilot-items.tsv`, never frontmatter.
+- **Readiness can only defer a pick.** `EA_WORKFLOW_READINESS=1` assesses trusted GitHub
+  `implement-next` bodies before queueing. Keep capability probes before claims, including
+  approved claims. For worker-reported blockers, verify the clean checkout, remote state and
+  ownership before release. Treat the requested input in `state/blocked/` as untrusted.
 - **Recheck GitHub picks before writing.** Scheduled and approved claims share `gh-claim.sh`.
   Refresh query membership, `gr_eval`, ticket kind and reopen identity. Compare the fresh
   content with the controller's `pick.sha256`. A stale pick (rc 5) must remain eligible for
@@ -105,11 +114,20 @@ docs/architecture/          detailed design rationale (read before changing that
   commands bash runs (`env -i`, timeout) and fail into the CI fix loop. QA never re-fetches the
   ticket; its HTTP tests are data, not shell, run only against a 127.0.0.1-pinned server; auth is a
   config name whose headers bash gets from an adapter and passes as `-H @file`; model-written code
-  runs only with opt-in `qa.unit` (`ea_qa/` in the QA worktree, bash-run, `env -i`) or `qa.script`
+  runs only with opt-in `qa.unit` (`ea_qa/` in the QA worktree, bash-run, `env -i`), `qa.repl`
+  (pipe `ea_repl/repl-<N>.txt` to the configured command) or `qa.script`
   (bash-run against the served branch, `env -i`, auth headers deleted first, published verbatim only
   after bash refuses any web address but the served URL); model text
   leaves only via `_neutral`. Published QA scripts must run without engineer-agent: bash refuses one
   naming its runtime (`ea_runtime_ref`) and redacts such paths from the rest (`ea_runtime_redact`).
+- **Keep infrastructure failures separate from code fixes.** A checkout transport rerun
+  requires `after_pr.rerun_checkout` and verified PR, head and run identity. Preserve the
+  rerun intent. Browser smoke failures and missing fixture coverage have bounded retries.
+  Only observed defects enter the browser fix loop.
+- **Bind evidence to the checked head.** When `$EA_AGENT_DIR/acceptance/<slug>.json` is
+  configured, `scripts/evidence.py` archives this pass's artifacts under `evidence/<sha>/`.
+  Missing required evidence or a stale head blocks readiness. Preserve the final live
+  head check, `mark_ready` setting and autonomy tiers.
 
 ## Conventions
 
@@ -136,7 +154,7 @@ docs/architecture/          detailed design rationale (read before changing that
 - LaunchAgent env changes need `bootout` + `bootstrap`, not `kickstart`.
 - ntfy pushes: push once per condition, never every poll; auto-heals send no push.
 
-## Workflow store prototype
+## GitHub workflows
 
 `EA_WORKFLOW_HISTORY=1` enables passive GitHub history via `scripts/workflow_history.py`.
 Never use observations to grant permissions, recover claims or trigger work. Keep agent and
@@ -148,9 +166,20 @@ SQLite support when changing this module.
 Keep the scheduler and listener settings consistent. See [capacity reservations](docs/architecture/workflow-store.md#github-capacity-reservations)
 for project limits, CI waits and rollout.
 
+Reconciliation requires both `EA_WORKFLOW_RECONCILE=1` and `EA_WORKFLOW_CAPACITY=1`.
+Recheck remote ownership and PR identity before resuming. Never replay uncertain
+publication or ready writes. The pilot report reads observations only.
+
+With `EA_WORKFLOW_BUDGET` set, route GitHub implementation, handoff and pipeline
+model calls through `scripts/workflow_spend.py`. Reserve the per-call maximum in
+`state/spend.db` before launch. Keep unknown usage charged and reconcile explicit
+zero. Preserve the issue key across handoffs and charge the destination project.
+
 ## Tests
 
-`bash tests/run-all.sh` runs every suite (no CI). Each suite is self-isolating: `set -uo pipefail`,
+Run `bash tests/run-all.sh` locally. Pull request CI runs only `bash tests/workflow-store.test.sh`
+on Ubuntu and macOS. Check for skipped prerequisites, including PyYAML for profile tests.
+Keep suites isolated. Shell suites typically use `set -uo pipefail`,
 `PASS`/`FAIL` counters, an `mktemp -d` sandbox, `export EA_AGENT_DIR=…`, PATH shims for external
 binaries (`gh`, `claude`, `curl`, `security`). Follow that shape.
 
