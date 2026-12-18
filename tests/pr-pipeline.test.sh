@@ -545,6 +545,10 @@ grep -q 'select_browser with deviceId 43c79157-2ce8-4235-8767-08f49362b5ec' "$CL
 eq "pinned run that selects the device passes" passed "$(res)"
 grep -q 'mcp__claude-in-chrome__javascript_tool' "$CLAUDE_ARGS" && ok "chrome_device grants javascript_tool" || bad "javascript_tool not granted with chrome_device"
 grep -qF 'Do not call mcp__claude-in-chrome__browser_batch' "$CLAUDE_ARGS" && ok "browser run told not to batch" || bad "no browser_batch rule in the browser prompt"
+grep -qF 'A criterion you skipped is not one you could not test' "$CLAUDE_ARGS" \
+  && ok "browser run may not fail a criterion it never attempted" || bad "no attempt-every-criterion rule in the browser prompt"
+grep -qF 'seeded accounts are test data' "$CLAUDE_ARGS" \
+  && ok "browser run may change the seeded accounts' data" || bad "no seeded-data rule in the browser prompt"
 PIN='{ browser: { serve: "true", url: "http://localhost:3999", chrome_device: "43c79157-2ce8-4235-8767-08f49362b5ec" } }'
 for c in "none:never selecting the device" "late:using Chrome before selecting" "other:selecting another device later"; do
   reset; write_config '["pr-ready"]' "$PIN"
