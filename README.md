@@ -1544,6 +1544,29 @@ Exit nonzero to block exploration. The controller tears down and retries setup
 once, then defers without a product fix. Only the commit, stage and outcome
 are appended to the pipeline's smoke.log. Helper output is discarded.
 
+### Browser fixtures
+
+For isolated test data, set all three trusted commands in `after_pr.browser.fixtures`.
+
+```yaml
+fixtures:
+  probe: /opt/qa/check-fresh-users
+  setup: /opt/qa/seed-two-users
+  cleanup: /opt/qa/remove-test-users
+```
+
+On missing coverage the pipeline retries once on the same head. Probe exits
+zero if the scenario is available. Otherwise setup must seed deterministic
+local data scoped to `EA_FIXTURE_ID` and the second probe must pass. Cleanup
+runs even after partial setup. Helpers inherit the scrubbed server environment
+and `EA_BROWSER_URL`, have 60 seconds each and run under the server lock.
+Use idempotent helpers that refuse non-test databases.
+
+Each attempt writes ordered criterion outcomes under `coverage/<full SHA>/`.
+Only observed failures enter repair. Missing fixtures or untested criteria
+block readiness without posting a defect. Legacy reports without structured
+criteria retain their verdict unless they explicitly report missing data.
+
 ### Headless prerequisites
 
 A GitHub implementation or feedback job can set `capability_probes: [check-signing, check-assets, check-dependencies]`.

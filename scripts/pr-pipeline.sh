@@ -174,7 +174,13 @@ BUDGET="$(_arc "$P.budget_usd")"; BUDGET="${BUDGET:-3.00}"
 # --- watchdog + cleanup ---------------------------------------------------------------------------
 WT="" SRV="" SRV_LOCK="" BT="" NEW_SHA="" WATCHDOG=""
 QA_AUTH_DIR=""
+. "$PLUGIN_ROOT/scripts/lib-browser-fixtures.sh"
+FIXTURE_ACTIVE=0 FIXTURE_ERROR=0
 cleanup() {
+  if [ "$FIXTURE_ACTIVE" = 1 ]; then
+    FIXTURE_ACTIVE=0
+    fixture_command cleanup || FIXTURE_ERROR=1
+  fi
   [ -n "$QA_AUTH_DIR" ] && { rm -rf "$QA_AUTH_DIR"; QA_AUTH_DIR=""; }
   stop_server
   [ -n "$SRV_LOCK" ] && { resource_lock_release "$SRV_LOCK"; SRV_LOCK=""; }
@@ -569,6 +575,7 @@ browser_test() {
   }
   browser_smoke || { cleanup; return; }
   SMOKE_FAILED=0
+  fixture_prepare || { cleanup; return; }
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
   local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" ) strict=() f
   local change="\`git diff origin/${BASE}...HEAD\` in the current directory"
@@ -591,7 +598,7 @@ browser_test() {
 The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} \
 Exercise every acceptance criterion and the UI the diff touches, and check the console for errors. Do not modify any file. \
 Attempt each criterion end to end before you write the verdict: follow the ticket's reproduction steps and complete the flows a criterion needs (multi-step forms, wizards, retaking a quiz, comparing pages afterwards), however long they are. Do not stop early to save time or budget. The seeded accounts are test data: submitting, changing or overwriting their data is expected. A criterion you skipped is not one you could not test: go back and attempt it. \
-Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. The report may be posted on the ticket: never put a password, one-time code, token or other secret in it. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \
+For every criterion, in ticket order, include one line starting CRITERION: followed by pass, fail (observed regression only), missing_fixture or untested, then its description. Complete independent checks even when data is missing. Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. The report may be posted on the ticket: never put a password, one-time code, token or other secret in it. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \
 The one exception: when the cause is outside this branch, such as a backing service (API, database) answering with a server error, and you confirmed that (the same error on a request the diff does not change, or a server-side error message the diff cannot produce), end instead with exactly 'VERDICT: env ${nonce}', and name the failing request and its error in the report. The pipeline then restarts the services and tests again; env never counts as a pass. A failure this diff could cause is fail, not env. \
 Some criteria cannot be measured in a browser at all, such as sub-pixel sizes rounded at the current device pixel ratio, exact colour tokens, or timing. For those, confirm that the rendered element carries the classes or styles the diff sets and that nothing visibly contradicts them. Mark the criterion 'verified from markup, not measured' and do not fail on that alone. Fail it only if the markup is wrong or the rendering visibly contradicts it. \
 Some criteria need data the local database does not hold (no record of the kind the criterion describes, after you looked for one beyond the first page you tried) and that you cannot create through the app. For those, exercise the nearest case the data allows, read the code the diff changes for that case and the tests covering it, and mark the criterion 'not exercised: no local data' with what you looked for. Do not fail on that alone. Fail it only if the code or the nearest case shows it is wrong. \
@@ -1317,12 +1324,22 @@ done
 
 [ -n "$(_arc "$P.browser.serve")" ] || break
 # An environment failure gets one heal per pipeline and a retest of the same head, never a fix run.
-SMOKE_RETRIED=0
+SMOKE_RETRIED=0 FIXTURE_RETRY=0
 while :; do
   SMOKE_FAILED=0
+  : > "$D/browser-report.md"
   browser_test
   if [ -n "$CAPACITY_TOKEN" ]; then
     capacity_cmd device "$CAPACITY_TOKEN" "" 0 || stop "lost browser reservation"
+  fi
+  browser_coverage || stop "cannot record browser coverage"
+  [ "$FIXTURE_ERROR" = 0 ] || stop "fixture cleanup failed for $FIXTURE_ID"
+  if [ "$BT" = missing ]; then
+    if [ "$FIXTURE_RETRY" = 0 ] && [ -n "$(_arc "$P.browser.fixtures.probe")" ]; then
+      FIXTURE_RETRY=1
+      continue
+    fi
+    transient "required browser coverage incomplete, see $D/coverage/$sha"
   fi
   if [ "$SMOKE_FAILED" = 1 ] && [ "$SMOKE_RETRIED" = 0 ]; then
     SMOKE_RETRIED=1

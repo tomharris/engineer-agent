@@ -165,6 +165,17 @@ case "$*" in
     pinned="$(printf '%s' "$*" | sed -nE 's/.*select_browser with deviceId ([0-9a-f-]+);.*/\1/p')"
     bt=$(( $(cat "$ST/browser.n" 2>/dev/null || echo 0) + 1 )); echo "$bt" > "$ST/browser.n"
     case "${BROWSER:-pass}" in
+      missing|missing-once|mixed)
+        v="VERDICT: pass $nonce"
+        REPORT="CRITERION: pass independent"
+        if [ "$bt" = 1 ] || [ "$BROWSER" != missing-once ]; then
+          REPORT="$REPORT
+CRITERION: missing_fixture accounts"
+        fi
+        if [ "$BROWSER" = mixed ]; then
+          REPORT="$REPORT
+CRITERION: fail layout"
+        fi ;;
       pass)  v="VERDICT: pass $nonce" ;;
       fail-once) if [ "$bt" = 1 ]; then v="VERDICT: fail $nonce"; else v="VERDICT: pass $nonce"; fi ;;
       fail)  v="VERDICT: fail $nonce" ;;
@@ -356,6 +367,23 @@ for probe in dependency device login; do
   eq "$probe retried once" 2 "$(grep -c "$probe failed" "$PD/smoke.log")"
 done
 
+SCENARIOS="{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', fixtures: { probe: 'test -f $TMP/users', setup: 'echo first > $TMP/users; echo second >> $TMP/users', cleanup: 'mv $TMP/users $TMP/cleaned' } } }"
+reset; write_config '["pr-ready"]' "$SCENARIOS"
+eq "fixture retry verifies missing criterion" 0 "$(BROWSER=missing-once run)"
+eq "two accounts cleaned up" "first second" "$(paste -sd' ' "$TMP/cleaned")"
+eq "one retry, no fixes" "2|0|1" "$(browser_runs)|$(browser_fix_runs)|$(readied)"
+eq "missing criterion recorded even with a pass verdict" '["pass","missing_fixture"]' "$(jq -c 'select(.verdict=="missing") | .criteria' "$PD/coverage/$(git -C "$TMP/repo" rev-parse "$BR")"/*)"
+eq "both reports retained" 2 "$(ls "$PD/coverage/$(git -C "$TMP/repo" rev-parse "$BR")" | wc -l | tr -d ' ')"
+reset; write_config '["pr-ready"]' '{ mark_ready: true, browser: { serve: "exec sleep 300", url: "http://localhost:3999" } }'
+eq "missing scenario blocks readiness" 1 "$(BROWSER=missing run)"
+eq "missing coverage never invokes a fix" "0|0" "$(browser_fix_runs)|$(readied)"
+reset; write_config '["pr-ready"]' "$SCENARIOS"
+BROWSER=mixed FIX=none run >/dev/null
+eq "observed defect still gets a fix" 1 "$(browser_fix_runs)"
+reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', fixtures: { probe: 'false', setup: 'touch $TMP/partial; exit 1', cleanup: 'mv $TMP/partial $TMP/disposed' } } }"
+eq "failed seed stops" 1 "$(BROWSER=missing run)"
+[ -f "$TMP/disposed" ] && ok "partial fixture removed" || bad "partial fixture leaked"
+eq "no fix for unavailable setup" "0|0" "$(browser_fix_runs)|$(readied)"
 SEC="{ mark_ready: true, ci: { fix_attempts: 0 }, security: { $SECCMD } }"
 
 # sweep [job] — one autopilot tick's resume sweep; relaunched pipelines run in the foreground.
