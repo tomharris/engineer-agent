@@ -943,11 +943,15 @@ _autopilot_run() {
   shift 2
   [ "${1:-}" = --approved ] && unattended=0
   local IMPL_GH_KEY="" IMPL_VERIFIED="" IMPL_ACTIVE=0 IMPL_PATH IMPL_START IMPL_ADMIN IMPL_REPO IMPL_PREFIX IMPL_BASE IMPL_WT=""
-  local row tracker key branch=""
+  local row tracker key reason branch=""
   row="$(autopilot_lookup "$item")" || return 1
   IFS="	" read -r _ _ key tracker <<< "$row"
   if [ "$tracker" = github ]; then
     IMPL_GH_KEY="$key"
+    if [ "$unattended" = 0 ] && ! reason="$(capability_preflight "${row%%	*}")"; then
+      push_ack normal "$reason. Retry approval after resolving it."
+      return 8
+    fi
     [ ! -e "$PR_PIPELINE_DIR/${item%.md}/needs-reconciliation" ] || return 4
   fi
   if [ "$tracker" = github ] && recovery_enabled; then
@@ -1131,4 +1135,33 @@ pr_pipeline_resume_stopped() {
     pr_pipeline_launch "$item" "$tip"
   done
   return 0
+}
+
+# Trusted read-only helpers run with the same account, PATH and closed stdin as implementation.
+capability_preflight() {
+  local job="$1" slug idx probe path rc probes reason EA_JOBS_CFG=""
+  command -v jobs_enumerate >/dev/null || . "$PLUGIN_ROOT/scripts/lib-jobs.sh"
+  jobs_cfg_load
+  IFS='|' read -r slug idx _ <<< "$(jobs_enumerate | awk -F'|' -v k="$job" '($1 "." $3)==k {print; exit}')"
+  [ -n "$slug" ] || { echo "cannot resolve job $job"; return 1; }
+  probes="$(_arcl "projects.$slug.job.$idx.capability_probes")"
+  [ -n "$probes" ] || return 0
+  path="$(yaml_project_scalar "$slug" path)"
+  while IFS= read -r probe; do
+    if ! [[ "$probe" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] ||
+       ! yaml_project_list "$slug" exec allowed_commands | grep -Fxq -- "$probe"; then
+      echo "invalid capability probe, configure a helper from exec.allowed_commands"
+      return 1
+    fi
+    rc=0
+    ( cd "$path" && with_timeout 15 env "$probe" ) </dev/null >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) continue ;;
+      1) reason="capability missing, restore headless access or staged inputs" ;;
+      124) reason="probe timed out, check helper availability" ;;
+      *) reason="probe unavailable, check installation and permissions" ;;
+    esac
+    echo "$probe: $reason"
+    return 1
+  done <<< "$probes"
 }
