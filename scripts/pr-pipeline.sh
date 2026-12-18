@@ -289,6 +289,7 @@ ci_state() {
     | "\($b)\t\(.name // .context // "")\t\(.detailsUrl // .targetUrl // "")\t\((.description // "") | gsub("[\t\n]"; " "))"' 2>/dev/null)"
   if [ "$?" != 0 ] && [ "$RECOVER" = 1 ]; then echo api; return; fi
   [ -n "$rows" ] || { echo none; return; }
+  if [ -f "$policy" ]; then printf "%s\n" "$rows" > "$D/ci.tsv" || { echo api; return; }; fi
   printf '%s\n' "$rows" | awk -F'\t' '$1=="fail" || $1=="cancel"' > "$D/ci.fail"
   if printf '%s\n' "$rows" | awk -F'\t' '$1=="pending"{f=1} END{exit !f}'; then echo pending
   elif [ -s "$D/ci.fail" ]; then echo fail
@@ -350,6 +351,7 @@ CONTRACT=""
 contract_stage() {
   local n i p name cmd secs g f hit tmp rc results="" failed=0
   CONTRACT=""; rm -f "$D/contract.fail"
+  passed=(ci)
   n="$(_arc "projects.${SLUG}.contract_check_count")"
   [ "${n:-0}" -gt 0 ] || return 0
   git -C "$PROJECT_PATH" fetch --quiet origin "$BASE" >>"$LOG_FILE" 2>&1 || true
@@ -383,7 +385,7 @@ contract_stage() {
         TMPDIR="$tmp" bash -c "$cmd" ) </dev/null > "$D/contract/${name}.out" 2>&1 || rc=$?
     rm -rf "$tmp"
     case "$rc" in
-      0) results="${results}${results:+, }${name} passed" ;;
+      0) passed+=("contract/$name"); results="${results}${results:+, }${name} passed" ;;
       124) decide contract "${name} timed out" "the branch changes ${hit}" "${sha:0:7} ${D}/contract/${name}.out" "timeout ${secs}s"
            stop "contract check ${name} could not run (timed out after ${secs}s)" ;;
       126|127) decide contract "${name} could not run" "the branch changes ${hit}" "${sha:0:7} ${D}/contract/${name}.out" "exit ${rc}"
@@ -1268,6 +1270,7 @@ if [ -n "$(_ar_children "$P.security")" ]; then
   if jobs_autonomy_allows security-review; then SEC=1
   else HOLD="${HOLD}${HOLD:+, }security review (add security-review to autonomy.auto_execute)"; fi
 fi
+policy="$AGENT_DIR/acceptance/$SLUG.json"
 attempts="$(_arc "$P.ci.fix_attempts")"; attempts="${attempts:-1}"
 btries="$(_arc "$P.browser.fix_attempts")"; btries="${btries:-1}"
 bn=0 HEALED=0 CHECKOUT_SUBMITTED=""
@@ -1389,6 +1392,16 @@ done
 if [ -n "$(_ar_children "$P.qa")" ]; then
   if jobs_autonomy_allows qa-publish; then qa_stage; checkpoint publishing; qa_publish
   else HOLD="${HOLD}${HOLD:+, }QA (add qa-publish to autonomy.auto_execute)"; fi
+fi
+
+if [ -f "$policy" ] || [ -L "$policy" ]; then
+  git -C "$PROJECT_PATH" fetch --quiet origin "$BASE" &&
+    git -C "$PROJECT_PATH" diff --no-renames --name-only -z "origin/$BASE...$sha" > "$D/paths" \
+    || stop "cannot determine acceptance paths"
+  [ "$BT" != pass ] || passed+=(browser)
+  if [ "${QA_PASS:-0}" -gt 0 ] && [ "${QA_FAIL:-0}" = 0 ]; then passed+=(qa); fi
+  python3 "$PLUGIN_ROOT/scripts/evidence.py" "$policy" "$D" "$sha" "$(pr_head)" "${passed[@]}" \
+    || stop "acceptance evidence missing or stale for $sha"
 fi
 
 if [ -n "$HOLD" ]; then

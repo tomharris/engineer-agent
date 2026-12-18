@@ -364,6 +364,16 @@ browser_fix_runs() { grep -c 'A browser test of pull request' "$CLAUDE_ARGS"; }
 browser_runs() { cat "$ST/browser.n" 2>/dev/null || echo 0; }
 sec_fix_runs() { grep -c 'A security review of pull request' "$CLAUDE_ARGS"; }
 secrev_calls() { if [ -f "$ST/secrev.args" ]; then grep -c . "$ST/secrev.args"; else echo 0; fi; }
+mkdir -p "$EA_AGENT_DIR/acceptance"
+reset; write_config '["pr-ready"]' '{ mark_ready: true }'
+echo '[{"criterion":"build","stage":"ci"}]' > "$EA_AGENT_DIR/acceptance/web.json"
+printf 'skipping\tlint\thttps://example.test\n' > "$ST/checks.default"
+eq "skipped checks cannot satisfy required evidence" 1 "$(run)"
+eq "missing CI evidence leaves draft" 0 "$(readied)"
+reset; write_config '["pr-ready"]' '{ mark_ready: true }'
+eq "required CI evidence satisfied" 0 "$(run)"
+eq "green checks allow readiness" 1 "$(readied)"
+rm "$EA_AGENT_DIR/acceptance/web.json"
 reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', smoke: { dependency: 'test -f $TMP/recovered || { touch $TMP/recovered; exit 1; }' } } }"
 eq "second setup reacquires the lock and serves" 0 "$(run)"
 eq "only healthy server explored" "1|0|1" "$(browser_runs)|$(browser_fix_runs)|$(readied)"
