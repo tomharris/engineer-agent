@@ -264,11 +264,16 @@ Every field is a claim. Bash uses `status` only to choose between verify and `bl
   binary, version and rendering). On every launch, `codex debug prompt-input` for the launch
   profile, run in the launch cwd, must show a read-only sandbox and "Approval policy is currently
   never". Codex layers a trusted project's `.codex/config.toml` over `CODEX_HOME`, and verified on
-  0.179.0 that layer can set `danger-full-access`. Trust entries live only in the rendered
-  `config.toml`, which every launch rewrites, but the probe checks the effective policy anyway
-  (about 0.6s). The policy is read only from codex's own `<permissions instructions>` part of a
-  developer message, and the prompt must hold exactly one such block, so `AGENTS.md` text (a user
-  message) can neither quote a read-only policy nor add a block. The probe also digests
+  0.179.0 that layer can set `danger-full-access`, or drop codex's permissions block
+  (`include_permissions_instructions = false`) and supply its own text via
+  `developer_instructions`. An untrusted layer is ignored entirely. Trust lives only in the
+  rendered `config.toml`, so the primary guard is direct: the rendered files must be
+  byte-identical to the rendering after preflight and again before each spawn (codex has no
+  structured dump of the effective policy; `codex doctor` takes no `-p`). The probe (about 0.6s)
+  is the second check. The policy is read only from codex's own `<permissions instructions>` part
+  of a developer message, and that block and its two policy sentences must each occur exactly once
+  in the whole prompt, so `AGENTS.md` or developer text can neither quote nor add one. System
+  config (`/etc/codex`) is the administrator's and out of scope. The probe also digests
   `.codex/config.toml` and `.codex/rules/` in the cwd and every ancestor, before and after; the
   launcher recomputes it before each spawn (after the slot wait), and any change fails the job
   (exit 3). `setup` probes both profiles in the broker's own directory. `codex login status`

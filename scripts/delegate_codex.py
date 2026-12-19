@@ -159,14 +159,20 @@ def _strings(o):
 
 def prompt_policy(text):
     """(sandbox_mode, approval) from `debug prompt-input` JSON, or None. Read only from codex's
-    own permissions block: exactly one in the whole prompt, a whole developer-message part, so
-    project docs (user messages) can neither quote nor add one."""
+    own permissions block: a whole developer-message part, and the only block and policy sentences
+    anywhere in the prompt, so other text can neither quote nor add one. Prompt text alone can be
+    shaped by a trusted project layer (include_permissions_instructions = false plus
+    developer_instructions); verify_home is what keeps every project untrusted."""
     try:
         items = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(items, list) or sum(s.count(PERMS_TAG) for s in _strings(items)) != 1:
+    if not isinstance(items, list):
         return None
+    strings = list(_strings(items))
+    for pattern in (re.compile(re.escape(PERMS_TAG)), SANDBOX_RE, APPROVAL_RE):
+        if sum(len(pattern.findall(s)) for s in strings) != 1:
+            return None
     for item in items:
         if not isinstance(item, dict) or item.get("role") != "developer":
             continue
@@ -253,6 +259,18 @@ def preflight(bin_path, home, env, cache_path, digest, probes):
                           "CODEX_HOME='%s' codex login --device-auth"
                           % (home, text.strip()[:120] or "no status", home))
     return version, layers
+
+
+def verify_home(home, files):
+    """Raise unless CODEX_HOME's rendered files are byte-identical to the rendering. Codex only
+    applies a project's .codex layers when config.toml trusts that project, and ours never does."""
+    for name in sorted(files):
+        try:
+            same = (Path(home) / name).read_text() == files[name]
+        except OSError:
+            same = False
+        if not same:
+            raise EngineError("CODEX_HOME %s no longer matches its rendering; refusing" % name)
 
 
 def recheck_layers(layers, cwd):
