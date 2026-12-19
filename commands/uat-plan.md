@@ -27,13 +27,8 @@ every build ticket is mapped to the kit's checks and classified. See [Audit Mode
 
 ## Arguments
 
-`$ARGUMENTS` is a space-separated list of ticket references. Classify each one independently:
-
-- **Jira key** — matches `^[A-Z][A-Z0-9]+-\d+$` (e.g. `ENG-123`)
-- **Jira URL** — `.../browse/ENG-123` → extract `ENG-123`
-- **GitHub issue URL** — `https://github.com/{owner}/{repo}/issues/{n}` → `{owner}/{repo}#{n}`
-- **`owner/repo#n`** — explicit GitHub issue ref
-- **`#n` or bare `n`** — GitHub issue needing a repo resolved from config (see step 2)
+`$ARGUMENTS` accepts space-separated Jira keys, Jira URLs and GitHub issue URLs. Also accept
+`owner/repo#n` directly and resolve `#n` or bare `n` in step 2.
 
 Mixing trackers in a single invocation is allowed. `--project <slug>` pins a project (used only to
 resolve bare GitHub refs and to name the saved file).
@@ -60,18 +55,13 @@ Examples:
 
 ### 1. Load Config
 
-Read `~/.local/share/engineer-agent/engineer.yaml`. If missing, tell the user to run
-`/engineer-agent setup` and stop.
+Read `${CLAUDE_PLUGIN_ROOT}/references/test-plan-inputs.md` and follow **Config and project**.
 
-### 2. Resolve Project (best-effort, only when needed)
+### 2. Resolve Ticket References
 
-Config is needed only to (a) resolve a bare `#n`/`n` GitHub ref to an `owner/repo`, and (b) name the
-saved file. Resolve the project in this order:
-
-1. `--project <slug>` if provided (verify it exists under `projects.<slug>`).
-2. Otherwise infer from the current working directory by matching against `projects.<slug>.path`.
-3. Otherwise, if a bare GitHub ref (`#n`/`n`) is present and the repo is still ambiguous, use
-   `AskUserQuestion` to ask which `owner/repo` it belongs to (offer configured `github.repos`).
+Apply **Ticket references** in the shared reference to each ticket argument. For bare GitHub
+numbers use the resolved project's repo. If still ambiguous, use `AskUserQuestion` to ask
+which `owner/repo` to use (offer configured `github.repos`).
 
 Fully-qualified refs (Jira keys, Jira URLs, full GitHub URLs, `owner/repo#n`) need **no** project —
 do not block on project resolution when every ref is already qualified.
@@ -96,17 +86,8 @@ GitHub issues are leaf units — no expansion.
 
 ### 4. Fetch Ticket Text (ticket text only — no repo/PR access)
 
-For every resolved **leaf** ticket, fetch title, description, acceptance criteria, and status:
-
-- **Jira:** `mcp__atlassian__getJiraIssue` → summary, description, status, and the acceptance
-  criteria (a custom "Acceptance Criteria" field if present, else an `Acceptance Criteria` section
-  in the description).
-- **GitHub:** via Bash:
-  ```bash
-  gh issue view {n} --repo {owner}/{repo} --json title,body,labels,state
-  ```
-  Scan the body for an `## Acceptance Criteria` section. (`mcp__plugin_github_github__issue_read` is
-  the MCP fallback if `gh` is unavailable.)
+Follow **Ticket text** in the shared reference for each resolved **leaf** ticket.
+If `gh` is unavailable, use `mcp__plugin_github_github__issue_read` for GitHub issues.
 
 If one ref fails to fetch (not found, no access), **warn and skip it**, then continue — one bad ref
 must not abort the whole run.
@@ -185,9 +166,9 @@ ending `confirm it ships code` stays in scope and is noted.
 
 ### A2. Extract ACs (description and comments)
 
-For each in-scope ticket fetch the text as in step 4, **plus its comments**: Jira via
-`mcp__atlassian__listJiraIssueComments`, GitHub via `gh issue view {n} --repo {owner}/{repo} --json
-title,body,state,stateReason,labels,comments`. Comments carry ACs too: added criteria, clarified
+For each in-scope ticket fetch the text as in step 4, **plus its comments**. For Jira use
+`mcp__atlassian__listJiraIssueComments`. For GitHub add `stateReason,comments` to the shared
+`--json` field list. Comments carry ACs too: added criteria, clarified
 ones, and ones a later comment replaces or drops.
 
 Number each ticket's ACs `KEY-AC1…` with their source (`description`, `AC field`, or `comment

@@ -21,11 +21,11 @@ Generate a QA test plan for a feature branch by cross-referencing ticket accepta
 
 ### 1. Load Config
 
-Read `~/.local/share/engineer-agent/engineer.yaml`. If missing, tell the user to run `/engineer-agent setup` and stop.
+Read `${CLAUDE_PLUGIN_ROOT}/references/test-plan-inputs.md` and follow **Config and project**.
 
 ### 2. Determine Project
 
-If `--project <slug>` is specified in `$ARGUMENTS`, use that slug. Otherwise, try to infer the project from the current working directory by matching against `projects.<slug>.path` values in config. If no match, ask the user which project this belongs to (list available slugs).
+If the project remains unresolved, ask the user to choose from the configured slugs.
 
 Verify the project has a `qa` section in config. If `qa.base_url` is missing, warn the user and default to `http://localhost:3000`.
 
@@ -36,10 +36,8 @@ Get the current branch:
 git rev-parse --abbrev-ref HEAD
 ```
 
-If `$ARGUMENTS` contains a ticket URL or key, use that directly:
-- **Jira key** (e.g. `ENG-123`): use as-is
-- **GitHub issue URL** (e.g. `https://github.com/org/repo/issues/42`): extract `#42`
-- **Jira URL** (e.g. `https://myorg.atlassian.net/browse/ENG-123`): extract `ENG-123`
+If given a ticket URL or Jira key, normalize it using **Ticket references** in the shared
+reference. For GitHub, keep the repository for lookup and use `#{n}` as the ticket ID.
 
 Otherwise, extract the ticket ID from the branch name using these patterns (try in order):
 1. `{prefix}/{KEY-123}` → `KEY-123` (e.g. with configured prefix `myprefix`: `myprefix/ENG-123` → `ENG-123`)
@@ -61,23 +59,9 @@ Collect context from all available sources:
 
 #### 4a. Fetch Ticket Details
 
-Determine the tracker type for this project (`projects.<project>.tracker`, or infer from config sections).
-
-- **If Jira:** Fetch via `mcp__atlassian__getJiraIssue` using the Jira key. Extract:
-  - Title/summary
-  - Description
-  - Acceptance criteria (look in description, or in a custom "Acceptance Criteria" field)
-  - Testing notes (look for a "Testing Notes" or "Test Plan" section/field)
-  - Status
-
-- **If GitHub Issues:** Fetch via Bash:
-  ```bash
-  gh issue view {number} --repo {owner}/{repo} --json title,body,labels,state
-  ```
-  Extract:
-  - Title
-  - Body (look for `## Acceptance Criteria`, `## Testing Notes`, or `## Test Plan` sections)
-  - Labels
+Use the normalized tracker and repo when explicit. Otherwise use `projects.<project>.tracker`
+(or infer from config sections) and the project repo. Follow **Ticket text** in the shared
+reference. Also extract "Testing Notes" or "Test Plan" sections or fields for the queue item.
 
 If the ticket cannot be found, warn the user but continue — the QA plan will be based on code changes only, with no AC mapping.
 
