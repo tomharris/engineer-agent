@@ -266,7 +266,12 @@ Every field is a claim. Bash uses `status` only to choose between verify and `bl
   never". Codex layers a trusted project's `.codex/config.toml` over `CODEX_HOME`, and verified on
   0.179.0 that layer can set `danger-full-access`. Trust entries live only in the rendered
   `config.toml`, which every launch rewrites, but the probe checks the effective policy anyway
-  (about 0.6s). `setup` probes both profiles in the broker's own directory. `codex login status`
+  (about 0.6s). The policy is read only from codex's own `<permissions instructions>` part of a
+  developer message, and the prompt must hold exactly one such block, so `AGENTS.md` text (a user
+  message) can neither quote a read-only policy nor add a block. The probe also digests
+  `.codex/config.toml` and `.codex/rules/` in the cwd and every ancestor, before and after; the
+  launcher recomputes it before each spawn (after the slot wait), and any change fails the job
+  (exit 3). `setup` probes both profiles in the broker's own directory. `codex login status`
   must report ChatGPT on every run. Any miss refuses with the reason; there is no fallback engine.
 - **Concurrency**: `max_concurrent` flock slots per engine; a job waits `queued` up to
   `slot_wait`. One `ask` per session at a time.

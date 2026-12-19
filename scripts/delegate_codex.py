@@ -140,11 +140,73 @@ def _run(argv, env, cwd=None, timeout=30):
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
+PERMS_TAG = "<permissions instructions>"
+PERMS_RE = re.compile(r"<permissions instructions>(.*)</permissions instructions>", re.S)
+SANDBOX_RE = re.compile(r"`sandbox_mode` is `([a-z-]+)`")
+APPROVAL_RE = re.compile(r"Approval policy is currently ([a-z-]+)\.")
+
+
+def _strings(o):
+    if isinstance(o, str):
+        yield o
+    elif isinstance(o, dict):
+        for v in o.values():
+            yield from _strings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _strings(v)
+
+
+def prompt_policy(text):
+    """(sandbox_mode, approval) from `debug prompt-input` JSON, or None. Read only from codex's
+    own permissions block: exactly one in the whole prompt, a whole developer-message part, so
+    project docs (user messages) can neither quote nor add one."""
+    try:
+        items = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(items, list) or sum(s.count(PERMS_TAG) for s in _strings(items)) != 1:
+        return None
+    for item in items:
+        if not isinstance(item, dict) or item.get("role") != "developer":
+            continue
+        for part in item.get("content") or []:
+            m = PERMS_RE.fullmatch(part.get("text", "").strip()) if isinstance(part, dict) else None
+            if m:
+                sb, ap = SANDBOX_RE.findall(m.group(1)), APPROVAL_RE.findall(m.group(1))
+                return (sb[0], ap[0]) if len(sb) == 1 and len(ap) == 1 else None
+    return None
+
+
+def project_layers(cwd):
+    """Digest of the policy files (config.toml, rules/) of every .codex/ from cwd up to /, where
+    codex finds a trusted project's layers. A probe's verdict holds only while this is unchanged.
+    Not the whole tree: ~/.codex is an ancestor of most projects and holds gigabytes of sessions."""
+    h = hashlib.sha256()
+    d = Path(cwd)
+    for top in [p / ".codex" for p in [d] + list(d.parents)]:
+        paths = [top / "config.toml"]
+        try:
+            paths += sorted((top / "rules").iterdir())
+        except OSError:
+            pass
+        for path in paths:
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                data = b"E%d" % (e.errno or 0)
+            h.update(str(path).encode() + b"\0" + hashlib.sha256(data).digest())
+    return h.hexdigest()
+
+
 def preflight(bin_path, home, env, cache_path, digest, probes):
     """Raise EngineError unless codex has every flag we use, each (profile, cwd) in probes tells
     the model it is read-only with approval never, and the home is logged in with a ChatGPT plan.
     Only the flag check is cached (per binary, version, rendering): the prompt probe runs in the
-    launch cwd every time, since a trusted project's .codex/config.toml can widen the sandbox."""
+    launch cwd every time, since a trusted project's .codex/config.toml can widen the sandbox.
+    Returns (version, {cwd: project_layers digest}) for the launcher to recheck."""
     rc, out = _run([bin_path, "--version"], env)
     if rc != 0:
         raise EngineError("codex not runnable at %s: %s" % (bin_path, out.strip()[:200]))
@@ -175,19 +237,27 @@ def preflight(bin_path, home, env, cache_path, digest, probes):
             except OSError:
                 pass
             raise
+    layers = {}
     for profile, cwd in probes:
+        before = project_layers(cwd)
         rc, text = _run([bin_path, "-p", profile, "debug", "prompt-input", "preflight"], env,
                         cwd=cwd, timeout=60)
-        if rc != 0 or "Approval policy is currently never" not in text \
-                or "`sandbox_mode` is `read-only`" not in text:
+        if rc != 0 or prompt_policy(text) != ("read-only", "never") \
+                or project_layers(cwd) != before:
             raise EngineError("CODEX_HOME %s profile %s does not yield a read-only sandbox with "
                               "approval policy never in %s; refusing" % (home, profile, cwd))
+        layers[cwd] = before
     rc, text = _run([bin_path, "login", "status"], env)
     if rc != 0 or "chatgpt" not in text.lower():
         raise EngineError("codex home %s is not logged in with a ChatGPT plan (%s). Run: "
                           "CODEX_HOME='%s' codex login --device-auth"
                           % (home, text.strip()[:120] or "no status", home))
-    return version
+    return version, layers
+
+
+def recheck_layers(layers, cwd):
+    if project_layers(cwd) != layers[cwd]:
+        raise EngineError("project .codex config under %s changed after preflight; refusing" % cwd)
 
 
 def check_argv(argv):

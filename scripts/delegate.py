@@ -539,8 +539,9 @@ class Context:
     def preflight(self, eng, probes):
         cache = self.root / "engines" / "codex" / "preflight.json"
         try:
-            return codex.preflight(eng["bin"], eng["home"], eng["env"], cache, eng["digest"],
-                                   probes)
+            version, eng["layers"] = codex.preflight(eng["bin"], eng["home"], eng["env"], cache,
+                                                     eng["digest"], probes)
+            return version
         except codex.EngineError as e:
             die(EXIT_CONFIG, str(e))
 
@@ -600,6 +601,7 @@ def execute(ctx, eng, job, plan, cwd, prompt):
             job.write_state(state="running", attempt=n, reason="")
             try:
                 argv = plan.argv(adir, n)
+                codex.recheck_layers(eng["layers"], cwd)
                 reason, _ = run_process(job, adir, argv, cwd, eng["env"],
                                         adir / "prompt.md" if plan.stdin else None,
                                         s["timeouts"][plan.mode], s["timeouts"]["stall"])
