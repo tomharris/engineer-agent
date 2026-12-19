@@ -17,7 +17,7 @@ skills/                     skills by task type
 agents/                     adversarial-reviewer (Read/Grep/Glob only)
 references/                 shared specs skills Read at runtime (routing-ladder.md, ticket-kind.md,
                             queue-reconciliation.md, drafting.md, epistemics.md, writing-style.md,
-                            adversarial-review.md);
+                            adversarial-review.md, test-plan-inputs.md);
                             scripts/lib-routing.sh and lib-ticket-kind.sh implement their
                             deterministic tiers
 hooks/hooks.json            turn-completion push hooks
