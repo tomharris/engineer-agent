@@ -1,0 +1,334 @@
+"""Codex engine for delegate.py: CODEX_HOME rendering, preflight, argv and event parsing.
+
+The broker owns processes, state and limits; this module only knows codex. Every flag and config
+key comes from here, never from the request or the model.
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+NAME = "codex"
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+
+# Never in argv. All configuration goes through the rendered CODEX_HOME, so -c/--enable/--disable
+# are refused too: they could override the sandbox or approval policy after preflight checked them.
+FORBIDDEN = {
+    "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--trust",
+    "--cloud", "--remote", "--full-auto", "--yolo", "-c", "--config", "--enable", "--disable",
+    "-s", "--sandbox", "--add-dir", "--approve-for-me",
+}
+
+# Help text that must name each flag. Missing → refuse (no fallback).
+REQUIRED_FLAGS = (
+    (("--help",), ("--profile",)),
+    (("exec", "--help"), ("--json", "--output-schema", "--output-last-message", "--ephemeral",
+                          "--skip-git-repo-check", "--no-subagents", "--strict-config")),
+    (("exec", "resume", "--help"), ("--json", "--output-schema", "--output-last-message",
+                                    "--strict-config", "--skip-git-repo-check")),
+    (("exec", "review", "--help"), ("--json", "--output-last-message", "--ephemeral", "--base",
+                                    "--uncommitted", "--commit", "--strict-config")),
+)
+
+HEADER = "# Rendered by engineer-agent (scripts/delegate_codex.py) from engineer.yaml. Edits are overwritten.\n"
+
+# The base config is the most restrictive: a missing profile silently falls back to it.
+BASE_TEMPLATE = HEADER + """model = "{model}"
+approval_policy = "never"
+sandbox_mode = "read-only"
+
+[history]
+persistence = "none"
+
+[features]
+memories = false
+
+[sandbox_workspace_write]
+network_access = false
+exclude_slash_tmp = true
+exclude_tmpdir_env_var = true
+"""
+
+PROFILE_SANDBOX = {"ask": "read-only", "review": "read-only", "task": "workspace-write"}
+
+# Passed through to codex; everything else (tokens, API keys) is dropped.
+ENV_PASS = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE",
+            "SSL_CERT_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY",
+            "no_proxy", "ALL_PROXY", "all_proxy")
+
+AUTH_RE = re.compile(r"not logged in|\b401\b|unauthori[sz]ed|codex login|refresh token|"
+                     r"token (?:has )?expired|authentication", re.I)
+CONFIG_RE = re.compile(r"error loading config|unknown configuration field|invalid --profile", re.I)
+LIMIT_RE = re.compile(r"usage limit|rate.?limit|\b429\b|quota|too many requests|limit reached", re.I)
+TRANSIENT_RE = re.compile(r"\b5\d\d\b|stream (?:disconnected|error|closed)|connection "
+                          r"(?:reset|refused|closed|error)|timed? ?out|network|temporar|"
+                          r"unavailable|overloaded|unexpected eof", re.I)
+
+
+class EngineError(Exception):
+    """A preflight or configuration failure (exit 3)."""
+
+
+def home_dir(agent_dir):
+    return Path(agent_dir) / "delegate" / "codex-home"
+
+
+def profile_name(mode):
+    return "ea-" + mode
+
+
+def render(settings):
+    """{filename: text} for CODEX_HOME. settings: model, effort{ask,review,task}."""
+    model = settings["model"]
+    if not MODEL_RE.match(model or ""):
+        raise EngineError("agent.delegate.engines.codex.model is missing or invalid")
+    files = {"config.toml": BASE_TEMPLATE.format(model=model)}
+    for mode, sandbox in PROFILE_SANDBOX.items():
+        effort = settings["effort"][mode]
+        if effort not in EFFORTS:
+            raise EngineError("agent.delegate.engines.codex.effort.%s must be one of %s"
+                              % (mode, ", ".join(EFFORTS)))
+        files[profile_name(mode) + ".config.toml"] = (
+            HEADER + 'model_reasoning_effort = "%s"\nsandbox_mode = "%s"\n' % (effort, sandbox))
+    return files
+
+
+def sync_home(home, files):
+    """Write the rendered files when they differ. Returns a digest of the rendering."""
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    os.chmod(home, 0o700)
+    digest = hashlib.sha256()
+    for name in sorted(files):
+        text = files[name]
+        digest.update(name.encode() + b"\0" + text.encode() + b"\0")
+        path = home / name
+        try:
+            if path.read_text() == text:
+                continue
+        except OSError:
+            pass
+        tmp = home / (".%s.%d.tmp" % (name, os.getpid()))
+        tmp.write_text(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    return digest.hexdigest()
+
+
+def child_env(home, environ):
+    env = {k: environ[k] for k in ENV_PASS if environ.get(k)}
+    env["CODEX_HOME"] = str(home)
+    env["NO_COLOR"] = "1"
+    return env
+
+
+def _run(argv, env, cwd=None, timeout=30):
+    try:
+        p = subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, str(e)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def preflight(bin_path, home, env, cache_path, digest, probe_cwd):
+    """Raise EngineError unless codex has every flag we use, the rendered config reaches the
+    model as expected, and the home is logged in with a ChatGPT plan. Flag and prompt checks are
+    cached per (binary, version, rendering); the login check runs every time."""
+    rc, out = _run([bin_path, "--version"], env)
+    if rc != 0:
+        raise EngineError("codex not runnable at %s: %s" % (bin_path, out.strip()[:200]))
+    version = out.strip()
+    key = "%s|%s|%s" % (bin_path, version, digest)
+    cached = {}
+    try:
+        cached = json.loads(Path(cache_path).read_text())
+    except (OSError, ValueError):
+        pass
+    if cached.get("key") != key:
+        for args, flags in REQUIRED_FLAGS:
+            rc, text = _run([bin_path] + list(args), env)
+            missing = [f for f in flags if f not in text]
+            if rc != 0 or missing:
+                raise EngineError("%s (%s) lacks %s in `codex %s`; engineer-agent needs it"
+                                  % (bin_path, version, ", ".join(missing) or "a working",
+                                     " ".join(args)))
+        # What the model is told, per read-only profile (and the base a missing profile falls
+        # back to). Rendering errors would otherwise surface only at the first launch.
+        for profile in (None, profile_name("ask"), profile_name("review")):
+            args = [bin_path] + (["-p", profile] if profile else []) + \
+                ["debug", "prompt-input", "preflight"]
+            rc, text = _run(args, env, cwd=probe_cwd, timeout=60)
+            if rc != 0 or "Approval policy is currently never" not in text \
+                    or "`sandbox_mode` is `read-only`" not in text:
+                raise EngineError("CODEX_HOME %s profile %s does not yield a read-only sandbox "
+                                  "with approval policy never; refusing"
+                                  % (home, profile or "(base)"))
+        Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(Path(cache_path).parent), prefix=".preflight-")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(json.dumps({"key": key, "version": version, "checked": int(time.time())}))
+            os.replace(tmp, cache_path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    rc, text = _run([bin_path, "login", "status"], env)
+    if rc != 0 or "chatgpt" not in text.lower():
+        raise EngineError("codex home %s is not logged in with a ChatGPT plan (%s). Run: "
+                          "CODEX_HOME='%s' codex login --device-auth"
+                          % (home, text.strip()[:120] or "no status", home))
+    return version
+
+
+def check_argv(argv):
+    bad = [a for a in argv if a in FORBIDDEN or "danger" in a]
+    if bad:
+        raise EngineError("refusing to launch codex with %s" % ", ".join(bad))
+    return argv
+
+
+def ask_argv(bin_path, out_file, schema, thread_id=None, fresh_opts=()):
+    head = [bin_path, "-p", profile_name("ask"), "exec"]
+    tail = ["--json", "--strict-config", "--output-schema", str(schema), "-o", str(out_file), "-"]
+    if thread_id:
+        return check_argv(head + ["resume", thread_id, "--skip-git-repo-check"] + tail)
+    return check_argv(head + ["--skip-git-repo-check", "--no-subagents"] + list(fresh_opts) + tail)
+
+
+REVIEW_TARGETS = {
+    "base": "the changes on the current branch against the base branch `%s` (from their merge "
+            "base to HEAD)",
+    "commit": "the changes introduced by commit `%s`",
+    "uncommitted": "the staged, unstaged and untracked changes in the working tree",
+}
+
+
+def review_prompt(target, instructions):
+    """codex rejects a target flag together with custom instructions, so a review with
+    instructions names its target in the prompt instead."""
+    kind, value = target
+    what = REVIEW_TARGETS[kind] % value if value is not None else REVIEW_TARGETS[kind]
+    return "Review %s.\n\nAdditional instructions:\n%s\n" % (what, instructions.strip())
+
+
+def review_argv(bin_path, out_file, target, has_prompt):
+    """target: ("base", branch) | ("commit", sha) | ("uncommitted", None). With has_prompt the
+    target travels in the stdin prompt (review_prompt)."""
+    kind, value = target
+    argv = [bin_path, "-p", profile_name("review"), "exec", "review", "--json", "--strict-config",
+            "--ephemeral", "-o", str(out_file)]
+    if has_prompt:
+        argv.append("-")
+    else:
+        argv.append("--" + kind)
+        if value is not None:
+            argv.append(value)
+    return check_argv(argv)
+
+
+def forget_argv(bin_path, thread_id):
+    return check_argv([bin_path, "delete", thread_id])
+
+
+def parse_turn(events_path, stderr_path, last_path):
+    """Normalize one turn's output. Never trusts the exit code."""
+    turn = {"thread_id": None, "completed": False, "final_text": None, "error_class": "none",
+            "error": None, "usage": None, "usage_reported": False}
+    messages, last_agent = [], None
+    try:
+        with open(events_path, "rb") as f:
+            for raw in f:
+                try:
+                    ev = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                t = ev.get("type")
+                if t == "thread.started" and isinstance(ev.get("thread_id"), str):
+                    turn["thread_id"] = ev["thread_id"]
+                elif t == "turn.completed":
+                    turn["completed"] = True
+                    u = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+                    turn["usage"] = {k: _int(u.get(k)) for k in
+                                     ("input_tokens", "cached_input_tokens", "output_tokens",
+                                      "reasoning_output_tokens")}
+                    # `exec review` reports all zeros.
+                    turn["usage_reported"] = any(turn["usage"].values())
+                elif t == "turn.failed":
+                    err = ev.get("error")
+                    messages.append(str(err.get("message") if isinstance(err, dict) else err))
+                elif t == "error":
+                    messages.append(str(ev.get("message")))
+                elif t == "item.completed":
+                    item = ev.get("item")
+                    if isinstance(item, dict) and item.get("type") == "agent_message" \
+                            and isinstance(item.get("text"), str):
+                        last_agent = item["text"]
+    except OSError:
+        pass
+    try:
+        text = Path(last_path).read_text(errors="replace")
+        turn["final_text"] = text if text.strip() else last_agent
+    except OSError:
+        turn["final_text"] = last_agent
+    if turn["completed"]:
+        return turn
+    tail = ""
+    try:
+        with open(stderr_path, "rb") as f:
+            f.seek(max(0, os.path.getsize(stderr_path) - 4096))
+            tail = f.read().decode("utf-8", "replace")
+    except OSError:
+        pass
+    text = "\n".join(messages + [tail])
+    for cls, rx in (("config", CONFIG_RE), ("auth", AUTH_RE), ("limit", LIMIT_RE),
+                    ("transient", TRANSIENT_RE)):
+        if rx.search(text):
+            turn["error_class"] = cls
+            break
+    else:
+        turn["error_class"] = "other"
+    lines = tail.strip().splitlines()
+    detail = messages[-1] if messages else (lines[-1] if lines else "")
+    turn["error"] = (detail or "turn ended without turn.completed")[:500]
+    return turn
+
+
+def _int(v):
+    return v if isinstance(v, int) and v >= 0 else 0
+
+
+def summarize_event(raw):
+    """One short line per event for `delegate.sh log`."""
+    try:
+        ev = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(ev, dict):
+        return None
+    t = str(ev.get("type"))
+    item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+    detail = ""
+    if item:
+        it = str(item.get("type"))
+        body = item.get("command") or item.get("text") or item.get("path") or ""
+        detail = "%s %s" % (it, " ".join(str(body).split()))
+    elif t in ("turn.failed", "error"):
+        err = ev.get("error")
+        detail = str(err.get("message") if isinstance(err, dict) else ev.get("message"))
+    elif t == "turn.completed":
+        detail = json.dumps(ev.get("usage"), sort_keys=True)
+    elif t == "thread.started":
+        detail = str(ev.get("thread_id"))
+    line = ("%s %s" % (t, detail)).strip()
+    return line[:200]
