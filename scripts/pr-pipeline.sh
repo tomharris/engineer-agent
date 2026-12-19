@@ -216,13 +216,15 @@ inflight_begin "${ITEM%.md}.pipeline" "$SLUG"
 # .done is set before the watchdog is killed: jobs_kill_tree TERMs the watchdog's sleep first, and
 # without the marker the watchdog would go on to TERM us mid-exit, overwriting the real result
 # with "exceeded after_pr.max_runtime".
-rm -f "$D/.done"
+rm -f "$D/.done" "$D/.timed-out"
 trap 'touch "$D/.done"; [ -z "$WATCHDOG" ] || jobs_kill_tree "$WATCHDOG"; cleanup; capacity_release; inflight_end "${ITEM%.md}.pipeline"; rm -f "$D/lock/pid"' EXIT
 # The watchdog kills our children too: a TERM trap waits for the foreground command to finish.
-trap 'cleanup; stop "exceeded after_pr.max_runtime"' TERM
+# .timed-out tells its TERM apart from one sent by anything else.
+trap 'cleanup; if [ -e "$D/.timed-out" ]; then stop "exceeded after_pr.max_runtime"; else stop "terminated by SIGTERM"; fi' TERM
 MAX="$(jobs_duration_seconds "$(_arc "$P.max_runtime")")"; MAX="${MAX:-7200}"
 ( me="$(self_pid)"; sleep "$MAX"
   [ -e "$D/.done" ] && exit 0
+  touch "$D/.timed-out"
   kill -TERM "$$" 2>/dev/null
   for c in $(pgrep -P "$$" 2>/dev/null); do [ "$c" = "$me" ] || jobs_kill_tree "$c"; done
 ) </dev/null >/dev/null 2>&1 &

@@ -1739,6 +1739,15 @@ BROWSER=hang run >/dev/null
 eq "watchdog TERM: grandchild stopped" "stopped|dead" "$(res)|$(gc_state)"
 grep -q 'exceeded after_pr.max_runtime' "$PD/result" && ok "watchdog case stopped on max_runtime" || bad "result: $(cat "$PD/result")"
 
+echo "== a TERM from outside the pipeline is not reported as max_runtime"
+reset; rm -f "$TMP/gc.pid"; write_config '["pr-ready"]' "$(orphan_cfg 2h)"
+BROWSER=hang bash "$PIPE" --item "$ITEM" >/dev/null 2>&1 & ext=$!
+for _ in $(seq 100); do [ -s "$ST/browser.n" ] && break; sleep 0.1; done
+kill -TERM "$ext"; for c in $(pgrep -P "$ext"); do kill -TERM "$c" 2>/dev/null; done
+wait "$ext" 2>/dev/null
+eq "external TERM: stopped with a signal reason" "stopped	terminated by SIGTERM" "$(head -1 "$PD/result")"
+gc_state >/dev/null
+
 echo "== a busy serve port stops before serving"
 # listen <nc-args...> — start a listener (NCP) on 3999; rc 1 if it never accepts (e.g. an nc
 # without -k), so the case is skipped rather than failed.
