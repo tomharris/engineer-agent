@@ -13,7 +13,3 @@
 * Answering questions in Slack
   * Status requests
   * Inquiries about implementation and intent for code in-scope
-* Participate in Standup
-  * Short bullet points on previous day's work
-  * Short bullet points on planned work for today
-  * Summary of any issues blocking work progress

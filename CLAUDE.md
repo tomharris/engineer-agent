@@ -3,7 +3,7 @@
 ## Project
 
 engineer-agent — a Claude Code plugin that automates senior-engineer tasks behind an approval gate.
-It drafts PR reviews, Slack answers, ticket implementations, doc reviews and standups; a human
+It drafts PR reviews, Slack answers, ticket implementations, and doc reviews. A human
 approves via `/engineer-agent review-queue` or remotely via ntfy before anything is posted.
 `/engineer-agent uat-plan` is outside the queue (read-only, writes `uat-plans/`), and so is the
 interactive `/engineer-agent vet-feedback` (fixes and replies to review comments on your own PR).

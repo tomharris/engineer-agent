@@ -16,9 +16,6 @@ A Claude Code plugin that automates senior software engineer tasks with an appro
 - **QA Test Plans** — Generates hybrid test plans (curl checks, unit tests, REPL scripts + manual checklists) from ticket acceptance criteria and branch code changes, then runs them and self-fixes failing tests (surfacing genuine code bugs)
 - **Review Feedback Vetting** — Checks reviewer comments on your PR against the code and the ticket's acceptance criteria, fixes the ones you pick, and replies on each thread (interactive, outside the queue)
 - **Code Audit** — Proactive bug/security scan: Sonnet finds candidates across OWASP-style security, correctness, secrets, and dependency CVEs; Opus verifies each one before it enters the queue
-- **Pipeline Gap Audit** — Bidirectional comparison of spec ↔ design doc ↔ tickets to detect mismatches
-- **Standup Generation** — Creates daily standup updates from activity history
-- **Daily Digest** — Summarizes all agent activity with approval metrics
 - **Push Notifications & Remote Approval** — Optional [ntfy](https://ntfy.sh) integration pushes an alert when work is queued and lets you approve/reject from your phone without opening Claude Code
 - **Turn-Completion Pushes** — Optional per-turn FYI during a ticket implementation, so a long unattended session tells you when it finished, stalled, or needs you
 
@@ -72,8 +69,6 @@ agent:
   max_pr_files: 50                        # skip review requests for bigger PRs (default 50)
   max_issue_age_days: 30                  # skip GitHub issues / Jira tickets not updated in this many
                                           #   days; 0 or absent = no limit
-  standup_channel: "C98765432"
-  digest_channel: "C98765432"
   slack:                                  # Slack settings (optional)
     method: "spy"                         # "spy" (default) | "mcp-proxy" (Enterprise Grid)
     bin: "spy"                            # spy binary path (method: spy; default "spy" on PATH)
@@ -395,17 +390,6 @@ for the Python requirement and how to interpret missing evidence.
 /engineer-agent jobs preview billing-api.jira-autopilot
 ```
 
-### `/engineer-agent digest [--days N]`
-
-Generate a daily summary of all agent activity across all projects.
-
-```
-/engineer-agent digest           # Today's activity
-/engineer-agent digest --days 3  # Last 3 days
-```
-
-The digest includes items processed, approval rates, and breakdowns by project and type. Approve to post it to your configured digest channel.
-
 ### `/engineer-agent refine-spec <slite-url-or-id|path> [--project <slug>]`
 
 Analyze a PM feature spec and generate clarifying questions.
@@ -459,18 +443,6 @@ Break a design doc into phased implementation tickets.
 ```
 
 Takes a design doc — a Slite doc (URL or bare ID) or a local file — and generates detailed tickets grouped by implementation phase. Each ticket includes purpose, implementation approach (with real file paths), testing strategy, acceptance criteria, and dependencies on other tickets. On approval, the ticket plan moves to completed for reference when creating tickets in your project tracker.
-
-### `/engineer-agent audit-gaps <url-or-key> [--project <slug>] [--boundary <spec-design|design-tickets|all>]`
-
-Detect gaps between pipeline artifacts (spec, design doc, tickets).
-
-```
-/engineer-agent audit-gaps https://example.slite.com/p/note/abc123
-/engineer-agent audit-gaps ENG-123 --boundary design-tickets
-/engineer-agent audit-gaps https://github.com/org/repo/issues/42 --boundary all
-```
-
-Performs bidirectional comparison across boundaries. Each gap is classified as missing-right, missing-left, diverged, or ambiguous, with draft fixes where possible. Approve via `/engineer-agent review-queue gap`.
 
 ### `/engineer-agent qa [ticket-url-or-key] [--project <slug>] [--base <branch>]`
 
@@ -621,13 +593,10 @@ Skills are auto-invoked while drafting and processing queue items:
 | `implement-ticket` | Ticket approved | Implements Jira or GitHub Issue on feature branch, runs tests, self-reviews the diff (with an adversarial pass) before the draft PR |
 | `investigate-ticket` | Spike/Decision/Task approved | Read-only research, then posts a cited `## Findings` document as a comment on the ticket + local archive |
 | `review-doc` | New doc detected | Reviews for accuracy, completeness, clarity, with the same adversarial pass |
-| `generate-standup` | On demand | Creates standup from yesterday's activity (all projects) |
-| `generate-digest` | `/engineer-agent digest` | Summarizes daily activity with metrics (all projects) |
 | `refine-spec` | `/engineer-agent refine-spec` | Analyzes spec, generates clarifying questions |
 | `refine-ticket` | `/engineer-agent refine-ticket` | Analyzes ticket scope, feasibility, testability, and sizing |
 | `create-design-doc` | `/engineer-agent create-design-doc` | Generates engineering design doc from spec |
 | `create-tickets` | `/engineer-agent create-tickets` | Breaks design doc into phased tickets |
-| `audit-gaps` | `/engineer-agent audit-gaps` | Compares pipeline artifacts across boundaries, produces gap checklist |
 | `generate-qa` | `/engineer-agent qa` | Generates hybrid QA test plan (curl, unit and REPL tests + manual checklist) from ticket AC and code changes, then runs and self-fixes the scripted tests |
 | `technical-writing` | Drafting or rewriting a document for others | Writes specs, design docs, spikes, ADRs and findings so a reader who missed the meetings can follow them (interactive, no queue) |
 | `vet-feedback` | `/engineer-agent vet-feedback` | Vets review comments on your PR against code and ticket AC, fixes the ones you pick, replies on their threads (interactive, no queue) |
@@ -1492,12 +1461,10 @@ commands/
   review-queue.md              /engineer-agent review-queue command
   execute.md                   /engineer-agent execute command (headless approve/reject)
   status.md                    /engineer-agent status command
-  digest.md                    /engineer-agent digest command
   refine-spec.md               /engineer-agent refine-spec command
   refine-ticket.md             /engineer-agent refine-ticket command
   create-design-doc.md         /engineer-agent create-design-doc command
   create-tickets.md            /engineer-agent create-tickets command
-  audit-gaps.md                /engineer-agent audit-gaps command
   qa.md                        /engineer-agent qa command
   vet-feedback.md              /engineer-agent vet-feedback command (interactive)
 scripts/
@@ -1522,13 +1489,10 @@ skills/
   implement-ticket/SKILL.md    Ticket implementation
   investigate-ticket/SKILL.md  Spike/Decision investigation -> findings comment (read-only)
   review-doc/SKILL.md          Document review
-  generate-standup/SKILL.md    Standup generation
-  generate-digest/SKILL.md     Digest generation
   refine-spec/SKILL.md         Spec analysis and questions
   refine-ticket/SKILL.md       Ticket refinement and sizing
   create-design-doc/SKILL.md   Design doc generation
   create-tickets/SKILL.md      Ticket breakdown from design doc
-  audit-gaps/SKILL.md          Pipeline gap auditing
   generate-qa/SKILL.md         QA test plan generation
   vet-feedback/SKILL.md        Review-feedback vetting, fixes and thread replies (interactive)
   technical-writing/           Technical document writing and rewrites (SKILL.md, examples.md)
