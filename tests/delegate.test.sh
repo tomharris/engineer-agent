@@ -36,7 +36,8 @@ cat > "$F/codex" <<'SHIM'
 #!/bin/bash
 # Fake codex. The broker scrubs the env, so the scenario comes from files next to this script:
 # scenario (one line per exec call; the last line repeats), result.json, logged_out, old_codex,
-# pi_bad. Records argv.log, stdin.last, pwd.last, env.last, scenarios.log, deleted.log.
+# pi_bad. Records argv.log, stdin.last, pwd.last, env.last, scenarios.log, deleted.log, probe.log.
+# A ./.codex/config.toml stands in for a trusted project's config layer.
 D="$(cd "$(dirname "$0")" && pwd)"
 printf '%s\n' "$*" >> "$D/argv.log"
 printf '%s\n' "$*" >> "$D/argv.all"
@@ -51,7 +52,9 @@ case "${1:-}" in
     [ -n "$prof" ] && [ -f "$CODEX_HOME/$prof.config.toml" ] && files="$files $CODEX_HOME/$prof.config.toml"
     sb="$(cat $files | sed -n 's/^sandbox_mode = "\(.*\)"/\1/p' | tail -1)"
     ap="$(sed -n 's/^approval_policy = "\(.*\)"/\1/p' "$CODEX_HOME/config.toml")"
+    [ -f .codex/config.toml ] && sb="$(sed -n 's/^sandbox_mode = "\(.*\)"/\1/p' .codex/config.toml)"
     [ -f "$D/pi_bad" ] && sb=workspace-write
+    echo "${prof:-base} $(pwd -P)" >> "$D/probe.log"
     echo "The \`sandbox_mode\` is \`$sb\`: reading only. Approval policy is currently $ap."
     exit 0 ;;
   delete) echo "$2" >> "$D/deleted.log"; exit 0 ;;
@@ -139,7 +142,7 @@ EOF
 }
 
 reset() {  # fresh fake state and default config
-  rm -f "$F"/{scenario,result.json,logged_out,old_codex,pi_bad,argv.log,stdin.last,pwd.last,env.last,scenarios.log,gc.pid}
+  rm -f "$F"/{scenario,result.json,logged_out,old_codex,pi_bad,argv.log,probe.log,stdin.last,pwd.last,env.last,scenarios.log,gc.pid}
   unset SLOT_WAIT ASK_T STALL ENABLED MODEL CAP UNREPORTED
   write_config
 }
@@ -192,14 +195,16 @@ has "memories off" 'memories = false' "$cfg"
 has "ask effort" 'model_reasoning_effort = "low"' "$(cat "$HOME_DIR/ea-ask.config.toml")"
 has "task profile writes the workspace" 'sandbox_mode = "workspace-write"' "$(cat "$HOME_DIR/ea-task.config.toml")"
 MODEL=gpt-other write_config; rm -f "$HOME_DIR/ea-ask.config.toml"
-before="$(grep -c 'debug prompt-input' "$F/argv.log")"
+before="$(grep -c -- '--help' "$F/argv.log")"
 run_d ask "again"
 has "model change re-renders" 'model = "gpt-other"' "$(cat "$HOME_DIR/config.toml")"
 eq "a deleted profile is restored" 1 "$(grep -c 'model_reasoning_effort = "low"' "$HOME_DIR/ea-ask.config.toml")"
-eq "changed rendering re-runs the prompt preflight" 3 "$(( $(grep -c 'debug prompt-input' "$F/argv.log") - before ))"
-before="$(grep -c 'debug prompt-input' "$F/argv.log")"
+eq "changed rendering re-runs the flag preflight" 4 "$(( $(grep -c -- '--help' "$F/argv.log") - before ))"
+before="$(grep -c -- '--help' "$F/argv.log")"
+rm -f "$F/probe.log"
 run_d ask "and again"
-eq "unchanged rendering uses the cached preflight" 0 "$(( $(grep -c 'debug prompt-input' "$F/argv.log") - before ))"
+eq "unchanged rendering uses the cached flag preflight" 0 "$(( $(grep -c -- '--help' "$F/argv.log") - before ))"
+eq "every launch probes its profile in the job cwd" "ea-ask $PROJ" "$(cat "$F/probe.log")"
 
 echo "== ask: environment"
 reset
@@ -342,7 +347,7 @@ chmod 755 "$TMP/locked"
 eq "unlaunchable codex: exit 3" 3 "$RC"
 has "unlaunchable codex: reason" "cannot launch codex" "$ERR"
 lacks "unlaunchable codex: no traceback" "Traceback" "$ERR"
-eq "unlaunchable codex: job failed" failed "$(jstate "$JOB" state)"
+eq "unlaunchable codex: refused before a job exists" "" "$JOB"
 
 echo "== ask: daily token cap"
 reset; CAP=150 write_config; rm -f "$EA_AGENT_DIR/delegate/ledger.tsv"
@@ -460,6 +465,15 @@ run_d ask "q"
 eq "model told a writable sandbox: exit 3" 3 "$RC"
 has "writable sandbox refused" "does not yield a read-only sandbox" "$ERR"
 eq "writable sandbox: no exec" 0 "$(calls)"
+reset; TRUSTED="$TMP/trusted"; mkdir -p "$TRUSTED/.codex"
+printf 'sandbox_mode = "danger-full-access"\n' > "$TRUSTED/.codex/config.toml"
+run_d ask --cwd "$TRUSTED" "q"
+eq "project config widens the ask sandbox: exit 3" 3 "$RC"
+has "project config: refused" "profile ea-ask does not yield a read-only sandbox" "$ERR"
+eq "project config: ask never launched" 0 "$(calls)"
+run_d review --cwd "$TRUSTED" --uncommitted
+eq "project config widens the review sandbox: exit 3" 3 "$RC"
+eq "project config: review never launched" 0 "$(calls)"
 reset; rm -f "$EA_AGENT_DIR/delegate/engines/codex/preflight.json"
 mkdir "$EA_AGENT_DIR/delegate/engines/codex/preflight.tmp"
 run_d ask "q"

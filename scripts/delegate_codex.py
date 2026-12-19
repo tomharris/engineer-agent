@@ -131,15 +131,20 @@ def _run(argv, env, cwd=None, timeout=30):
     try:
         p = subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except OSError as e:
+        if cwd:
+            raise EngineError("cannot launch codex in %s: %s" % (cwd, e))
+        return 127, str(e)
+    except subprocess.TimeoutExpired as e:
         return 127, str(e)
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
-def preflight(bin_path, home, env, cache_path, digest, probe_cwd):
-    """Raise EngineError unless codex has every flag we use, the rendered config reaches the
-    model as expected, and the home is logged in with a ChatGPT plan. Flag and prompt checks are
-    cached per (binary, version, rendering); the login check runs every time."""
+def preflight(bin_path, home, env, cache_path, digest, probes):
+    """Raise EngineError unless codex has every flag we use, each (profile, cwd) in probes tells
+    the model it is read-only with approval never, and the home is logged in with a ChatGPT plan.
+    Only the flag check is cached (per binary, version, rendering): the prompt probe runs in the
+    launch cwd every time, since a trusted project's .codex/config.toml can widen the sandbox."""
     rc, out = _run([bin_path, "--version"], env)
     if rc != 0:
         raise EngineError("codex not runnable at %s: %s" % (bin_path, out.strip()[:200]))
@@ -158,17 +163,6 @@ def preflight(bin_path, home, env, cache_path, digest, probe_cwd):
                 raise EngineError("%s (%s) lacks %s in `codex %s`; engineer-agent needs it"
                                   % (bin_path, version, ", ".join(missing) or "a working",
                                      " ".join(args)))
-        # What the model is told, per read-only profile (and the base a missing profile falls
-        # back to). Rendering errors would otherwise surface only at the first launch.
-        for profile in (None, profile_name("ask"), profile_name("review")):
-            args = [bin_path] + (["-p", profile] if profile else []) + \
-                ["debug", "prompt-input", "preflight"]
-            rc, text = _run(args, env, cwd=probe_cwd, timeout=60)
-            if rc != 0 or "Approval policy is currently never" not in text \
-                    or "`sandbox_mode` is `read-only`" not in text:
-                raise EngineError("CODEX_HOME %s profile %s does not yield a read-only sandbox "
-                                  "with approval policy never; refusing"
-                                  % (home, profile or "(base)"))
         Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=str(Path(cache_path).parent), prefix=".preflight-")
         try:
@@ -181,6 +175,13 @@ def preflight(bin_path, home, env, cache_path, digest, probe_cwd):
             except OSError:
                 pass
             raise
+    for profile, cwd in probes:
+        rc, text = _run([bin_path, "-p", profile, "debug", "prompt-input", "preflight"], env,
+                        cwd=cwd, timeout=60)
+        if rc != 0 or "Approval policy is currently never" not in text \
+                or "`sandbox_mode` is `read-only`" not in text:
+            raise EngineError("CODEX_HOME %s profile %s does not yield a read-only sandbox with "
+                              "approval policy never in %s; refusing" % (home, profile, cwd))
     rc, text = _run([bin_path, "login", "status"], env)
     if rc != 0 or "chatgpt" not in text.lower():
         raise EngineError("codex home %s is not logged in with a ChatGPT plan (%s). Run: "
