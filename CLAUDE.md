@@ -15,9 +15,9 @@ This repo IS the plugin. Dev: `claude --plugin-dir /path/to/engineer-agent`.
 commands/                   slash commands
 skills/                     skills by task type
 agents/                     adversarial-reviewer (Read/Grep/Glob only)
-references/                 shared specs skills Read at runtime (routing-ladder.md, ticket-kind.md,
+references/                 shared specs for skills and commands (routing-ladder.md, ticket-kind.md,
                             queue-reconciliation.md, drafting.md, epistemics.md, writing-style.md,
-                            adversarial-review.md, test-plan-inputs.md);
+                            adversarial-review.md, test-plan-inputs.md, planning-documents.md);
                             scripts/lib-routing.sh and lib-ticket-kind.sh implement their
                             deterministic tiers
 hooks/hooks.json            turn-completion push hooks
