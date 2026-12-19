@@ -66,12 +66,11 @@ eq "--type pr is pr-review" "pr-review" \
 ALIASES="$TMP/aliases"
 mkdir -p "$ALIASES/queue"/{incoming,drafts,completed,rejected}
 for t in qa-test-plan code-audit-finding codify-candidate slack-question doc-review spec-refinement \
-         design-doc ticket-refinement gap-audit; do
+         design-doc ticket-refinement gap; do
   EA_AGENT_DIR="$ALIASES" mk drafts "1-$t.md" "$t" alpha normal "2026-01-01T00:00:00Z" --drafted
 done
 for pair in qa:qa-test-plan audit:code-audit-finding codify:codify-candidate slack:slack-question \
-            doc:doc-review spec:spec-refinement design:design-doc refinement:ticket-refinement \
-            gap:gap-audit; do
+            doc:doc-review spec:spec-refinement design:design-doc refinement:ticket-refinement gap:gap; do
   eq "--type ${pair%%:*} is ${pair#*:}" "${pair#*:}" \
      "$(EA_AGENT_DIR="$ALIASES" "$LIST" --type "${pair%%:*}" --tsv | cut -f5 | tr '\n' ' ' | sed 's/ $//')"
 done

@@ -58,7 +58,7 @@ silently in each. When adding an item type, make sure something moves it to `dra
 Filename: `{YYYYMMDD-HHmmss}-{type}-{short-id}.md`
 
 YAML frontmatter fields:
-- `type`: pr-review | slack-question | ticket | ticket-investigation | doc-review | spec-refinement | design-doc | ticket-plan | ticket-refinement | gap-audit | qa-test-plan | code-audit-finding | codify-candidate
+- `type`: pr-review | slack-question | ticket | ticket-investigation | doc-review | spec-refinement | design-doc | ticket-plan | ticket-refinement | qa-test-plan | code-audit-finding | codify-candidate
 - `source`: github | slack | jira | slite | file | audit | internal (`file` = a local document path
   given to `refine-spec` / `create-design-doc` / `create-tickets`; its `source_url` is a `file://`
   URI and its `source_id` is `file:{absolute path}`, so the spec → design doc → ticket-plan

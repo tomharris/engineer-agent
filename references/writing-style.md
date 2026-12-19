@@ -1,7 +1,7 @@
 # Writing style for posted text
 
 Applies to every draft that is posted under the user's name: Slack replies, PR reviews and
-comments, ticket comments, standups, digests, doc reviews. Write the way the user would tell a
+comments, ticket comments, doc reviews. Write the way the user would tell a
 teammate: plain words, concrete facts, no AI tells. `scripts/draft-lint.sh` flags the mechanical
 ones at the approval gate; the rest is judgment.
 

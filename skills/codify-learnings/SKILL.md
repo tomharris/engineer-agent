@@ -35,8 +35,7 @@ Read `~/.local/share/engineer-agent/engineer.yaml`. Extract the `projects` map (
 
 ### 2. Scan Recent Work
 
-Determine the cutoff date from `--since` (default: 7 days ago). Using the same date-scan
-approach as `generate-digest`, glob `~/.local/share/engineer-agent/queue/completed/` and
+Determine the cutoff date from `--since` (default: 7 days ago). Glob `~/.local/share/engineer-agent/queue/completed/` and
 `~/.local/share/engineer-agent/queue/rejected/` for items created since the cutoff (filter by
 `--project` if given). For each item, read the body — especially the
 `### Findings & Disposition` ledger, `### Remaining Work`, rejection reasons, and any

@@ -75,7 +75,7 @@ every call site does is resolve the **effective Slack binary**, then invoke it i
     entry (an OAuth refresh rotates the refresh token and would invalidate Claude Code's own
     credential). On a missing/expired token it **skips cleanly**: prints `{"skipped":true,…}`
     and exits `75`. Callers treat `75` as a *skipped* Slack source (poll leaves `last_checked_ts`
-    unchanged; execute-item/digest treat a `75` on `send` as a failed post left in `drafts/`).
+    unchanged; execute-item treats a `75` on `send` as a failed post left in `drafts/`).
     Claude Code re-auths on its own and the next run succeeds.
   - **In-session keychain.** `security find-generic-password` reads the login keychain, which on
     macOS only unlocks inside the GUI (Aqua) session — the same reason the jobs tick runs as a

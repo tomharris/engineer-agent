@@ -9,8 +9,6 @@ agent:
   max_issue_age_days: 30             # ignore GitHub issues and Jira tickets whose last update is
                                      # older than this many days (keeps a multi-year assigned backlog
                                      # from flooding the queue). 0 or absent = no age limit.
-  standup_channel: "C98765432"       # Slack channel the standup draft is posted to
-  digest_channel: "C98765432"        # Slack channel the digest is posted to
 
   # Default run window for every scheduled job without its own hours/days (machine-local time,
   # same format as a job's). A job's own hours/days replace it whole; `window: always` on a job

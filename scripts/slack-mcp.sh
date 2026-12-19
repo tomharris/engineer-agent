@@ -6,7 +6,7 @@
 # Slack ENTERPRISE GRID that is broken and unsafe: the first automated call with a scraped
 # xoxc is flagged as suspicious cross-context token use and force-logs the human out, xoxd
 # rotates every few hours, and Slack keeps relocating where the tokens live. So on Grid,
-# every Slack feature (poll -> answer -> post, digest, standup, status) silently dies.
+# every Slack feature (poll -> answer -> post, status) silently dies.
 #
 # This script sidesteps browser tokens entirely. It reads Claude Code's existing claude.ai
 # OAuth access token from the macOS login Keychain (READ-ONLY) and speaks JSON-RPC over

@@ -41,7 +41,6 @@ case "$WANT_TYPE" in
   spec)          WANT_TYPE="spec-refinement" ;;
   design)        WANT_TYPE="design-doc" ;;
   refinement)    WANT_TYPE="ticket-refinement" ;;
-  gap)           WANT_TYPE="gap-audit" ;;
   qa)            WANT_TYPE="qa-test-plan" ;;
   audit)         WANT_TYPE="code-audit-finding" ;;
   codify)        WANT_TYPE="codify-candidate" ;;

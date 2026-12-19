@@ -75,7 +75,7 @@ Adversary: agent, 1 raised, 0 upheld, 1 rejected.
 eq "doc-review Dismissed is approver-only and not linted" "ai-word" "$(rules "$f")"
 
 echo "== other types"
-f="$(item standup '## Draft Response
+f="$(item design-doc '## Draft Response
 
 In order to ship, I utilized the queue.
 

@@ -276,9 +276,6 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
     report created issue URLs.
   - `jira` / `none`: no automated creation; report that the plan is approved for reference.
 
-- **gap-audit** — no external action. Count gaps in the `### Checklist` section and report
-  `gap audit acknowledged ({N} gaps)`.
-
 - **code-audit-finding** — create a tracker ticket in the project's configured tracker.
   Pull the **Title** and **Body** from the `### Proposed ticket` subsection of `## Draft
   Response` (the `audit-code` skill formats it specifically for this step). Label the new

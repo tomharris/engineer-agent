@@ -1,7 +1,7 @@
 ---
 description: "Review and approve/reject queued engineer-agent work items"
 model: sonnet
-argument-hint: "[filter: pr|slack|ticket|investigation|ticket-plan|doc|spec|design|refinement|gap|qa|audit|codify] [--all] [--project <slug>]"
+argument-hint: "[filter: pr|slack|ticket|investigation|ticket-plan|doc|spec|design|refinement|qa|audit|codify] [--all] [--project <slug>]"
 allowed-tools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Agent", "AskUserQuestion", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__slite__list-channels", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue"]
 ---
 
@@ -11,7 +11,7 @@ Review pending draft items and approve, edit, or reject them.
 
 ## Arguments
 
-- `$ARGUMENTS` may contain a filter: `pr`, `slack`, `ticket`, `investigation`, `ticket-plan`, `doc`, `spec`, `design`, `refinement`, `gap`, `qa`, `audit`, or `codify` to show only that type. `audit` matches `code-audit-finding`; `codify` matches `codify-candidate`; `investigation` matches `ticket-investigation`.
+- `$ARGUMENTS` may contain a filter: `pr`, `slack`, `ticket`, `investigation`, `ticket-plan`, `doc`, `spec`, `design`, `refinement`, `qa`, `audit`, or `codify` to show only that type. `audit` matches `code-audit-finding`; `codify` matches `codify-candidate`; `investigation` matches `ticket-investigation`.
   **Match filters against the frontmatter `type` exactly, never as a prefix.** There are now three
   types beginning `ticket`, so `ticket` means `type: ticket` **only** — it no longer means "all
   ticket work". Use `--all`, or run the filter twice, to see both deliverable shapes.
@@ -132,8 +132,8 @@ and phone approval routes never drift.
 
 Invoke the `execute-item` skill with `item` = the selected file and `decision` = `approve`.
 It performs the type-specific external action (submit the PR review, post the Slack reply,
-create the draft PR, create the design doc, create issues from a ticket-plan, acknowledge a
-gap-audit, etc.), sets `status: completed`, and moves the file to
+create the draft PR, create the design doc, or create issues from a ticket-plan),
+sets `status: completed`, and moves the file to
 `~/.local/share/engineer-agent/queue/completed/`. Display the one-line result it returns. If it
 reports a failure, the item stays in `drafts/` — surface the error and let the user retry.
 
