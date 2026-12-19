@@ -28,56 +28,10 @@ known_key() {
   jobs_enumerate | awk -F'|' -v k="$1" '($1 "." $3) == k { f = 1 } END { exit !f }'
 }
 
-# pause_note <key> <resume_hours>
-pause_note() {
-  local end
-  [ "$(job_pause_kind "$1")" = manual ] && { echo "manually paused; resume manually"; return; }
-  end="$(job_pause_ends_at "$1" "$2")"
-  if [ -n "$end" ]; then echo "auto-paused; resumes $(fmt_epoch "$end")"; else echo "auto-paused; resume manually"; fi
-}
-
-fmt_epoch() { [ -n "$1" ] && _jobs_local "$1" '%Y-%m-%d %H:%M' || printf -- '-'; }
-
 cmd_list() {
-  local rows slug idx id integ action every hours days watch sup budget pause key state next last rstat wsrc
-  rows="$(jobs_enumerate)"
-  [ -n "$rows" ] || { echo "No scheduled jobs configured."; return 0; }
-  printf '%-32s %-16s %-6s %-12s %-26s %s\n' JOB KIND EVERY STATE "LAST RUN" "NEXT DUE"
-  while IFS='|' read -r slug idx id integ action every hours days watch sup budget pause; do
-    [ -n "$slug" ] || continue
-    key="$(job_key "$slug" "$id")"
-    row="${slug}|${idx}|${id}|${integ}|${action}|${every}|${hours}|${days}|${watch}|${sup}|${budget}|${pause}"
-    if reason="$(jobs_validate "$row" "$rows")"; then
-      if job_is_paused "$key"; then state=paused
-      elif [ -f "$(job_path "$key" lock)" ] && kill -0 "$(cat "$(job_path "$key" lock)")" 2>/dev/null; then state=running
-      else state=idle; fi
-    else
-      state=invalid
-    fi
-    last="$(job_last_run "$key")"
-    rstat="$(job_receipt_field "$key" status)"
-    if [ "$state" = idle ] || [ "$state" = running ]; then
-      next="$(fmt_epoch "$(( ${last:-$(jobs_now)} + $(jobs_duration_seconds "$every") ))")"
-      [ -n "$last" ] || next="next tick"
-    else
-      next="-"
-    fi
-    printf '%-32s %-16s %-6s %-12s %-26s %s\n' "$key" "${integ}:${action}" "$every" "$state" \
-      "$(fmt_epoch "$last")${rstat:+ ($rstat)}" "$next"
-    [ "$state" = invalid ] && printf '    invalid: %s\n' "$reason"
-    wsrc="$(jobs_window_source "$slug" "$idx")"
-    case "$wsrc" in
-      always) printf '    window: always (job)\n' ;;
-      job|default) printf '    window: %s %s (%s)\n' "${hours:+${hours}h}" "${days:-every day}" "$wsrc" | sed 's/:  /: /' ;;
-    esac
-    [ "$state" = paused ] && printf '    %s\n' "$(pause_note "$key" "$(job_auto_resume_hours "$slug" "$idx")")"
-    if [ "$state" != invalid ] && [ "$action" = watch ] && ! reason="$(jobs_watch_preflight "$integ")"; then
-      printf '    unavailable: %s\n' "$reason"
-    fi
-    if [ -n "$rstat" ] && [ "$rstat" != ok ]; then
-      printf '    last error: %s\n' "$(awk '/^errors:/ {f=1; next} f && /^  - / {sub(/^  - "?/, ""); sub(/"$/, ""); print; exit}' "$(job_path "$key" receipt)")"
-    fi
-  done <<< "$rows"
+  . "${PLUGIN_ROOT}/scripts/lib-job-report.sh"
+  jobs_report table
+  printf '%s\n' "${JOB_TABLE:-No scheduled jobs configured.}"
 }
 
 cmd_preview() {

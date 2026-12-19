@@ -179,7 +179,20 @@ receipt alpha.jira-b ok "2026-11-09T09:30:00Z"
 receipt alpha.sw error "2026-11-09T09:10:00Z" "slack auth expired"
 echo "auto 2026-11-09T09:10:00Z" > "$JS/alpha.sw.paused"
 
+printf '  - "secondary failure"\n' >> "$JS/alpha.sw.receipt"
 JOUT="$(EA_AGENT_DIR="$JA" "$STATUS")"
+jobs_list="$(EA_AGENT_DIR="$JA" "$REPO_ROOT/scripts/jobs-ctl.sh" list)"
+for view in status jobs; do
+  if [ "$view" = status ]; then
+    table="$(printf '%s\n' "$JOUT" | sed '1,/^Scheduled jobs$/d')"
+  else
+    table="$jobs_list"
+  fi
+  eq "$view shows the paused job and its failed receipt" "alpha.sw slack:watch 5m paused - (error) -" \
+    "$(awk '$1=="alpha.sw" {$1=$1; print}' <<< "$table")"
+  eq "$view shows only the first receipt error" "last error: slack auth expired" \
+    "$(sed -n 's/^ *\(last error: .*\)/\1/p' <<< "$table")"
+done
 line() { printf '%s\n' "$JOUT" | grep -F -- "$1" | head -1; }
 case "$(line '  alpha / jira ')" in
   *"via alpha.jira-b"*) ok "newest timestamp wins across two jobs of one source" ;;

@@ -11,12 +11,9 @@ Show the current status of the engineer-agent system.
 
 ### 1. Check Config
 
-Read the config file at `~/.local/share/engineer-agent/engineer.yaml`.
-
-If it does not exist, report:
-> Config not found. Run `/engineer-agent setup` to initialize engineer-agent.
-
-If it exists, confirm: "Config loaded." List the registered project slugs from the `projects` map.
+Read and follow `${CLAUDE_PLUGIN_ROOT}/references/job-reporting.md`.
+After loading the config, confirm "Config loaded." List the registered project slugs from the
+`projects` map.
 
 ### 2. Queue counts, discovery coverage, and job health
 
@@ -26,7 +23,7 @@ Run:
 ${CLAUDE_PLUGIN_ROOT}/scripts/queue-status.sh
 ```
 
-Print its output. **Do not recompute any of it.** The script counts the queue directories and
+The script counts the queue directories and
 reports both stranding shapes — items in `incoming/` **without** a draft (invisible until drafted;
 the owning watch job re-emits them) and items in `incoming/` **with a finished draft** (done, but
 unreachable by every approval path; queue hygiene moves these to `drafts/`, so a non-zero count
@@ -34,12 +31,9 @@ means the move was declined) — and any duplicate `(type, source_id)` groups th
 declined to resolve. Hygiene pushes about each of those exactly once, so `status` is where a
 standing duplicate stays visible.
 
-It then prints a "Discovery" section (per project / source: when a watch job last checked it, and
-which job), a "Job health" line, and a "Scheduled jobs" table (from `scripts/jobs-ctl.sh list`).
-Call out every **UNCOVERED** source — configured, but no valid, unpaused watch job, so nothing
-discovers new work there — and every job listed under "Job health" (paused, invalid, partial or
-error); the dispatcher skips or fails those silently every minute. With no jobs at all it says so:
-nothing discovers new work.
+Apply the shared job reporting guidance to the embedded "Scheduled jobs" table.
+Call out every **UNCOVERED** source in "Discovery". No valid, unpaused watch job checks that
+source. Flag every job listed under "Job health" (paused, invalid, partial or error).
 
 `--json` is available if you need the numbers rather than the table: it includes `jobs` counts and
 `uncovered`, not the per-job detail.
