@@ -55,54 +55,11 @@ DUPES="${DUPES:-0}"
 
 # --- Scheduled jobs: discovery coverage and health ----------------------------------------------
 . "${SCRIPT_DIR}/lib-jobs.sh"
-jobs_cfg_load
-JOB_ROWS="$(jobs_enumerate)"
-J_OK=0; J_PARTIAL=0; J_ERROR=0; J_PAUSED=0; J_INVALID=0; J_NEVER=0; UNCOVERED=0
-DISCOVERY=""; JOB_PROBLEMS=""; JOB_STATES=""
-nl='
-'
-
-job_first_error() {
-  awk '/^errors:/ {f=1; next} f && /^  - / {sub(/^  - "?/, ""); sub(/"$/, ""); print; exit}' \
-    "$(job_path "$1" receipt)" 2>/dev/null
-}
-# job_state <row> — invalid | paused | ok | partial | error | never
-job_state() {
-  local slug id rest key
-  IFS='|' read -r slug _ id rest <<< "$1"
-  key="$(job_key "$slug" "$id")"
-  if ! jobs_validate "$1" "$JOB_ROWS" >/dev/null; then echo invalid
-  elif job_is_paused "$key"; then echo paused
-  else
-    case "$(job_receipt_field "$key" status)" in
-      ok|partial|error) job_receipt_field "$key" status ;;
-      *) echo never ;;
-    esac
-  fi
-}
-
-while IFS= read -r row; do
-  [ -n "$row" ] || continue
-  IFS='|' read -r slug _ id _ <<< "$row"
-  key="$(job_key "$slug" "$id")"
-  st="$(job_state "$row")"
-  JOB_STATES="${JOB_STATES}${key}=${st}${nl}"
-  case "$st" in
-    ok) J_OK=$((J_OK+1)) ;;
-    partial) J_PARTIAL=$((J_PARTIAL+1)) ;;
-    error) J_ERROR=$((J_ERROR+1)) ;;
-    paused) J_PAUSED=$((J_PAUSED+1)) ;;
-    invalid) J_INVALID=$((J_INVALID+1)) ;;
-    never) J_NEVER=$((J_NEVER+1)) ;;
-  esac
-  case "$st" in
-    ok|never) ;;
-    invalid) JOB_PROBLEMS="${JOB_PROBLEMS}${key} invalid: $(jobs_validate "$row" "$JOB_ROWS")${nl}" ;;
-    *) e="$(job_first_error "$key")"
-       [ -n "$e" ] || e="$(cat "$(job_path "$key" paused)" 2>/dev/null)"
-       JOB_PROBLEMS="${JOB_PROBLEMS}${key} ${st}: ${e:-no error recorded}${nl}" ;;
-  esac
-done <<< "$JOB_ROWS"
+. "${SCRIPT_DIR}/lib-job-report.sh"
+if [ "$JSON" -eq 1 ]; then jobs_report summary; else jobs_report table; fi
+UNCOVERED=0
+DISCOVERY=""
+nl=$'\n'
 
 # Per configured project source: the newest last_checked across its watch jobs' state files and
 # ok/partial receipts. A source with no valid, unpaused watch job is UNCOVERED: nothing discovers it.
@@ -120,26 +77,23 @@ while IFS= read -r slug; do
     esac
     integ="$src"; [ "$src" = github_issues ] && integ=github-issues
     best=""; best_key=""; covered=0; notes=""
-    while IFS= read -r row; do
-      [ -n "$row" ] || continue
-      IFS='|' read -r rslug _ id rinteg action _ <<< "$row"
-      [ "$rslug" = "$slug" ] && [ "$rinteg" = "$integ" ] && [ "$action" = watch ] || continue
-      key="$(job_key "$slug" "$id")"
-      case "$(printf '%s' "$JOB_STATES" | awk -F= -v k="$key" '$1==k {print $2; exit}')" in
+    while IFS='|' read -r rslug rinteg key state rstat; do
+      [ "$rslug" = "$slug" ] && [ "$rinteg" = "$integ" ] || continue
+      case "$state" in
         invalid) notes="${notes}, ${key} invalid" ;;
         paused)  notes="${notes}, ${key} paused" ;;
         *) covered=1 ;;
       esac
       # Not `$(case … in ok|partial) …)`: bash 3.2 misparses a case pattern inside $().
       rts=""
-      case "$(job_receipt_field "$key" status)" in
+      case "$rstat" in
         ok|partial) rts="$(job_receipt_field "$key" finished_at)" ;;
       esac
       for ts in "$(state_last_checked "$key" "$slug" "$src")" "$rts"; do
         [ -n "$ts" ] || continue
         if [ -z "$best" ] || [[ "$ts" > "$best" ]]; then best="$ts"; best_key="$key"; fi
       done
-    done <<< "$JOB_ROWS"
+    done <<< "$JOB_DISCOVERY_ROWS"
     label="$(printf '%s / %s' "$slug" "$integ")"
     if [ "$covered" -eq 0 ]; then
       UNCOVERED=$((UNCOVERED+1))
@@ -198,12 +152,7 @@ fi
 if [ -z "$JOB_ROWS" ]; then
   echo "No scheduled jobs — nothing discovers new work. Add watch jobs: scripts/migrate-poll-to-jobs.sh"
   echo
-fi
-
-# Scheduled jobs (scripts/jobs-tick.sh). A paused, invalid or failing job is otherwise silent — the tick
-# skips it every minute without a push.
-JOBS_OUT="$("${SCRIPT_DIR}/jobs-ctl.sh" list 2>/dev/null)"
-if [ -n "$JOBS_OUT" ] && [ "$JOBS_OUT" != "No scheduled jobs configured." ]; then
+else
   echo "Scheduled jobs"
-  printf '%s\n' "$JOBS_OUT" | sed 's/^/  /'
+  printf '%s\n' "$JOB_TABLE" | sed 's/^/  /'
 fi

@@ -6,11 +6,7 @@ allowed-tools: ["Bash", "Read"]
 
 # Engineer Agent: Scheduled Jobs
 
-Scheduled jobs are defined under `projects.<slug>.jobs` in `~/.local/share/engineer-agent/engineer.yaml`
-and dispatched every minute by `scripts/jobs-tick.sh` (installed with `scripts/install-jobs.sh`).
-`watch` jobs are the only discovery path.
-
-If the config file is missing, tell the user to run `/engineer-agent setup` and stop.
+Read and follow `${CLAUDE_PLUGIN_ROOT}/references/job-reporting.md`.
 
 ## Steps
 
@@ -27,13 +23,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh resume <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh preview <project>.<id>
 ```
 
-Print the output. **Do not recompute any of it.**
-
-- `list`: each job's kind, interval, state (`idle` / `running` / `paused` / `invalid`), last run with
-  its receipt status, and next due time. An `invalid` job prints its reason; a job whose last receipt
-  is not `ok` prints its first error. Both are worth pointing out. A `window:` line shows the
-  job's effective run window and where it comes from: `(job)` for its own `hours`/`days` or
-  `window: always`, `(default)` for `agent.jobs.default_window`. No line means no window.
+- `list` uses the shared job reporting guidance.
 - `workflows` shows scheduler receipts and GitHub attempts. Report repeated stage failures even
   when the latest scheduler receipt is healthy. Requires Python 3.9+ with SQLite.
 - `run`: runs the job now in the foreground, ignoring `every` and `hours`/`days` but not pause,
@@ -48,6 +38,3 @@ Print the output. **Do not recompute any of it.**
   `guards.pause_after_failures` consecutive failed runs (default 3) and pushes one alert. That
   automatic pause expires after `guards.auto_resume_after_hours` (default 24, `0` = never); `list`
   shows when. A manual `pause` never expires.
-
-If `list` shows no jobs, point the user at the `jobs:` example in `config/engineer.example.yaml` and
-at `scripts/install-jobs.sh`.
