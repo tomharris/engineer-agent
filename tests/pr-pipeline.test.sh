@@ -3,12 +3,21 @@
 # tier, and refusal paths. git is real (a bare origin reached through url.insteadOf); gh, claude,
 # curl and notify are stubs.
 #
-# Run: bash tests/pr-pipeline.test.sh
+# Run: bash tests/pr-pipeline.test.sh [--list | group]
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PIPE="$REPO_ROOT/scripts/pr-pipeline.sh"
+
+if [ "$#" -eq 0 ]; then
+  exec bash "$SCRIPT_DIR/run-all.sh" pr-pipeline.test.sh
+fi
+if [ "$1" = --list ]; then
+  printf '%s\n' recovery browser qa-server resume security ci qa-plan qa-execution \
+    branches contracts readiness server worktrees
+  exit 0
+fi
 
 PASS=0; FAIL=0
 ok()  { echo "  ok: $1"; PASS=$((PASS+1)); }
@@ -364,6 +373,73 @@ browser_fix_runs() { grep -c 'A browser test of pull request' "$CLAUDE_ARGS"; }
 browser_runs() { cat "$ST/browser.n" 2>/dev/null || echo 0; }
 sec_fix_runs() { grep -c 'A security review of pull request' "$CLAUDE_ARGS"; }
 secrev_calls() { if [ -f "$ST/secrev.args" ]; then grep -c . "$ST/secrev.args"; else echo 0; fi; }
+OF='{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { fix_attempts: 3, on_failed: { ticket_comment: true }, serve: "exec sleep 300", url: "http://localhost:3999" } }'
+SECCMD="command: \"$TMP/bin/security-review\""
+
+# sweep [job] — one autopilot tick's resume sweep; relaunched pipelines run in the foreground.
+sweep() { ( PLUGIN_ROOT="$REPO_ROOT"; . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-confined-run.sh"
+            log() { :; }; LOG_FILE=/dev/null EA_PR_PIPELINE_FOREGROUND=1 pr_pipeline_resume_stopped "${1:-web.auto}" ) >/dev/null 2>&1; }
+pipeline_runs() { grep -c '^pr list' "$ST/calls"; }
+# push_commit — PUSHER (default tom, the gh user) pushes to the PR branch; its checks pass. The
+# push lands in the repository activity unless UNLISTED is set.
+push_commit() {
+  local w before after; w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
+  before="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+  ( cd "$w" && echo human >> human.txt && git add human.txt && git commit -qm human && git push -q origin "HEAD:refs/heads/$BR" )
+  after="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+  printf 'pass\tlint\thttps://x\n' > "$ST/checks.${after}"
+  [ -n "${UNLISTED:-}" ] || list_push "$before" "$after" "${PUSHER:-tom}"
+}
+# list_push <before> <after> <login> — a push in the repository activity (newest first).
+list_push() {
+  jq --arg b "$1" --arg a "$2" --arg l "$3" '[{before: $b, after: $a, actor: {login: $l}}] + .' \
+    <(cat "$ST/activity.json" 2>/dev/null || echo '[]') > "$ST/activity.tmp" && mv "$ST/activity.tmp" "$ST/activity.json"
+}
+
+recover_twice() { sweep; sweep; }
+
+export T_JIRA=jira-tok T_SLITE=slite-key
+JIRA_AGENT='  jira:
+    site: "example.atlassian.net"
+    email: "me@x"
+    api_token_env: "T_JIRA"
+  slite:
+    api_key_env: "T_SLITE"'
+QA_PROJ='    qa: { document_to: slite, document_parent: "P1" }'
+QA_AFTER='{ mark_ready: true, ci: { fix_attempts: 0 }, qa: { document: true } }'
+# qa_jira <after_pr> [tiers] — a jira job on ticket ENG-7 with Slite documentation.
+qa_jira() {
+  reset
+  printf '%s\tweb.auto\tready\tENG-7\tjira\n' "$ITEM" > "$EA_AGENT_DIR/state/autopilot-items.tsv"
+  AGENT_EXTRA="$JIRA_AGENT" PROJ_EXTRA="$QA_PROJ" JOB_INTEG=jira write_config "${2:-[\"pr-ready\", \"qa-publish\"]}" "$1"
+}
+qa_runs() { grep -c 'Write a QA plan' "$CLAUDE_ARGS"; }
+commented() { grep -c '^pr comment 42 --repo acme/web --body-file' "$ST/calls"; }
+
+C="$ST/pr-comment.md"
+
+ac_ticket() { printf '# Fix nav\n\n* The nav links open in a new tab without rel=noopener, as product asked.\n' > "$PD/ticket.md"; }
+head_sha() { git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR"; }
+
+setup_qa_unit() {
+  # Records its cwd, argv and env; fails when a test file says FAIL. ST is baked in: the env is scrubbed.
+  cat > "$TMP/bin/qa-unit" <<'EOF'
+#!/bin/bash
+ST=__ST__
+printf '%s|%s\n' "$PWD" "$*" > "$ST/unit.call"
+env > "$ST/unit.env"
+h="$(cat "$ST/hdr.path" 2>/dev/null)"; [ -n "$h" ] && [ -e "$h" ] && echo live > "$ST/unit.hdr"
+pgrep -f 'sleep 31[0-9]' >/dev/null && echo up > "$ST/unit.srv"
+d="${@: -1}"
+if grep -qx FAIL "$d"/*; then echo "1 failed"; exit 1; fi
+echo "1 passed"
+EOF
+  sed -i.bak "s|__ST__|'$ST'|" "$TMP/bin/qa-unit" && rm -f "$TMP/bin/qa-unit.bak"
+  chmod +x "$TMP/bin/qa-unit"
+}
+
+case "$1" in
+readiness)
 mkdir -p "$EA_AGENT_DIR/acceptance"
 reset; write_config '["pr-ready"]' '{ mark_ready: true }'
 echo '[{"criterion":"build","stage":"ci"}]' > "$EA_AGENT_DIR/acceptance/web.json"
@@ -377,7 +453,6 @@ rm "$EA_AGENT_DIR/acceptance/web.json"
 reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', smoke: { dependency: 'test -f $TMP/recovered || { touch $TMP/recovered; exit 1; }' } } }"
 eq "second setup reacquires the lock and serves" 0 "$(run)"
 eq "only healthy server explored" "1|0|1" "$(browser_runs)|$(browser_fix_runs)|$(readied)"
-SECCMD="command: \"$TMP/bin/security-review\""
 
 for probe in dependency device login; do
   reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', smoke: { $probe: 'echo secret; exit 1' } } }"
@@ -403,28 +478,9 @@ reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec 
 eq "failed seed stops" 1 "$(BROWSER=missing run)"
 [ -f "$TMP/disposed" ] && ok "partial fixture removed" || bad "partial fixture leaked"
 eq "no fix for unavailable setup" "0|0" "$(browser_fix_runs)|$(readied)"
-SEC="{ mark_ready: true, ci: { fix_attempts: 0 }, security: { $SECCMD } }"
+  ;;
 
-# sweep [job] — one autopilot tick's resume sweep; relaunched pipelines run in the foreground.
-sweep() { ( PLUGIN_ROOT="$REPO_ROOT"; . "$REPO_ROOT/scripts/lib-paths.sh"; . "$REPO_ROOT/scripts/lib-confined-run.sh"
-            log() { :; }; LOG_FILE=/dev/null EA_PR_PIPELINE_FOREGROUND=1 pr_pipeline_resume_stopped "${1:-web.auto}" ) >/dev/null 2>&1; }
-pipeline_runs() { grep -c '^pr list' "$ST/calls"; }
-# push_commit — PUSHER (default tom, the gh user) pushes to the PR branch; its checks pass. The
-# push lands in the repository activity unless UNLISTED is set.
-push_commit() {
-  local w before after; w="$(mktemp -d)"; git clone -q --branch "$BR" "$ORIGIN" "$w" 2>/dev/null
-  before="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
-  ( cd "$w" && echo human >> human.txt && git add human.txt && git commit -qm human && git push -q origin "HEAD:refs/heads/$BR" )
-  after="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
-  printf 'pass\tlint\thttps://x\n' > "$ST/checks.${after}"
-  [ -n "${UNLISTED:-}" ] || list_push "$before" "$after" "${PUSHER:-tom}"
-}
-# list_push <before> <after> <login> — a push in the repository activity (newest first).
-list_push() {
-  jq --arg b "$1" --arg a "$2" --arg l "$3" '[{before: $b, after: $a, actor: {login: $l}}] + .' \
-    <(cat "$ST/activity.json" 2>/dev/null || echo '[]') > "$ST/activity.tmp" && mv "$ST/activity.tmp" "$ST/activity.json"
-}
-
+recovery)
 echo "== GitHub reconciliation"
 recovery_fixture() {
   reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { timeout: 0s, fix_attempts: 0 } }'
@@ -435,7 +491,6 @@ recovery_fixture() {
   printf '{"number":42,"state":"open","draft":true,"base":{"repo":{"full_name":"acme/web"},"ref":"main"},"head":{"repo":{"full_name":"acme/web"},"ref":"%s","sha":"%s"}}\n' "$BR" "$tip" > "$ST/pull"
   printf 'pending 0 0 0 %s\n' "$tip" > "$PD/recovery"
 }
-recover_twice() { sweep; sweep; }
 test_recovery() {
   local -x EA_WORKFLOW_RECONCILE=1 EA_WORKFLOW_CAPACITY=1 EA_NOW=1000
   local tip phase state n f expected
@@ -556,7 +611,9 @@ test_recovery() {
   eq "next tick visits remaining attempts" 7 "$(grep -c '^api repos/acme/web/pulls/42' "$ST/calls")"
 }
 test_recovery
+  ;;
 
+branches)
 echo "== implementation evidence"
 reset; write_config '["pr-ready"]'
 printf 'acme/web\t41\tmain\t%s\n' "$(git -C "$TMP/repo" rev-parse "$BR")" > "$PD/verified-pr"
@@ -684,7 +741,10 @@ grep -q 'add pr-ready to autonomy.auto_execute' "$NOTIFY_LOG" && ok "push says h
 reset; write_config '["pr-ready"]' '{ browser: { serve: "true", url: "http://localhost:3999" } }'
 run >/dev/null
 eq "mark_ready off leaves the PR in draft" 0 "$(readied)"
+  ;;
 
+security)
+SEC="{ mark_ready: true, ci: { fix_attempts: 0 }, security: { $SECCMD } }"
 echo "== security review"
 reset; write_config '["pr-ready", "security-review"]' "$SEC"
 eq "clean review: exits 0" 0 "$(run)"
@@ -704,7 +764,6 @@ eq "PR ready after the fix" 1 "$(readied)"
 
 eq "without the trusted ticket text the AC guard does not run" 0 "$(grep -c 'Some review findings may ask' "$CLAUDE_ARGS")"
 
-ac_ticket() { printf '# Fix nav\n\n* The nav links open in a new tab without rel=noopener, as product asked.\n' > "$PD/ticket.md"; }
 reset; write_config '["pr-ready", "security-review"]' "$SEC"; ac_ticket
 echo '[{"title":"tabnabbing","severity":"medium","file":"a.txt"},{"title":"xss","severity":"high","file":"a.txt"}]' > "$ST/secrev.1.json"
 echo '[{"index":0,"ac":"The nav links open in a new tab without rel=noopener, as product asked.","reason":"asks to add noopener"},{"nonce":"NONCE"}]' > "$ST/acv"
@@ -849,31 +908,14 @@ reset; write_config '["pr-ready"]' "$SEC"
 eq "without the security-review tier: exits 0" 0 "$(run)"
 eq "no review call, PR left draft" "0|0|passed" "$(secrev_calls)|$(readied)|$(res)"
 grep -q 'add security-review to autonomy.auto_execute' "$NOTIFY_LOG" && ok "push says how to enable it" || bad "push: $(cat "$NOTIFY_LOG")"
+  ;;
 
+qa-plan)
 echo "== QA"
-export T_JIRA=jira-tok T_SLITE=slite-key
-JIRA_AGENT='  jira:
-    site: "example.atlassian.net"
-    email: "me@x"
-    api_token_env: "T_JIRA"
-  slite:
-    api_key_env: "T_SLITE"'
-QA_PROJ='    qa: { document_to: slite, document_parent: "P1" }'
-QA_AFTER='{ mark_ready: true, ci: { fix_attempts: 0 }, qa: { document: true } }'
-# qa_jira <after_pr> [tiers] — a jira job on ticket ENG-7 with Slite documentation.
-qa_jira() {
-  reset
-  printf '%s\tweb.auto\tready\tENG-7\tjira\n' "$ITEM" > "$EA_AGENT_DIR/state/autopilot-items.tsv"
-  AGENT_EXTRA="$JIRA_AGENT" PROJ_EXTRA="$QA_PROJ" JOB_INTEG=jira write_config "${2:-[\"pr-ready\", \"qa-publish\"]}" "$1"
-}
-qa_runs() { grep -c 'Write a QA plan' "$CLAUDE_ARGS"; }
-commented() { grep -c '^pr comment 42 --repo acme/web --body-file' "$ST/calls"; }
-
 qa_jira "$QA_AFTER"
 eq "QA happy path: exits 0" 0 "$(run)"
 eq "one QA run, PR ready" "1|1" "$(qa_runs)|$(readied)"
 eq "PR comment posted" 1 "$(commented)"
-C="$ST/pr-comment.md"
 grep -q '^QA summary for ENG-7$' "$C" && ok "comment names the ticket" || bad "comment: $(cat "$C")"
 grep -q 'All three acceptance criteria are covered.' "$C" && ok "comment carries the QA summary" || bad "no summary"
 grep -qF 'Automated: not executed — no local server' "$C" && ok "no server: scripted tests not executed" || bad "automated line: $(cat "$C")"
@@ -990,22 +1032,11 @@ qa_jira '{ mark_ready: true, ci: { fix_attempts: 0 }, qa: { document: true }, br
 QA=nochecks run >/dev/null
 grep -qF 'Automated: not executed — no scripted tests' "$ST/pr-comment.md" \
   && ok "no checks with a server: still says there are none" || bad "comment: $(cat "$ST/pr-comment.md")"
+  ;;
 
+qa-execution)
+setup_qa_unit
 echo "== QA unit tests"
-# Records its cwd, argv and env; fails when a test file says FAIL. ST is baked in: the env is scrubbed.
-cat > "$TMP/bin/qa-unit" <<'EOF'
-#!/bin/bash
-ST=__ST__
-printf '%s|%s\n' "$PWD" "$*" > "$ST/unit.call"
-env > "$ST/unit.env"
-h="$(cat "$ST/hdr.path" 2>/dev/null)"; [ -n "$h" ] && [ -e "$h" ] && echo live > "$ST/unit.hdr"
-pgrep -f 'sleep 31[0-9]' >/dev/null && echo up > "$ST/unit.srv"
-d="${@: -1}"
-if grep -qx FAIL "$d"/*; then echo "1 failed"; exit 1; fi
-echo "1 passed"
-EOF
-sed -i.bak "s|__ST__|'$ST'|" "$TMP/bin/qa-unit" && rm -f "$TMP/bin/qa-unit.bak"
-chmod +x "$TMP/bin/qa-unit"
 QA_UNIT_AFTER="{ mark_ready: true, ci: { fix_attempts: 0 }, qa: { document: true, unit: { command: \"$TMP/bin/qa-unit -q\" } } }"
 
 qa_jira "$QA_UNIT_AFTER"
@@ -1157,8 +1188,10 @@ grep -qF 'REPL scripts: not executed — the plan wrote none' "$ST/pr-comment.md
 qa_jira "$QA_AFTER"; run >/dev/null
 grep 'Write a QA plan' "$CLAUDE_ARGS" | grep -q 'ea_repl' && bad "QA run without qa.repl may write REPL scripts" || ok "without qa.repl, the QA run writes no REPL scripts"
 grep -qF 'REPL scripts:' "$ST/pr-comment.md" && bad "REPL line without qa.repl" || ok "no REPL line without qa.repl"
+  ;;
 
-
+qa-server)
+setup_qa_unit
 echo "== QA server and auth"
 # Auth adapters: session prints a header and logs its argument; api_key fails.
 printf '#!/bin/bash\nprintf "%%s\\n" "$1" > "$ST/session.arg"\nprintf "Cookie: SID=s3cret\\nX-CSRF-TOKEN: tok\\n"\n' > "$TMP/bin/qa-session"
@@ -1370,7 +1403,9 @@ qa_jira "{ mark_ready: true, ci: { fix_attempts: 0 }, $QA_INSTR_SRV }"
 QA=session QA_SCRIPT=pass run >/dev/null
 grep 'Write a QA plan' "$CLAUDE_ARGS" | grep -qF 'Project guidance for the plan, its checks and scripts: Sign in at /login, then send the X-CSRF-TOKEN header.' \
   && ok "qa.instructions reaches the QA prompt" || bad "prompt: $(grep 'Write a QA plan' "$CLAUDE_ARGS")"
+  ;;
 
+ci)
 echo "== transition + announce"
 JIRA_AGENT="$JIRA_AGENT
   slack:
@@ -1556,7 +1591,9 @@ reset; write_config '["pr-ready"]'
 echo none > "$ST/checks.default"
 eq "no checks reported stops" 1 "$(run)"
 grep -q 'no CI checks reported' "$PD/result" && ok "reason: no checks" || bad "result: $(cat "$PD/result")"
+  ;;
 
+browser)
 echo "== browser verdicts"
 reset; write_config '["pr-ready"]'
 eq "browser fail stops after the default single fix attempt" 1 "$(BROWSER=fail run)"
@@ -1595,7 +1632,6 @@ BROWSER=fail run >/dev/null
 eq "browser fix_attempts 2 means two fixes and three tests" "2|3" "$(browser_fix_runs)|$(browser_runs)"
 
 echo "== browser.on_failed"
-OF='{ mark_ready: true, ci: { fix_attempts: 0 }, browser: { fix_attempts: 3, on_failed: { ticket_comment: true }, serve: "exec sleep 300", url: "http://localhost:3999" } }'
 OF1="${OF/fix_attempts: 3/fix_attempts: 1}"
 issue_comments() { grep -c '^issue comment 7 --repo acme/web --body-file' "$ST/calls"; }
 
@@ -1717,7 +1753,9 @@ printf '#!/bin/bash\necho 000\n' > "$TMP/bin/curl"
 eq "a server that never answers stops" 1 "$(run)"
 grep -q 'browser.serve exited before' "$PD/result" && ok "reason: server exited" || bad "result: $(cat "$PD/result")"
 cp "$TMP/curl.stub" "$TMP/bin/curl"
+  ;;
 
+server)
 echo "== a dev server's orphaned grandchild is stopped on every exit path"
 # The middle process exits after forking, so the grandchild is reparented to init (npm → next dev →
 # next-server) and a parent→child walk from the serve PID cannot reach it.
@@ -1749,33 +1787,38 @@ eq "external TERM: stopped with a signal reason" "stopped	terminated by SIGTERM"
 gc_state >/dev/null
 
 echo "== a busy serve port stops before serving"
-# listen <nc-args...> — start a listener (NCP) on 3999; rc 1 if it never accepts (e.g. an nc
+# Keep the real listener off port 3999, which other groups probe concurrently.
+# listen <nc-args...> — start a listener (NCP) on 3988; rc 1 if it never accepts (e.g. an nc
 # without -k), so the case is skipped rather than failed.
 listen() {
   local a="127.0.0.1"; [ "$1" = -6 ] && a="::1"
   nc "$@" </dev/null >/dev/null 2>&1 & NCP=$!
-  for _ in $(seq 1 50); do (: 3<>"/dev/tcp/$a/3999") 2>/dev/null && return 0; sleep 0.1; done
+  for _ in $(seq 1 50); do
+    kill -0 "$NCP" 2>/dev/null || return 1
+    (: 3<>"/dev/tcp/$a/3988") 2>/dev/null && return 0
+    sleep 0.1
+  done
   kill "$NCP" 2>/dev/null; return 1
 }
 unlisten() { kill "$NCP" 2>/dev/null; wait "$NCP" 2>/dev/null; }
-reset; write_config '["pr-ready"]'
-if command -v nc >/dev/null 2>&1 && listen -lk 3999; then
+reset; write_config '["pr-ready"]' "${DEFAULT_AFTER/3999/3988}"
+if command -v nc >/dev/null 2>&1 && listen -lk 127.0.0.1 3988; then
   eq "a busy port stops" 1 "$(run)"
-  has "reason says the port is in use" "browser test could not run: port in use: 3999" "$(cat "$PD/result")"
+  has "reason says the port is in use" "browser test could not run: port in use: 3988" "$(cat "$PD/result")"
   grep -q 'Browser-test the change' "$CLAUDE_ARGS" && bad "browser run started on a busy port" || ok "no browser run on a busy port"
   [ -e "$TMP/srv.pid" ] && bad "serve started on a busy port" || ok "serve not started on a busy port"
   # A configured lock names a shared stack whose setup owns the port: still listening is normal.
-  reset; write_config '["pr-ready"]' '{ mark_ready: true, browser: { serve: "echo $$ > '"$TMP"'/srv.pid; exec sleep 300", url: "http://localhost:3999", lock: stack } }'
-  eq "with a configured lock, a listening port is served" "0 ready" "$(run) $(res)"
+  reset; write_config '["pr-ready"]' '{ mark_ready: true, browser: { serve: "echo $$ > '"$TMP"'/srv.pid; exec sleep 300", url: "http://localhost:3988", lock: stack } }'
+  eq "with a configured lock, a listening port is served" "0 ready" "$(NAVS="http://localhost:3988/login back http://localhost:3988" run) $(res)"
   unlisten
 else
   echo "  SKIP: no nc listener on 127.0.0.1"
 fi
 # curl tries ::1 for localhost too, so a server bound only there would answer the probe.
-reset; write_config '["pr-ready"]'
-if command -v nc >/dev/null 2>&1 && listen -6 -lk ::1 3999; then
+reset; write_config '["pr-ready"]' "${DEFAULT_AFTER/3999/3988}"
+if command -v nc >/dev/null 2>&1 && listen -6 -lk ::1 3988; then
   eq "a port busy only on ::1 stops" 1 "$(run)"
-  has "::1: reason says the port is in use" "port in use: 3999" "$(cat "$PD/result")"
+  has "::1: reason says the port is in use" "port in use: 3988" "$(cat "$PD/result")"
   unlisten
 else
   echo "  SKIP: no nc listener on ::1"
@@ -1827,7 +1870,9 @@ eq "the base branch is not recorded" "" "$(rec "$TMP/repo")"
 git -C "$TMP/repo" checkout -q --detach
 eq "a detached HEAD is not recorded" "" "$(rec "$TMP/repo")"
 git -C "$TMP/repo" checkout -q main
+  ;;
 
+resume)
 echo "== resume on new commits"
 stopped_on_ci() {
   reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 } }'
@@ -1924,12 +1969,13 @@ stopped_on_ci; n="$(pipeline_runs)"
 git --git-dir="$ORIGIN" update-ref -d "refs/heads/$BR"
 sweep
 eq "a deleted branch is not resumed" "stopped|$n" "$(res)|$(pipeline_runs)"
+  ;;
 
+worktrees)
 echo "== the PR branch is checked out in another worktree"
 # hold <path> — check the PR branch out at <path>, as a person's checkout or a leaked run would.
 hold() { mkdir -p "$(dirname "$1")"; git -C "$TMP/repo" worktree add -q "$1" "$BR" 2>/dev/null; }
 unhold() { git -C "$TMP/repo" worktree remove --force "$1" 2>/dev/null; git -C "$TMP/repo" worktree prune; }
-head_sha() { git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR"; }
 # ci_fails_once — the current head fails CI; whatever the fix run pushes passes.
 ci_fails_once() { printf 'fail\ttest\thttps://x\n' > "$ST/checks.$(head_sha)"; }
 
@@ -2012,7 +2058,9 @@ reset; write_config '["pr-ready"]'; ci_fails_once; hold "$leak"
 run >/dev/null
 eq "an agent worktree a process is working in is left alone" "stopped|0" "$(res)|$(fix_runs)"
 kill "$busy" 2>/dev/null; wait "$busy" 2>/dev/null; unhold "$leak"
+  ;;
 
+contracts)
 echo "== contract checks"
 # cc <paths> <command> [timeout] — one projects.web.contract_checks entry named runner-validator.
 cc() { printf '    contract_checks:\n      - name: runner-validator\n        paths: [%s]\n        command: %s\n        timeout: %s\n' "$1" "$2" "${3:-60}"; }
@@ -2191,6 +2239,10 @@ PROJ_EXTRA="$(cc '"a/**"' run; cc '"b/**"' run | tail -n +2)" write_config '[]'
 eq "duplicate contract check names are refused" "contract_checks: duplicate name 'runner-validator'" "$(valid)"
 PROJ_EXTRA='    contract_checks: { name: x, command: y }' write_config '[]'
 eq "contract_checks as a mapping is refused" "contract_checks must be a list" "$(valid)"
+  ;;
+
+*) echo "Unknown pipeline group: $1" >&2; exit 2 ;;
+esac
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"

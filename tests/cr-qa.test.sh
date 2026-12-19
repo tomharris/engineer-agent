@@ -128,7 +128,9 @@ PATH="$TMP/bin:$PATH" jira_download_attachment 999 "$TMP/qa/x.py" && bad "404 ac
 echo "== crqa_review / crqa_blocking / crqa_review_comment"
 # A repo whose PR branch changes app/a.py; the worktree is the PR head.
 git init -q --bare "$TMP/origin.git"
-git init -q -b main "$TMP/seed"; ( cd "$TMP/seed" && git config user.email t@x && git config user.name t \
+git init -q -b main "$TMP/seed"
+git -C "$TMP/seed" config commit.gpgsign false
+( cd "$TMP/seed" && git config user.email t@x && git config user.name t \
   && mkdir app && echo base > app/a.py && echo base > app/b.py && git add . && git commit -qm base \
   && git remote add origin "$TMP/origin.git" && git push -q origin main \
   && git checkout -qb pr && echo change > app/a.py && git commit -qam change && git push -q origin pr && git checkout -q main )

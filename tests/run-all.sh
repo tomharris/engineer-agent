@@ -3,9 +3,8 @@
 # and there is no CI, so "did anything break?" had no single answer.
 #
 # Each suite is self-isolating (its own mktemp -d + EA_AGENT_DIR), so they run in parallel and
-# never touch the real ~/.local/share/engineer-agent. Largest suites start first (a proxy for the
-# slowest), so the run takes about as long as the longest suite. Each suite's output is printed
-# whole when it finishes.
+# never touch the real ~/.local/share/engineer-agent. Start the slowest suites before the pipeline
+# groups, then use file size to estimate the rest. Print each result whole when it finishes.
 #
 # Run: bash tests/run-all.sh [-j N] [name-fragment]  (default N = half the cores; EA_TEST_JOBS=N works
 # too; -j 1 is serial)
@@ -20,11 +19,27 @@ FILTER="${1:-}"
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 TOTAL=0; FAILED=0; FAILED_NAMES=""
 
+suite_order() {
+  wc -l *.test.sh | awk '
+    $2 == "total" { next }
+    { slow = ($2 ~ /^(github-implement-next|implement-next|github-address-feedback|jobs)\.test\.sh$/)
+      print slow, $1, $2 }
+  ' | sort -k1,1nr -k2,2nr | awk '{print $3}'
+}
+
 SUITES=()
 while IFS= read -r s; do
-  [ -n "$FILTER" ] && case "$s" in *"$FILTER"*) ;; *) continue ;; esac
-  SUITES+=("$s")
-done < <(wc -l *.test.sh | awk '$2 != "total" {print $1, $2}' | sort -rn | awk '{print $2}')
+  [[ "$s" == *"$FILTER"* ]] || continue
+  if [ "$s" = pr-pipeline.test.sh ]; then
+    groups="$(bash "$s" --list)" || exit 1
+    [ -n "$groups" ] || exit 1
+    for group in $groups; do
+      SUITES+=("$s:$group")
+    done
+  else
+    SUITES+=("$s")
+  fi
+done < <(suite_order)
 
 report() {  # report <suite> — print a finished suite's output and tally it
   printf '\n\033[1m== %s ==\033[0m\n' "$1"
@@ -49,7 +64,9 @@ reap() {  # reap — report every suite whose rc file has appeared; keep the res
 for suite in ${SUITES[@]+"${SUITES[@]}"}; do
   TOTAL=$((TOTAL+1))
   while [ "${#running[@]}" -ge "$JOBS" ]; do reap; [ "${#running[@]}" -ge "$JOBS" ] && sleep 0.2; done
-  ( bash "$suite" > "$OUT/$suite.log" 2>&1; echo $? > "$OUT/$suite.rc.tmp"; mv "$OUT/$suite.rc.tmp" "$OUT/$suite.rc" ) </dev/null &
+  args=("${suite%%:*}")
+  [[ "$suite" == *:* ]] && args+=("${suite#*:}")
+  ( bash "${args[@]}" > "$OUT/$suite.log" 2>&1; echo $? > "$OUT/$suite.rc.tmp"; mv "$OUT/$suite.rc.tmp" "$OUT/$suite.rc" ) </dev/null &
   running+=("$suite")
 done
 while [ "${#running[@]}" -gt 0 ]; do reap; [ "${#running[@]}" -gt 0 ] && sleep 0.2; done

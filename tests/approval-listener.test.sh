@@ -1045,6 +1045,7 @@ test_worktree_configured_base_force_pushed() {
   local up="$TMP/up" proj="$TMP/proj" fresh PATH="$ORIG_PATH"   # real git, not an earlier fake
   hash -r
   git init -q -b main "$up"
+  git -C "$up" config commit.gpgsign false
   git -C "$up" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
   git -C "$up" branch stage
   git clone -q "$up" "$proj"
