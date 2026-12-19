@@ -22,7 +22,9 @@ references/                 shared specs for skills and commands (routing-ladder
                             scripts/lib-routing.sh and lib-ticket-kind.sh implement their
                             deterministic tiers
 hooks/hooks.json            turn-completion push hooks
-scripts/                    jobs (tick, watch, drafting), collectors, ntfy notify/listener, setup, credentials
+scripts/                    jobs (tick, watch, drafting), collectors, ntfy notify/listener, setup, credentials,
+                            codex delegation (delegate.sh → delegate.py + delegate_codex.py)
+schemas/                    delegate-result.json (codex output schema)
 tests/                      shell suites; bash tests/run-all.sh
 config/engineer.example.yaml
 docs/architecture/          detailed design rationale (read before changing that area)
@@ -47,6 +49,7 @@ docs/architecture/          detailed design rationale (read before changing that
 | Head-specific acceptance policies | `docs/architecture/acceptance.md` |
 | Pilot metrics and rollout | `docs/architecture/workflow-pilot.md` |
 | Multi-repository simulation (design only) | `docs/architecture/coordinated.md` |
+| Delegation to codex (`delegate.sh`): engines, rendered `CODEX_HOME`, watchdog; tasks design only | `docs/architecture/external-agents.md` |
 | Scheduled jobs, `implement-next`, readiness, claims, trust checks | `docs/architecture/scheduled-jobs.md` |
 
 ## Core invariants
@@ -129,6 +132,12 @@ docs/architecture/          detailed design rationale (read before changing that
   configured, `scripts/evidence.py` archives this pass's artifacts under `evidence/<sha>/`.
   Missing required evidence or a stale head blocks readiness. Preserve the final live
   head check, `mark_ready` setting and autonomy tiers.
+- **Codex launches only through `scripts/delegate.py`** with its rendered `CODEX_HOME`
+  (`delegate/codex-home`, ChatGPT plan login, base config read-only + approval `never`), an
+  allowlisted env (`ENV_PASS`) and argv that passes `check_argv` (no `-c`, sandbox or bypass
+  flags). Success comes from `turn.completed` plus a schema-checked result, never the exit code.
+  `ask`/`review` are read-only and post nothing, so they stay out of the queue and
+  `lib-poll-allowlist.sh`.
 
 ## Conventions
 

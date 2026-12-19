@@ -1346,6 +1346,37 @@ file survives process interruption. If submission is uncertain, check
 Actions before manually rerunning. A newer completed attempt and a green
 check rollup on the same head are required before promotion.
 
+## Delegating to codex
+
+`scripts/delegate.sh` sends one-off requests to the OpenAI `codex` CLI and supervises the run.
+It is outside the queue: both modes are read-only and nothing is posted. Spec-driven tasks,
+`reply` and a slash command come in later phases (see
+[external-agents.md](docs/architecture/external-agents.md)).
+
+```bash
+scripts/delegate.sh setup                                  # render CODEX_HOME, run preflight
+CODEX_HOME=~/.local/share/engineer-agent/delegate/codex-home codex login --device-auth
+scripts/delegate.sh ask --project my-api "Where are retries configured?"
+scripts/delegate.sh ask --session api "And their limits?"  # resumes the same codex thread
+scripts/delegate.sh review --project my-api                # against origin/HEAD; or --base/--commit/--uncommitted
+scripts/delegate.sh status|result|log <job-id>
+scripts/delegate.sh list [--active]
+scripts/delegate.sh sweep                                  # interrupted runners, retention
+```
+
+Enable it with `agent.delegate.engines.codex.enabled: true` and a pinned `model` (see
+`config/engineer.example.yaml`). Codex runs with its own `CODEX_HOME`, logged in with your
+ChatGPT plan, so your `~/.codex` config, AGENTS.md, MCP servers and skills never apply. Each run
+gets a scrubbed environment (no GitHub, Slack, Jira or API keys), a read-only sandbox with no
+network, approval policy `never`, and a stall watchdog. The read-only sandbox does not limit what
+codex can **read**: anything your user can read may be sent to the model. Plan usage limits are
+shared with your own codex use, so a limit hit ends the job `deferred` without retries, and
+`daily_tokens` caps the total per UTC day. Turns codex reports no usage for (reviews always
+report zeros) are charged `unreported_tokens` each.
+
+Exit codes: 0 ok, 2 usage, 3 config/preflight/login, 4 blocked (codex's questions on stdout),
+5 failed, 6 timeout, usage limit or token cap, 7 cancelled. Requires Python 3.9+.
+
 ## Push Notifications & Remote Approval
 
 With an `agent.notify.ntfy` block configured, the agent pushes work to your phone and lets you approve it remotely. The whole loop runs over [ntfy](https://ntfy.sh) — no custom server.
@@ -1541,6 +1572,9 @@ scripts/
   workflow_spend.py            Reserve model budgets and reconcile reported costs
   lib-workflow-reconcile.sh    Inspect interrupted attempts before dispatch
   evidence.py                  Archive acceptance evidence for the checked head
+  delegate.sh                  Delegate one-off requests to codex (wrapper for delegate.py)
+  delegate.py                  Delegation broker: jobs, slots, watchdog, sessions, ledger, sweep
+  delegate_codex.py            Codex engine: CODEX_HOME rendering, preflight, argv, event parsing
   lib-confined-run.sh          Confined headless ticket implementation (listener + implement-next)
   lib-implementation-pr.sh     Verifies GitHub autopilot PRs and writes completed queue items
   pr-pipeline.sh               implement-next after_pr: security review + fix, CI wait + fix, browser
@@ -1557,6 +1591,8 @@ scripts/
   lib-ntfy.sh                  Shared ntfy config resolution (sourced by the above)
   lib-paths.sh                 Runtime data location — single source of truth (EA_AGENT_DIR)
   migrate-storage.sh           One-time move off the legacy ~/.claude/engineer-agent/ path
+schemas/
+  delegate-result.json         Output schema for every delegated codex turn
 config/
   engineer.example.yaml        Configuration template
 ```
@@ -1566,6 +1602,7 @@ config/
 ~/.local/share/engineer-agent/
   acceptance/                  Optional per-project evidence policies
   engineer.yaml                User config (all projects in one file)
+  delegate/                    codex delegation: codex-home/, jobs/<id>/, sessions/, slots/, ledger.tsv
   queue/
     incoming/                  Newly detected items (all projects)
     drafts/                    Items with drafted responses

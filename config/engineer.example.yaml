@@ -269,6 +269,25 @@ agent:
       command_topic: "ea-cmd-CHANGE-ME-RANDOM"  # button taps return here — TREAT AS A PASSWORD
       auth_token: ""                         # optional ntfy access token (Bearer); recommended
 
+  # Delegation to the codex CLI (scripts/delegate.sh; docs/architecture/external-agents.md).
+  # Off by default. Codex gets its own CODEX_HOME under delegate/codex-home, rendered from this
+  # block; log it in once with your ChatGPT plan:
+  #   CODEX_HOME=~/.local/share/engineer-agent/delegate/codex-home codex login --device-auth
+  delegate:
+    slot_wait: 900                     # seconds to wait for a free codex slot
+    retention_days: 14                 # sweep deletes finished jobs and idle sessions after this
+    timeouts: { ask: 600, review: 1200, stall: 300 }   # stall: seconds with no codex output
+    session: { max_turns: 20, max_age_hours: 24 }      # warm `ask --session` threads rotate after either
+    engines:
+      codex:
+        enabled: false
+        bin: "codex"                   # name on PATH or absolute path
+        model: "gpt-6.3-astra"         # pinned; never inherited from ~/.codex
+        effort: { ask: low, review: medium, task: high }
+        max_concurrent: 1              # plan usage limits are shared with your own codex use
+        daily_tokens: 20000000         # input + output tokens per UTC day across jobs; 0 = no cap
+        unreported_tokens: 250000      # charged toward daily_tokens per turn codex reports no usage for (reviews)
+
 # Each project is registered under a short slug.
 # Run /engineer-agent add-project from a project directory to add entries here.
 projects:
