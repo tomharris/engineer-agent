@@ -534,13 +534,15 @@ class Context:
         bin_path = resolve_bin(c["bin"])
         env = codex.child_env(home, os.environ)
         return {"settings": s, "codex": c, "home": home, "bin": bin_path, "env": env,
-                "digest": digest}
+                "digest": digest, "files": files}
 
-    def preflight(self, eng):
+    def preflight(self, eng, probes):
         cache = self.root / "engines" / "codex" / "preflight.json"
         try:
-            return codex.preflight(eng["bin"], eng["home"], eng["env"], cache, eng["digest"],
-                                   str(self.root))
+            version, eng["layers"] = codex.preflight(eng["bin"], eng["home"], eng["env"], cache,
+                                                     eng["digest"], probes)
+            codex.verify_home(eng["home"], eng["files"])
+            return version
         except codex.EngineError as e:
             die(EXIT_CONFIG, str(e))
 
@@ -600,6 +602,8 @@ def execute(ctx, eng, job, plan, cwd, prompt):
             job.write_state(state="running", attempt=n, reason="")
             try:
                 argv = plan.argv(adir, n)
+                codex.verify_home(eng["home"], eng["files"])
+                codex.recheck_layers(eng["layers"], cwd)
                 reason, _ = run_process(job, adir, argv, cwd, eng["env"],
                                         adir / "prompt.md" if plan.stdin else None,
                                         s["timeouts"][plan.mode], s["timeouts"]["stall"])
@@ -758,7 +762,7 @@ def cmd_ask(ctx, a):
         die(EXIT_USAGE, "ask needs a question")
     eng = ctx.engine()
     cwd = resolve_cwd(ctx.flat, a.project, a.cwd)
-    ctx.preflight(eng)
+    ctx.preflight(eng, [(codex.profile_name("ask"), cwd)])
     s = eng["settings"]
     session, thread_id, slock = None, None, None
     if a.session:
@@ -809,7 +813,7 @@ def cmd_review(ctx, a):
     if kind == "commit" and not SHA_RE.match(value):
         die(EXIT_USAGE, "invalid commit %r" % value)
     instructions = read_text_arg(a.instructions) if a.instructions else ""
-    ctx.preflight(eng)
+    ctx.preflight(eng, [(codex.profile_name("review"), cwd)])
     job = Job.create(ctx.root, {"engine": "codex", "mode": "review", "project": a.project,
                                 "cwd": cwd, "model": eng["codex"]["model"],
                                 "effort": eng["codex"]["effort"]["review"],
@@ -976,12 +980,8 @@ def cmd_setup(ctx, a):
     print("CODEX_HOME: %s" % eng["home"])
     if not eng["codex"]["enabled"]:
         print("codex delegation is off (agent.delegate.engines.codex.enabled)")
-    try:
-        version = codex.preflight(eng["bin"], eng["home"], eng["env"],
-                                  ctx.root / "engines" / "codex" / "preflight.json",
-                                  eng["digest"], str(ctx.root))
-    except codex.EngineError as e:
-        die(EXIT_CONFIG, str(e))
+    version = ctx.preflight(eng, [(codex.profile_name(m), str(ctx.root))
+                                  for m in ("ask", "review")])
     print("ready: %s, model %s" % (version, eng["codex"]["model"]))
     return EXIT_OK
 

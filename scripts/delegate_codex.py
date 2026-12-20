@@ -131,15 +131,88 @@ def _run(argv, env, cwd=None, timeout=30):
     try:
         p = subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except OSError as e:
+        if cwd:
+            raise EngineError("cannot launch codex in %s: %s" % (cwd, e))
+        return 127, str(e)
+    except subprocess.TimeoutExpired as e:
         return 127, str(e)
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
-def preflight(bin_path, home, env, cache_path, digest, probe_cwd):
-    """Raise EngineError unless codex has every flag we use, the rendered config reaches the
-    model as expected, and the home is logged in with a ChatGPT plan. Flag and prompt checks are
-    cached per (binary, version, rendering); the login check runs every time."""
+PERMS_TAG = "<permissions instructions>"
+PERMS_RE = re.compile(r"<permissions instructions>(.*)</permissions instructions>", re.S)
+SANDBOX_RE = re.compile(r"`sandbox_mode` is `([a-z-]+)`")
+APPROVAL_RE = re.compile(r"Approval policy is currently ([a-z-]+)\.")
+
+
+def _strings(o):
+    if isinstance(o, str):
+        yield o
+    elif isinstance(o, dict):
+        for v in o.values():
+            yield from _strings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _strings(v)
+
+
+def prompt_policy(text):
+    """(sandbox_mode, approval) from `debug prompt-input` JSON, or None. Read only from codex's
+    own permissions block: a whole developer-message part, and the only block and policy sentences
+    anywhere in the prompt, so other text can neither quote nor add one. Prompt text alone can be
+    shaped by a trusted project layer (include_permissions_instructions = false plus
+    developer_instructions); verify_home is what keeps every project untrusted."""
+    try:
+        items = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(items, list):
+        return None
+    strings = list(_strings(items))
+    for pattern in (re.compile(re.escape(PERMS_TAG)), SANDBOX_RE, APPROVAL_RE):
+        if sum(len(pattern.findall(s)) for s in strings) != 1:
+            return None
+    for item in items:
+        if not isinstance(item, dict) or item.get("role") != "developer":
+            continue
+        for part in item.get("content") or []:
+            m = PERMS_RE.fullmatch(part.get("text", "").strip()) if isinstance(part, dict) else None
+            if m:
+                sb, ap = SANDBOX_RE.findall(m.group(1)), APPROVAL_RE.findall(m.group(1))
+                return (sb[0], ap[0]) if len(sb) == 1 and len(ap) == 1 else None
+    return None
+
+
+def project_layers(cwd):
+    """Digest of the policy files (config.toml, rules/) of every .codex/ from cwd up to /, where
+    codex finds a trusted project's layers. A probe's verdict holds only while this is unchanged.
+    Not the whole tree: ~/.codex is an ancestor of most projects and holds gigabytes of sessions."""
+    h = hashlib.sha256()
+    d = Path(cwd)
+    for top in [p / ".codex" for p in [d] + list(d.parents)]:
+        paths = [top / "config.toml"]
+        try:
+            paths += sorted((top / "rules").iterdir())
+        except OSError:
+            pass
+        for path in paths:
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                data = b"E%d" % (e.errno or 0)
+            h.update(str(path).encode() + b"\0" + hashlib.sha256(data).digest())
+    return h.hexdigest()
+
+
+def preflight(bin_path, home, env, cache_path, digest, probes):
+    """Raise EngineError unless codex has every flag we use, each (profile, cwd) in probes tells
+    the model it is read-only with approval never, and the home is logged in with a ChatGPT plan.
+    Only the flag check is cached (per binary, version, rendering): the prompt probe runs in the
+    launch cwd every time, since a trusted project's .codex/config.toml can widen the sandbox.
+    Returns (version, {cwd: project_layers digest}) for the launcher to recheck."""
     rc, out = _run([bin_path, "--version"], env)
     if rc != 0:
         raise EngineError("codex not runnable at %s: %s" % (bin_path, out.strip()[:200]))
@@ -158,17 +231,6 @@ def preflight(bin_path, home, env, cache_path, digest, probe_cwd):
                 raise EngineError("%s (%s) lacks %s in `codex %s`; engineer-agent needs it"
                                   % (bin_path, version, ", ".join(missing) or "a working",
                                      " ".join(args)))
-        # What the model is told, per read-only profile (and the base a missing profile falls
-        # back to). Rendering errors would otherwise surface only at the first launch.
-        for profile in (None, profile_name("ask"), profile_name("review")):
-            args = [bin_path] + (["-p", profile] if profile else []) + \
-                ["debug", "prompt-input", "preflight"]
-            rc, text = _run(args, env, cwd=probe_cwd, timeout=60)
-            if rc != 0 or "Approval policy is currently never" not in text \
-                    or "`sandbox_mode` is `read-only`" not in text:
-                raise EngineError("CODEX_HOME %s profile %s does not yield a read-only sandbox "
-                                  "with approval policy never; refusing"
-                                  % (home, profile or "(base)"))
         Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=str(Path(cache_path).parent), prefix=".preflight-")
         try:
@@ -181,12 +243,39 @@ def preflight(bin_path, home, env, cache_path, digest, probe_cwd):
             except OSError:
                 pass
             raise
+    layers = {}
+    for profile, cwd in probes:
+        before = project_layers(cwd)
+        rc, text = _run([bin_path, "-p", profile, "debug", "prompt-input", "preflight"], env,
+                        cwd=cwd, timeout=60)
+        if rc != 0 or prompt_policy(text) != ("read-only", "never") \
+                or project_layers(cwd) != before:
+            raise EngineError("CODEX_HOME %s profile %s does not yield a read-only sandbox with "
+                              "approval policy never in %s; refusing" % (home, profile, cwd))
+        layers[cwd] = before
     rc, text = _run([bin_path, "login", "status"], env)
     if rc != 0 or "chatgpt" not in text.lower():
         raise EngineError("codex home %s is not logged in with a ChatGPT plan (%s). Run: "
                           "CODEX_HOME='%s' codex login --device-auth"
                           % (home, text.strip()[:120] or "no status", home))
-    return version
+    return version, layers
+
+
+def verify_home(home, files):
+    """Raise unless CODEX_HOME's rendered files are byte-identical to the rendering. Codex only
+    applies a project's .codex layers when config.toml trusts that project, and ours never does."""
+    for name in sorted(files):
+        try:
+            same = (Path(home) / name).read_text() == files[name]
+        except OSError:
+            same = False
+        if not same:
+            raise EngineError("CODEX_HOME %s no longer matches its rendering; refusing" % name)
+
+
+def recheck_layers(layers, cwd):
+    if project_layers(cwd) != layers[cwd]:
+        raise EngineError("project .codex config under %s changed after preflight; refusing" % cwd)
 
 
 def check_argv(argv):

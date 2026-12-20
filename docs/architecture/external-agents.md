@@ -192,7 +192,7 @@ delegate/jobs/<id>/          id = dg-<utc>-<8 hex>, validated
 delegate/sessions/<key>.json warm `ask --session` thread: engine, name, cwd, thread_id, turns
 delegate/sessions/<key>.lock flock: one ask per session at a time
 delegate/slots/codex/<n>.lock  flock concurrency slots, n < max_concurrent
-delegate/engines/codex/preflight.json  cached flag/prompt checks per (binary, version, rendering)
+delegate/engines/codex/preflight.json  cached flag checks per (binary, version, rendering)
 delegate/ledger.tsv          append-only: ts, id, engine, model, mode, project, input, cached,
                              output, reasoning, seconds, outcome, estimated
 ```
@@ -260,9 +260,23 @@ Every field is a claim. Bash uses `status` only to choose between verify and `bl
   (the exit code is ignored): `transient` retries the turn with backoff 5/20/60s; `limit` →
   `deferred`, no retry; `auth` and `config` fail fast (exit 3) naming the fix; `other` fails,
   except that an unresumable session thread is replaced by a fresh one once.
-- **Preflight**, cached per (binary, version, rendering): every flag the launcher uses appears in
-  the matching `--help`, and `codex debug prompt-input` for the base and the `ea-ask`/`ea-review`
-  profiles shows a read-only sandbox and "Approval policy is currently never". `codex login status`
+- **Preflight**: every flag the launcher uses appears in the matching `--help` (cached per
+  binary, version and rendering). On every launch, `codex debug prompt-input` for the launch
+  profile, run in the launch cwd, must show a read-only sandbox and "Approval policy is currently
+  never". Codex layers a trusted project's `.codex/config.toml` over `CODEX_HOME`, and verified on
+  0.179.0 that layer can set `danger-full-access`, or drop codex's permissions block
+  (`include_permissions_instructions = false`) and supply its own text via
+  `developer_instructions`. An untrusted layer is ignored entirely. Trust lives only in the
+  rendered `config.toml`, so the primary guard is direct: the rendered files must be
+  byte-identical to the rendering after preflight and again before each spawn (codex has no
+  structured dump of the effective policy; `codex doctor` takes no `-p`). The probe (about 0.6s)
+  is the second check. The policy is read only from codex's own `<permissions instructions>` part
+  of a developer message, and that block and its two policy sentences must each occur exactly once
+  in the whole prompt, so `AGENTS.md` or developer text can neither quote nor add one. System
+  config (`/etc/codex`) is the administrator's and out of scope. The probe also digests
+  `.codex/config.toml` and `.codex/rules/` in the cwd and every ancestor, before and after; the
+  launcher recomputes it before each spawn (after the slot wait), and any change fails the job
+  (exit 3). `setup` probes both profiles in the broker's own directory. `codex login status`
   must report ChatGPT on every run. Any miss refuses with the reason; there is no fallback engine.
 - **Concurrency**: `max_concurrent` flock slots per engine; a job waits `queued` up to
   `slot_wait`. One `ask` per session at a time.
