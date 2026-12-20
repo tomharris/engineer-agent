@@ -886,6 +886,22 @@ def task_env(ctx, eng, job):
     return env
 
 
+def seal(job):
+    """Restore the worktree's .git and drop nested ones once codex has stopped writing, so a
+    human's git in a kept worktree reads none of the agent's git config."""
+    st = job.state()
+    if not (st.get("admin") and os.path.isdir(st.get("worktree", ""))):
+        return
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG") if k in os.environ}
+    env.update(EA_AGENT_DIR=str(job.dir.parents[2]), DG_LOG=str(job.dir / "task.log"))
+    try:
+        subprocess.run(["bash", str(TASK_SH), "seal", st["worktree"], st["admin"]], env=env,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def notify(ctx, job, title, message):
     """One ntfy push per (job, condition), only for detached jobs: a foreground caller already
     has the answer. Carries no model text."""
@@ -999,8 +1015,11 @@ def run_task(ctx, eng, job, lock, prompt):
         flock_release(lock)
         die(EXIT_FAILED, "job %s has no worktree at %s" % (job.id, st.get("worktree")))
     eng.setdefault("layers", {})
-    code, out, message = execute(ctx, eng, job, TaskPlan(ctx, eng, job), st["worktree"], prompt,
-                                 lock=lock)
+    try:
+        code, out, message = execute(ctx, eng, job, TaskPlan(ctx, eng, job), st["worktree"],
+                                     prompt, lock=lock)
+    finally:
+        seal(job)
     atomic_write(job.dir / "output.txt", out)  # what `wait` prints
     st = job.state()
     if st.get("state") != "blocked":
@@ -1438,6 +1457,7 @@ def reap(job):
             changes = {"thread_id": tid, "threads": st.get("threads", []) + [tid]}
     job.write_state(state="interrupted", pid=None, pgid=None, runner_pid=None,
                     reason="runner exited without finishing", **changes)
+    seal(job)
     return True
 
 

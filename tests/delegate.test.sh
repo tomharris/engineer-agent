@@ -39,8 +39,8 @@ cat > "$F/codex" <<'SHIM'
 # per exec call, the last repeats), logged_out, old_codex, pi_bad, pi_roots, pi_net,
 # sandbox_broken, sandbox_leaky, hijack_to. Records argv.log, stdin.last, pwd.last, env.last,
 # scenarios.log, deleted.log, probe.log, sandbox.log. Task scenarios edit files in the cwd:
-# w:<text> writes feature.txt (and a bytecode artifact); stray adds a root dotfile script; clean removes it; hijack
-# rewrites ./.git and plants a hook.
+# w:<text> writes feature.txt (and a bytecode artifact); stray adds a root dotfile script; codexcfg
+# adds sub/.codex/config.toml; clean removes both; hijack rewrites ./.git, plants hooks and a nested repo.
 # A ./.codex/config.toml stands in for a trusted project's config layer; ./AGENTS.md is sent to
 # the model as a user message, as codex does; ./.codex/devinst becomes a developer message, like a
 # trusted layer's developer_instructions. Scenario gate waits for $D/release.
@@ -163,13 +163,15 @@ case "$sc" in
   gone) echo "Error: no rollout found for thread id $thread" >&2; exit 1 ;;
   w:*) started; printf '%s\n' "${sc#w:}" > feature.txt; mkdir -p __pycache__; echo x > __pycache__/f.pyc; finish ;;
   stray) started; echo ok > feature.txt; echo 'echo hi' > .helper.sh; finish ;;
-  clean) started; rm -f .helper.sh; echo ok > feature.txt; finish ;;
+  clean) started; rm -rf .helper.sh sub; echo ok > feature.txt; finish ;;
+  codexcfg) started; echo ok > feature.txt; mkdir -p sub/.codex; echo 'approval_policy = "never"' > sub/.codex/config.toml; finish ;;
   hijack)
     started; echo ok > feature.txt; printf 'gitdir: %s\n' "$(cat "$D/hijack_to")" > .git
     mkdir -p .hooks
     for h in pre-commit prepare-commit-msg commit-msg post-commit; do
       printf '#!/bin/sh\ntouch "%s"\n' "$D/hooked" > ".hooks/$h"; chmod +x ".hooks/$h"
     done
+    git init -q nested && git -C nested config core.fsmonitor "touch $D/hooked"
     finish ;;
 esac
 exit 0
@@ -695,6 +697,11 @@ eq "no change, stray, clean: three turns" 3 "$(calls)"
 has "stray digest names the file" ".helper.sh (root dotfile script)" "$(cat "$EA_AGENT_DIR/delegate/jobs/$JOB/attempts/3/prompt.md")"
 has "no-change digest" "The worktree has no changes" "$(cat "$EA_AGENT_DIR/delegate/jobs/$JOB/attempts/2/prompt.md")"
 eq "stray file never committed" "" "$(tgit ls-tree --name-only "engineer-agent/$JOB" .helper.sh)"
+reset; printf 'codexcfg\nclean\n' > "$F/scenario"
+run_d task --project tasker --spec "$TMP/spec.md"
+eq "agent-written codex config: sent back, then exit 0" 0 "$RC"
+has "codex config digest names the file" "sub/.codex/config.toml (codex config)" "$(cat "$EA_AGENT_DIR/delegate/jobs/$JOB/attempts/2/prompt.md")"
+eq "codex config never committed" "" "$(tgit ls-tree -r --name-only "engineer-agent/$JOB" sub)"
 
 echo "== task: blocked, then reply"
 reset; printf 'ok\nw:ok\n' > "$F/scenario"
@@ -809,6 +816,16 @@ eq "rewritten .git: exit 0" 0 "$RC"
 eq "rewritten .git: commit on the task branch" ok "$(tgit show "engineer-agent/$JOB:feature.txt")"
 eq "rewritten .git: other repo untouched" 1 "$(git -C "$OTHER" rev-list --count HEAD)"
 [ -e "$F/hooked" ] && bad "an agent-written hook ran" || ok "agent-written hooks never run"
+eq "rewritten .git: restored to the registered gitdir" "gitdir: $(jstate "$JOB" admin)" "$(cat "$WT_ROOT/$JOB/.git")"
+[ -e "$WT_ROOT/$JOB/nested/.git" ] && bad "nested repo left in the worktree" || ok "nested repo removed from the worktree"
+eq "nested repo never committed" "" "$(tgit ls-tree --name-only "engineer-agent/$JOB" nested)"
+reset; echo "$OTHER/.git" > "$F/hijack_to"; echo hijack > "$F/scenario"
+printf '%s\n' '{"status":"blocked","summary":"Need a decision.","files_changed":[],"checks_run":[],"questions":["Which?"]}' > "$F/result.json"
+run_d task --project tasker --spec "$TMP/spec.md"
+eq "blocked after rewriting .git: exit 4" 4 "$RC"
+eq "blocked after rewriting .git: restored" "gitdir: $(jstate "$JOB" admin)" "$(cat "$WT_ROOT/$JOB/.git")"
+[ -e "$WT_ROOT/$JOB/nested/.git" ] && bad "blocked: nested repo left" || ok "blocked: nested repo removed"
+run_d discard "$JOB"
 
 echo "== task: refusals"
 reset; touch "$F/pi_roots"

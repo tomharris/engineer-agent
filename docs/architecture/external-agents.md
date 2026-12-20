@@ -256,7 +256,9 @@ follow-up `ask --session`.
    - changed paths from `git status -z` through the registered gitdir; untracked build artifacts
      (`__pycache__/`, `*.pyc`, tool caches: `artifact_path`) are left out;
    - none → "no changes"; new root dotfile scripts or merge/editor leftovers (`stray_kind`, the
-     patterns `confined-push.sh` refuses) → listed for the agent to delete;
+     patterns `confined-push.sh` refuses), or any change under a `.codex/` directory, → listed for
+     the agent to delete. The verification sandbox and later turns would otherwise run under the
+     agent's own codex config layer;
    - the changed paths are **staged before any check runs**, so a check (agent-written code)
      cannot change what is committed;
    - `exec.validate` (snapshotted into `request.json`) then each `--accept` command, `env -i`, a
@@ -376,6 +378,10 @@ push names the job only; no model text leaves.
 - **Nothing a task writes steers bash's git**: every call names the registered gitdir
   (`--git-dir=<admin> --work-tree=<wt>`, never the worktree's own `.git`), with
   `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `--literal-pathspecs` and `--no-verify`.
+- **Nor a human's git in a kept worktree**: after every run of turns, at verify and when a dead
+  runner is reaped, `delegate-task.sh seal` rewrites `<wt>/.git` to `gitdir: <admin>` and deletes
+  every other `.git` in the tree (an initialized submodule's excepted). A nested repo's config
+  could otherwise run code (`core.fsmonitor`) for whoever runs git there.
 - Review a task's branch before `publish`: codex can read anything the user can, so it could
   write such content into the change.
 - Not added to `lib-poll-allowlist.sh`; watch collection and drafting are unchanged.
