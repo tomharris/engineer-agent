@@ -13,10 +13,6 @@
 #       and prints the sha. Staging comes first so a check (agent-written code) cannot change
 #       what is committed. 0 committed; 10 no change; 11 stray files; 12 a check failed; 3 the
 #       verification sandbox is unusable. On failure the index is reset and digest.txt written.
-#       Seals first.
-#   seal <worktree> <admin>
-#       Restores <worktree>/.git to the registered gitdir and deletes any other .git in the tree,
-#       so a human's git in a kept worktree never reads agent-written git config. After every turn.
 #   cleanup <project-path> <worktree> <branch> [--force]
 #       0 removed (worktree and branch); 1 kept, reason on stdout (uncommitted work other than
 #       build artifacts, or commits on no remote ref).
@@ -65,31 +61,13 @@ cmd_prepare() {
     "$WT_BASE" "$(g "$admin" "$wt" rev-parse HEAD)" "$WT_STALE" "$admin" "$WT_SETUP"
 }
 
-cmd_seal() {
-  local wt="$1" admin="$2" want f rel
-  under_root "$wt" || die "worktree ${wt} is not under ${WT_ROOT}"
-  want="gitdir: ${admin}"
-  if [ -L "$wt/.git" ] || [ "$(cat "$wt/.git" 2>/dev/null)" != "$want" ]; then
-    log "seal: restoring ${wt}/.git"
-    rm -rf "$wt/.git" && printf '%s\n' "$want" > "$wt/.git" || { echo "could not restore ${wt}/.git"; return 3; }
-  fi
-  while IFS= read -r -d '' f; do
-    rel="${f#"$wt"/}"
-    # An initialized submodule's .git is the project's, not the agent's.
-    [ "$(g "$admin" "$wt" ls-files -s -- "${rel%/.git}" 2>/dev/null | cut -c1-6)" = 160000 ] && continue
-    log "seal: removing ${f}"
-    rm -rf "$f"
-  done < <(find "$wt" -mindepth 2 -name .git -prune -print0 2>/dev/null)
-  return 0
-}
-
 # digest <outdir> <text...> — the failure report the next fix turn starts from.
 digest() { local out="$1"; shift; printf '%s\n' "$@" > "$out/digest.txt"; }
 
 cmd_verify() {
   local wt="$1" admin="$2" out="$3" secs="$4" sandbox="$5" msg="$6"; shift 6
   local xy path orig stray="" n=0 i=0 rc cmd tmp why esc runner=()
-  cmd_seal "$wt" "$admin" || return 3
+  under_root "$wt" || die "worktree ${wt} is not under ${WT_ROOT}"
   mkdir -p "$out"
   : > "$out/changed.z"
   while IFS= read -r -d '' rec; do
@@ -187,7 +165,6 @@ cmd_cleanup() {
 case "${1:-}" in
   prepare) shift; [ $# -ge 4 ] || die "usage: prepare <project> <job-id> <worktree> <branch> [<base>]"; cmd_prepare "$@" ;;
   verify)  shift; [ $# -ge 6 ] || die "usage: verify <worktree> <admin> <outdir> <timeout> <sandbox> <message-file> [cmd...]"; cmd_verify "$@" ;;
-  seal)    shift; [ $# -eq 2 ] || die "usage: seal <worktree> <admin>"; cmd_seal "$@" ;;
   cleanup) shift; [ $# -ge 3 ] || die "usage: cleanup <project-path> <worktree> <branch> [--force]"; cmd_cleanup "$@" ;;
-  *) die "usage: delegate-task.sh prepare|verify|seal|cleanup ..." ;;
+  *) die "usage: delegate-task.sh prepare|verify|cleanup ..." ;;
 esac

@@ -378,10 +378,16 @@ push names the job only; no model text leaves.
 - **Nothing a task writes steers bash's git**: every call names the registered gitdir
   (`--git-dir=<admin> --work-tree=<wt>`, never the worktree's own `.git`), with
   `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `--literal-pathspecs` and `--no-verify`.
-- **Nor a human's git in a kept worktree**: after every run of turns, at verify and when a dead
-  runner is reaped, `delegate-task.sh seal` rewrites `<wt>/.git` to `gitdir: <admin>` and deletes
-  every other `.git` in the tree (an initialized submodule's excepted). A nested repo's config
-  could otherwise run code (`core.fsmonitor`) for whoever runs git there.
+- **Nor a human's git in a kept worktree**: after every run of turns, before verify and when a
+  dead runner is reaped, `delegate.py` seals the worktree. It rewrites `<wt>/.git` to
+  `gitdir: <admin>` and deletes every other repository in the tree: a nested `.git` (file, dir or
+  symlink, submodules included) and any directory git would take for a bare repository (`HEAD`,
+  `objects/`, `refs/`). A repository config could otherwise run code (`core.fsmonitor`) for
+  whoever runs git there. It works relative to directory fds without following symlinks, so a
+  lingering agent process cannot redirect a delete, and overrides read-only modes the agent set.
+  A tracked repository-shaped fixture is kept while unchanged. A changed one, or any failure,
+  fails closed: verification does not run and `status` warns not to use the worktree.
+  `git config --global safe.bareRepository explicit` also stops git discovering bare repositories.
 - Review a task's branch before `publish`: codex can read anything the user can, so it could
   write such content into the change.
 - Not added to `lib-poll-allowlist.sh`; watch collection and drafting are unchanged.

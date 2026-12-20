@@ -40,7 +40,8 @@ cat > "$F/codex" <<'SHIM'
 # sandbox_broken, sandbox_leaky, hijack_to. Records argv.log, stdin.last, pwd.last, env.last,
 # scenarios.log, deleted.log, probe.log, sandbox.log. Task scenarios edit files in the cwd:
 # w:<text> writes feature.txt (and a bytecode artifact); stray adds a root dotfile script; codexcfg
-# adds sub/.codex/config.toml; clean removes both; hijack rewrites ./.git, plants hooks and a nested repo.
+# adds sub/.codex/config.toml; clean removes both; hijack rewrites ./.git, plants hooks, a read-only
+# nested repo, a bare repo and a .git symlink to $D/victim; fixture edits the tracked fixture/HEAD.
 # A ./.codex/config.toml stands in for a trusted project's config layer; ./AGENTS.md is sent to
 # the model as a user message, as codex does; ./.codex/devinst becomes a developer message, like a
 # trusted layer's developer_instructions. Scenario gate waits for $D/release.
@@ -171,8 +172,11 @@ case "$sc" in
     for h in pre-commit prepare-commit-msg commit-msg post-commit; do
       printf '#!/bin/sh\ntouch "%s"\n' "$D/hooked" > ".hooks/$h"; chmod +x ".hooks/$h"
     done
-    git init -q nested && git -C nested config core.fsmonitor "touch $D/hooked"
+    git init -q nested && git -C nested config core.fsmonitor "touch $D/hooked" && chmod a-w nested
+    git init -q --bare planted && git -C planted config core.fsmonitor "touch $D/hooked"
+    mkdir -p linked && ln -s "$D/victim" linked/.git
     finish ;;
+  fixture) started; echo ok > feature.txt; echo 'ref: refs/heads/evil' > fixture/HEAD; finish ;;
 esac
 exit 0
 SHIM
@@ -188,7 +192,11 @@ git clone -q "$ORIGIN" "$TMP/tproj" 2>/dev/null
 TPROJ="$(cd "$TMP/tproj" && pwd -P)"
 git -C "$TPROJ" config user.email t@example.com; git -C "$TPROJ" config user.name Tester
 git -C "$TPROJ" config commit.gpgsign false
-echo hi > "$TPROJ/README"; git -C "$TPROJ" add README; git -C "$TPROJ" commit -qm init
+echo hi > "$TPROJ/README"
+# A tracked repository-shaped test fixture: seal must keep it while unchanged.
+mkdir -p "$TPROJ/fixture/objects" "$TPROJ/fixture/refs"
+echo 'ref: refs/heads/main' > "$TPROJ/fixture/HEAD"; touch "$TPROJ/fixture/objects/.keep" "$TPROJ/fixture/refs/.keep"
+git -C "$TPROJ" add README fixture; git -C "$TPROJ" commit -qm init
 git -C "$TPROJ" push -q origin HEAD:main 2>/dev/null
 
 write_config() {
@@ -807,7 +815,8 @@ eq "verify_sandbox false: checks ran outside codex sandbox" "" "$(cat "$F/sandbo
 eq "a check cannot change what is committed" ok "$(tgit show "engineer-agent/$JOB:feature.txt")"
 
 echo "== task: the agent cannot steer bash's git"
-reset; OTHER="$TMP/other"; git init -q "$OTHER"; git -C "$OTHER" commit -q --allow-empty -m other
+reset; mkdir -p "$F/victim"; echo kept > "$F/victim/file"
+OTHER="$TMP/other"; git init -q "$OTHER"; git -C "$OTHER" commit -q --allow-empty -m other
 echo "$OTHER/.git" > "$F/hijack_to"; echo hijack > "$F/scenario"
 tgit config core.hooksPath .hooks
 run_d task --project tasker --spec "$TMP/spec.md"
@@ -818,6 +827,11 @@ eq "rewritten .git: other repo untouched" 1 "$(git -C "$OTHER" rev-list --count 
 [ -e "$F/hooked" ] && bad "an agent-written hook ran" || ok "agent-written hooks never run"
 eq "rewritten .git: restored to the registered gitdir" "gitdir: $(jstate "$JOB" admin)" "$(cat "$WT_ROOT/$JOB/.git")"
 [ -e "$WT_ROOT/$JOB/nested/.git" ] && bad "nested repo left in the worktree" || ok "nested repo removed from the worktree"
+[ -e "$WT_ROOT/$JOB/planted" ] && bad "bare repo left in the worktree" || ok "bare repo removed from the worktree"
+[ -L "$WT_ROOT/$JOB/linked/.git" ] && bad ".git symlink left" || ok ".git symlink removed"
+eq ".git symlink target untouched" kept "$(cat "$F/victim/file")"
+eq "unchanged tracked fixture kept" "ref: refs/heads/main" "$(cat "$WT_ROOT/$JOB/fixture/HEAD")"
+eq "seal recorded no error" None "$(jstate "$JOB" seal_error)"
 eq "nested repo never committed" "" "$(tgit ls-tree --name-only "engineer-agent/$JOB" nested)"
 reset; echo "$OTHER/.git" > "$F/hijack_to"; echo hijack > "$F/scenario"
 printf '%s\n' '{"status":"blocked","summary":"Need a decision.","files_changed":[],"checks_run":[],"questions":["Which?"]}' > "$F/result.json"
@@ -825,6 +839,14 @@ run_d task --project tasker --spec "$TMP/spec.md"
 eq "blocked after rewriting .git: exit 4" 4 "$RC"
 eq "blocked after rewriting .git: restored" "gitdir: $(jstate "$JOB" admin)" "$(cat "$WT_ROOT/$JOB/.git")"
 [ -e "$WT_ROOT/$JOB/nested/.git" ] && bad "blocked: nested repo left" || ok "blocked: nested repo removed"
+run_d discard "$JOB"
+reset; echo fixture > "$F/scenario"
+run_d task --project tasker --spec "$TMP/spec.md"
+eq "changed tracked repository: fails closed" 3 "$RC"
+has "changed tracked repository: reason" "tracked repository fixture was changed" "$(jstate "$JOB" reason)"
+eq "changed tracked repository: nothing committed" None "$(jstate "$JOB" commit)"
+run_d status "$JOB"
+has "changed tracked repository: status warns" "warning: could not seal" "$OUT"
 run_d discard "$JOB"
 
 echo "== task: refusals"

@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -886,20 +887,129 @@ def task_env(ctx, eng, job):
     return env
 
 
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _rm_at(pfd, name):
+    """Remove name under the open directory pfd without following any symlink, so a link swapped
+    in by a lingering agent process cannot redirect the delete outside the worktree."""
+    st = os.stat(name, dir_fd=pfd, follow_symlinks=False)
+    if not stat.S_ISDIR(st.st_mode):
+        os.unlink(name, dir_fd=pfd)
+        return
+    fd = os.open(name, _DIR_FLAGS, dir_fd=pfd)
+    try:
+        os.fchmod(fd, 0o700)
+        for entry in list(os.scandir(fd)):
+            _rm_at(fd, entry.name)
+    finally:
+        os.close(fd)
+    os.rmdir(name, dir_fd=pfd)
+
+
+def _is_gitdir(pfd, name):
+    """git's own test for a repository directory: HEAD plus objects/ and refs/."""
+    try:
+        fd = os.open(name, _DIR_FLAGS, dir_fd=pfd)
+    except OSError:
+        return False
+    try:
+        def kind(n, want):
+            try:
+                return want(os.stat(n, dir_fd=fd, follow_symlinks=False).st_mode)
+            except OSError:
+                return False
+        return kind("HEAD", stat.S_ISREG) and kind("objects", stat.S_ISDIR) \
+            and kind("refs", stat.S_ISDIR)
+    finally:
+        os.close(fd)
+
+
+def seal_worktree(wt, admin):
+    """Point <wt>/.git at the registered gitdir and delete every other repository in the tree
+    (a nested .git, a bare-repository-shaped directory), so a human's git in a kept worktree
+    reads no agent-written config. Raises OSError (or RecursionError) when it cannot."""
+    root = os.open(wt, _DIR_FLAGS)
+    try:
+        if not stat.S_IMODE(os.fstat(root).st_mode) & stat.S_IWUSR:
+            os.fchmod(root, stat.S_IMODE(os.fstat(root).st_mode) | 0o700)
+        want = ("gitdir: %s\n" % admin).encode()
+        try:
+            st = os.stat(".git", dir_fd=root, follow_symlinks=False)
+            same = stat.S_ISREG(st.st_mode) and _read_at(root, ".git") == want
+        except FileNotFoundError:
+            same = False
+        if not same:
+            try:
+                _rm_at(root, ".git")
+            except FileNotFoundError:
+                pass
+            fd = os.open(".git", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
+                         dir_fd=root)
+            with os.fdopen(fd, "wb") as f:
+                f.write(want)
+        removed = []
+        for top, dirs, files, dfd in os.fwalk(".", dir_fd=root, follow_symlinks=False):
+            mine = top != "."
+            doomed = [n for n in dirs + files if n == ".git" and mine]
+            for n in dirs:
+                if n != ".git" and _is_gitdir(dfd, n):
+                    rel = os.path.normpath(os.path.join(top, n))
+                    if not _tracked_unchanged(wt, admin, rel):
+                        doomed.append(n)
+            if doomed:
+                os.fchmod(dfd, stat.S_IMODE(os.fstat(dfd).st_mode) | 0o700)
+            for n in doomed:
+                _rm_at(dfd, n)
+                removed.append(os.path.normpath(os.path.join(top, n)))
+            dirs[:] = [n for n in dirs if n not in doomed]
+        return removed
+    finally:
+        os.close(root)
+
+
+def _tracked_unchanged(wt, admin, rel):
+    """A repository-shaped directory the base commit tracks (a test fixture) and the agent left
+    as it was. Raises when it is tracked but changed: deleting it would commit the deletion."""
+    def git(*args):
+        return subprocess.run(["git", "--literal-pathspecs", "--git-dir=" + admin, "--work-tree=" + wt,
+                               "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+                              + list(args), capture_output=True, stdin=subprocess.DEVNULL,
+                              timeout=60, check=True).stdout
+    try:
+        if not git("ls-files", "-z", "--", rel):
+            return False
+        if git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all",
+               "--", rel):
+            raise OSError("tracked repository %s was changed" % rel)
+    except (subprocess.SubprocessError) as e:
+        raise OSError("git could not check %s: %s" % (rel, e))
+    return True
+
+
+def _read_at(dfd, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+    with os.fdopen(fd, "rb") as f:
+        return f.read(4096)
+
+
 def seal(job):
-    """Restore the worktree's .git and drop nested ones once codex has stopped writing, so a
-    human's git in a kept worktree reads none of the agent's git config."""
+    """seal_worktree once codex has stopped writing. Returns an error message or None; a failure
+    is kept in the job's state for status to warn about."""
     st = job.state()
     if not (st.get("admin") and os.path.isdir(st.get("worktree", ""))):
-        return
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG") if k in os.environ}
-    env.update(EA_AGENT_DIR=str(job.dir.parents[2]), DG_LOG=str(job.dir / "task.log"))
+        return None
     try:
-        subprocess.run(["bash", str(TASK_SH), "seal", st["worktree"], st["admin"]], env=env,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        removed = seal_worktree(st["worktree"], st["admin"])
+    except (OSError, RecursionError) as e:
+        err = "could not seal %s: %s" % (st["worktree"], e)
+        job.write_state(seal_error=err)
+        return err
+    if removed:
+        with open(job.dir / "task.log", "a") as log:
+            log.write("seal: removed %s\n" % ", ".join(removed))
+    job.write_state(seal_error=None)
+    return None
 
 
 def notify(ctx, job, title, message):
@@ -979,6 +1089,9 @@ class TaskPlan(Plan):
         if obj["status"] == "failed":
             return "failed", EXIT_FAILED, render_result(obj), "codex reported failure"
         job.write_state(state="verifying", reason="")
+        err = seal(job)
+        if err:
+            return "failed", EXIT_CONFIG, "", "verification could not run: " + err
         st, s = job.state(), self.eng["settings"]
         checks = job.request().get("checks") or []
         argv = ["bash", str(TASK_SH), "verify", st["worktree"], st["admin"], str(adir / "verify"),
@@ -1153,6 +1266,8 @@ def cmd_status(ctx, a):
               "worktree", "base", "updated"):
         if s.get(k) not in (None, ""):
             print("%s: %s" % (k, s[k]))
+    if s.get("seal_error"):
+        print("warning: %s; do not run git in that worktree, discard it" % s["seal_error"])
     if s.get("usage"):
         print("usage: %s" % " ".join("%s=%s" % kv for kv in sorted(s["usage"].items())))
     return EXIT_OK

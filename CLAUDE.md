@@ -140,9 +140,10 @@ docs/architecture/          detailed design rationale (read before changing that
   `ask`/`review` are read-only and post nothing, so they stay out of the queue and
   `lib-poll-allowlist.sh`. A `task` turn is probed each time for a workspace-write sandbox
   whose only writable root is its worktree, with network off. The agent only edits files.
-  `delegate-task.sh` owns git, through the registered gitdir with hooks off, and reseals the
-  worktree's `.git` after every run. It refuses `.codex/` changes, stages before checks run,
-  runs checks in `codex sandbox` and commits locally. Only the user's
+  `delegate-task.sh` owns git, through the registered gitdir with hooks off. It refuses
+  `.codex/` changes, stages before checks run, runs checks in `codex sandbox` and commits
+  locally. `delegate.py` seals the worktree after every run (fd-relative, fail closed): `.git`
+  reset, every other repository deleted. Only the user's
   `delegate.sh publish` pushes, through `confined-push.sh`.
 
 ## Conventions
