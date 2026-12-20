@@ -23,7 +23,8 @@ references/                 shared specs for skills and commands (routing-ladder
                             deterministic tiers
 hooks/hooks.json            turn-completion push hooks
 scripts/                    jobs (tick, watch, drafting), collectors, ntfy notify/listener, setup, credentials,
-                            codex delegation (delegate.sh → delegate.py + delegate_codex.py)
+                            codex delegation (delegate.sh → delegate.py + delegate_codex.py,
+                            delegate-task.sh for task git and verification)
 schemas/                    delegate-result.json (codex output schema)
 tests/                      shell suites; bash tests/run-all.sh
 config/engineer.example.yaml
@@ -49,7 +50,7 @@ docs/architecture/          detailed design rationale (read before changing that
 | Head-specific acceptance policies | `docs/architecture/acceptance.md` |
 | Pilot metrics and rollout | `docs/architecture/workflow-pilot.md` |
 | Multi-repository simulation (design only) | `docs/architecture/coordinated.md` |
-| Delegation to codex (`delegate.sh`): engines, rendered `CODEX_HOME`, watchdog; tasks design only | `docs/architecture/external-agents.md` |
+| Delegation to codex (`delegate.sh`): engines, rendered `CODEX_HOME`, watchdog, tasks | `docs/architecture/external-agents.md` |
 | Scheduled jobs, `implement-next`, readiness, claims, trust checks | `docs/architecture/scheduled-jobs.md` |
 
 ## Core invariants
@@ -137,7 +138,11 @@ docs/architecture/          detailed design rationale (read before changing that
   allowlisted env (`ENV_PASS`) and argv that passes `check_argv` (no `-c`, sandbox or bypass
   flags). Success comes from `turn.completed` plus a schema-checked result, never the exit code.
   `ask`/`review` are read-only and post nothing, so they stay out of the queue and
-  `lib-poll-allowlist.sh`.
+  `lib-poll-allowlist.sh`. A `task` turn is probed each time for a workspace-write sandbox
+  whose only writable root is its worktree, with network off. The agent only edits files.
+  `delegate-task.sh` owns git, through the registered gitdir with hooks off. It stages before
+  checks run, runs checks in `codex sandbox` and commits locally. Only the user's
+  `delegate.sh publish` pushes, through `confined-push.sh`.
 
 ## Conventions
 

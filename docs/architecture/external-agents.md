@@ -1,8 +1,8 @@
 # Delegation to external coding agents
 
-Status: phase 1 implemented (`ask`, `review`, codex engine, `status`/`result`/`log`/`list`/
-`sweep`/`setup`). Tasks, `reply`/`resume`/`cancel`, the slash command and other engines are
-design only.
+Status: phases 1 and 2 implemented (`ask`, `review`, `task`, codex engine, `reply`/`resume`/
+`wait`/`cancel`/`publish`/`discard`, `status`/`result`/`log`/`list`/`sweep`/`setup`, sweep in the
+jobs tick). The slash command and other engines are design only.
 
 Send work to another coding agent (first target: OpenAI models through the `codex` CLI):
 one-off requests (a question, a second-opinion review) and spec-driven tasks run to a verified
@@ -45,8 +45,8 @@ Engine contract (`scripts/delegate_<engine>.py`; codex is the only one):
 
 ```
 render(settings) / sync_home       the engine's own config home, from engineer.yaml
-preflight(...)                     version, required flags, model-visible policy, auth
-ask_argv / review_argv / forget_argv   launch commands, each through check_argv
+preflight(...) / probe(mode, cwd)  version, required flags, model-visible policy, auth
+ask_argv / review_argv / task_argv / forget_argv   launch commands, each through check_argv
 parse_turn(events, stderr, last)   {thread_id, completed, final_text, usage{input_tokens,
                                    cached_input_tokens, output_tokens, reasoning_output_tokens},
                                    error_class: none|transient|limit|auth|config|other, error}
@@ -150,7 +150,14 @@ succeed, `git add`/`commit` fail (the gitdir under `.git/worktrees/` is read-onl
 blocked, and writes outside cwd fail once the `exclude_*` keys are set. So **the agent edits
 files; bash owns git**. Do not add the gitdir to `writable_roots`: it shares objects and refs with
 the user's checkout. Dependencies come from `exec.worktree_setup`, run in bash before the first
-turn, as for confined runs.
+turn, as for confined runs. `codex debug prompt-input` for `ea-task` in a worktree reads
+"`sandbox_mode` is `workspace-write`", "Network access is restricted." and "The writable root is
+`<worktree>`." (0.179.0); the task probe requires all three, with the worktree as the only root.
+
+`codex sandbox --permission-profile :workspace --cd <wt> -- <cmd>` (the built-in profile; it
+needs `--cd`) runs a command with the worktree and `/tmp` writable, everything else read-only
+(the worktree's `.git` file and the gitdir included) and no network (verified on Linux). Task
+verification runs its checks in it.
 
 ## Broker
 
@@ -158,9 +165,11 @@ turn, as for confined runs.
 scripts/delegate.sh          entry point: sources lib-paths.sh, execs python3 -I delegate.py
 scripts/delegate.py          CLI, config, job store, slots, watchdog, sessions, ledger, sweep
 scripts/delegate_codex.py    codex engine
+scripts/delegate-task.sh     bash side of a task: worktree, verification, commit, cleanup (never
+                             model-run)
+scripts/lib-stray.sh         stray-file and build-artifact patterns, shared with confined-push.sh
 schemas/delegate-result.json result contract
--- phase 2+ --
-scripts/delegate-verify.sh   bash-side task verification and commit (never model-run)
+-- phase 3 --
 commands/delegate.md         /engineer-agent delegate … (thin wrapper)
 skills/delegate/SKILL.md     when to delegate, spec template, how to check the result
 ```
@@ -182,13 +191,22 @@ Filesystem, one directory per job, under `$EA_AGENT_DIR/delegate/` (never `~/.cl
 delegate/codex-home/         rendered config.toml + ea-*.config.toml, codex auth and sessions
 delegate/jobs/<id>/          id = dg-<utc>-<8 hex>, validated
   request.json               broker-written, immutable: engine, mode, project, cwd, model, effort,
-                             session, target (phase 2: worktree, base, limits, acceptance)
+                             session, target; tasks: project_path, base, checks, detached
   spec.md                    caller's request (untrusted when it came from a ticket)
   state.json                 {state, attempt, thread_id, threads, pid, pgid, proc_start,
-                             reason, usage, updated, updated_epoch}; tmp + rename
+                             runner_pid, runner_start, reason, usage, updated, updated_epoch};
+                             tasks add branch, worktree, admin, base, base_sha, fixes, commit,
+                             published, notified; tmp + rename
   lock                       flock: one runner per job; free ⇒ no live runner
   attempts/<n>/              argv.json prompt.md events.jsonl stderr.log last.txt turn.json
+                             verify/ (changed.z, check-<i>.log, digest.txt) for tasks
   final.txt result.json      the last turn's final message and validated result
+  prompt.md commit-msg.txt   a task's first prompt and bash-written commit message
+  next-prompt.md runner.log  a detached runner's prompt and log
+  output.txt                 a task run's stdout, which `wait` prints
+  task.log                   delegate-task.sh: fetch, worktree_setup, checks
+delegate/worktrees/<id>/     a task's worktree (outside worktrees/, so worktree-sweep.sh never
+                             touches it; sweep and discard own it)
 delegate/sessions/<key>.json warm `ask --session` thread: engine, name, cwd, thread_id, turns
 delegate/sessions/<key>.lock flock: one ask per session at a time
 delegate/slots/codex/<n>.lock  flock concurrency slots, n < max_concurrent
@@ -204,58 +222,86 @@ States:
 
 ```
 queued → running → verifying ─┬→ succeeded            (terminal)
-            ↑                 ├→ fixing → running      (attempt < max_attempts)
+            ↑                 ├→ running (fix turn)    (failed verifications < max_attempts)
             │                 └→ failed               (terminal)
-            ├── blocked      (agent asked; `reply` → running)
-            ├── interrupted  (runner died; `resume` → running)
-            ├── deferred     (usage limit; retry_after)
-            └── cancelled | timeout | over_budget  (terminal)
+            ├── blocked      (agent asked; `reply` → queued → running)
+            ├── interrupted  (runner died; `resume` → queued → running)
+            ├── deferred | timeout | over_budget  (`resume` → queued → running)
+            └── cancelled    (terminal)
 ```
 
-Terminal states are absorbing. Only the runner holding `lock` writes `state.json`. Phase 1 jobs
-(`ask`, `review`) end `succeeded`, `blocked`, `failed`, `deferred`, `timeout`, `over_budget`,
-`cancelled` or, via `sweep`, `interrupted`.
+`succeeded`, `failed` and `cancelled` are absorbing. Only the process holding `lock` writes
+`state.json`. `ask` and `review` jobs are never resumed; a blocked `ask` is answered with a
+follow-up `ask --session`.
 
 ### Running a task to completion
 
-The runner (`delegate.sh task`, foreground or `--detach` via `nohup` + `setsid`) loops:
+`delegate.sh task --project P --spec FILE [--base B] [--accept CMD]… [--detach]`:
 
-1. **Attempt 1**: prompt = fixed preamble (bash) + `spec.md` + the result contract. The preamble
-   says to report questions through the result, not `request_user_input` (unavailable in `exec`).
-2. **Verify** (`delegate-verify.sh`), never trusting `result.json`:
-   - `turn.json` says completed and `result.json` parses against the schema;
-   - worktree diff non-empty, no stray files (the patterns `confined-push.sh` refuses);
-   - `exec.validate` and the request's acceptance commands, run by bash with `env -i` and a timeout.
-3. **Pass**: bash stages changed paths explicitly and commits on `agent.branch_prefix/<id>` with a
-   bash-written message. The branch stays local. Publishing is a separate gated step:
-   `delegate.sh publish <id>` → `confined-push.sh`, or a queue item.
-4. **Fail**: resume the thread with a bash-written failure digest (failing command, last 80 lines).
-   Repeat to `task.max_attempts`, then `failed` with the worktree kept.
-5. **`result.status == "blocked"`**: state `blocked`, questions stored, one ntfy push; `reply`
-   resumes the thread with the answer.
+1. **Before the job**: flag and login preflight, then the `ea-task` probe in the project checkout,
+   so a bad policy is refused before anything is created.
+2. **Prepare** (`delegate-task.sh prepare`, bash): `create_run_worktree` at
+   `delegate/worktrees/<id>` from `origin/<base>` (a base the remote lacks fails; a failed fetch
+   proceeds from the local ref and records `stale`), `checkout -b <agent.branch_prefix>/<id>`
+   with hooks off, then `exec.worktree_setup`. The registered gitdir (`worktree_admin`) is
+   recorded as `admin`. A failure removes the worktree and branch (exit 3).
+3. **Turn**: prompt = fixed preamble (bash) + checks + `spec.md`. The preamble says to edit files
+   only (git fails in the sandbox) and to report questions through the result, not
+   `request_user_input` (unavailable in `exec`). Every turn probes `ea-task` in the worktree first.
+   The codex slot is held only while codex runs.
+4. **Result**: malformed → fix turn with the parse error; `blocked` → state `blocked`, questions
+   on stdout (exit 4); `failed` → `failed`, worktree kept; `done` → verify. Every field is a claim:
+   bash uses `status` only to choose among these.
+5. **Verify** (`delegate-task.sh verify`, bash), never trusting `result.json`:
+   - changed paths from `git status -z` through the registered gitdir; untracked build artifacts
+     (`__pycache__/`, `*.pyc`, tool caches: `artifact_path`) are left out;
+   - none → "no changes"; new root dotfile scripts or merge/editor leftovers (`stray_kind`, the
+     patterns `confined-push.sh` refuses) → listed for the agent to delete;
+   - the changed paths are **staged before any check runs**, so a check (agent-written code)
+     cannot change what is committed;
+   - `exec.validate` (snapshotted into `request.json`) then each `--accept` command, `env -i`, a
+     fresh `TMPDIR`, `timeouts.verify` each, inside `codex sandbox :workspace` unless
+     `task.verify_sandbox: false`. Before the first check a probe confirms the sandbox runs and
+     that a write outside the worktree fails; otherwise the job fails (exit 3) naming the opt-out.
+6. **Pass**: `git commit --no-verify` of the index with the bash-written message (the spec's first
+   line), hooks and fsmonitor off; state `succeeded` with `commit`. The branch stays local.
+7. **Fail**: the index is reset, and the thread is resumed with a bash-written digest (the failing
+   command and the last 80 lines of its output). After `task.max_attempts` failed verifications:
+   `failed`, digest on stdout, worktree kept.
+8. **Publish** (`delegate.sh publish <id>`, run by the user): the branch must still point at the
+   verified `commit`; then `confined-push.sh <branch>` from the project checkout with
+   `EA_PUSH_BASE=<base>`. `discard <id>` removes the worktree and branch instead.
+
+`--detach` does steps 1–2 in the foreground, then hands the job lock to a runner started in its
+own session (`_run`, `pass_fds`), so the job is never unlocked in between and `sweep` cannot
+mistake it for a dead one. `wait [--timeout S] <id>` polls and exits with the job's code. A
+detached job pushes once per state (`notified`): blocked, finished, or interrupted by `sweep`. The
+push names the job only; no model text leaves.
 
 ```json
 {"status": "done|blocked|failed", "summary": "…", "files_changed": ["…"],
  "checks_run": [{"command": "…", "passed": true}], "questions": ["…"]}
 ```
 
-Every field is a claim. Bash uses `status` only to choose between verify and `blocked`.
-
 ### Robustness
 
 - **Watchdog**: stall timeout on growth of `events.jsonl` + `stderr.log` (`timeouts.stall`,
-  default 300s) plus a wall-clock cap per mode. On expiry: snapshot the descendant tree, TERM the
+  default 300s; `timeouts.task_stall`, default 900s, for task turns, whose test runs are silent)
+  plus a wall-clock cap per turn and mode. On expiry: snapshot the descendant tree, TERM the
   process group and the tree, KILL survivors after 10s; state `timeout`. Liveness is the advancing
-  file, not "pid is up". A long silent command inside a turn needs a stall timeout above its run
-  time (phase 2 tasks).
-- **Signals**: TERM/INT/HUP to the broker kill codex's group the same way and end the job
-  `cancelled` (exit 7).
+  file, not "pid is up". Verification runs in its own group under the same cancel check.
+- **Signals**: TERM/INT/HUP to the broker kill codex's group (or the verification group) the same
+  way and end the job `cancelled` (exit 7). `cancel <id>` sends TERM to a live runner whose pid
+  still has its recorded start time and waits for its lock; a job with no runner is marked
+  `cancelled` directly.
 - **Crash recovery**: codex runs in its own session, so a SIGKILLed broker leaves it running.
   `delegate.sh sweep` takes each `queued`/`running` job's lock and reads its state under it; a
   free lock means its runner died, so it marks the job `interrupted` and kills the recorded group
   only if that pid still has the start time (`ps -o lstart=`) recorded at launch. A reused pid,
-  or a state without `proc_start`, is never signalled.
-  Phase 2 runs `sweep` from `jobs-tick.sh` and adds `resume`.
+  or a state without `proc_start`, is never signalled. A runner killed mid-turn never recorded the
+  thread that turn started, so sweep reads it from that attempt's `events.jsonl`; `resume` then
+  continues the thread. `jobs-tick.sh` runs `sweep` every `EA_DELEGATE_SWEEP_EVERY` (15m) once
+  `delegate/jobs/` exists, and `wait` reaps the same way.
 - **Failure classes** from `turn.json.error_class`, checked only when no `turn.completed` arrived
   (the exit code is ignored): `transient` retries the turn with backoff 5/20/60s; `limit` →
   `deferred`, no retry; `auth` and `config` fail fast (exit 3) naming the fix; `other` fails,
@@ -276,16 +322,22 @@ Every field is a claim. Bash uses `status` only to choose between verify and `bl
   config (`/etc/codex`) is the administrator's and out of scope. The probe also digests
   `.codex/config.toml` and `.codex/rules/` in the cwd and every ancestor, before and after; the
   launcher recomputes it before each spawn (after the slot wait), and any change fails the job
-  (exit 3). `setup` probes both profiles in the broker's own directory. `codex login status`
-  must report ChatGPT on every run. Any miss refuses with the reason; there is no fallback engine.
-- **Concurrency**: `max_concurrent` flock slots per engine; a job waits `queued` up to
-  `slot_wait`. One `ask` per session at a time.
-- **Retention**: `sweep` deletes jobs not `queued`/`running` and sessions idle past
-  `retention_days`, then `codex delete`s their threads unless a live session still uses one.
+  (exit 3). `setup` probes both read-only profiles in the broker's own directory. `ea-task` is
+  probed in the project checkout before the job and in the worktree before every turn (a task
+  outlives any one probe), and must show workspace-write, network restricted and the worktree as
+  the only writable root. `codex login status` must report ChatGPT on every run. Any miss refuses with the reason; there is no fallback engine.
+- **Concurrency**: `max_concurrent` flock slots per engine, held only while codex runs (a task
+  releases its slot during verification); a job waits `queued` up to `slot_wait`. One `ask` per
+  session at a time.
+- **Retention**: `sweep` deletes jobs not `queued`, `running` or `verifying`, and sessions idle past
+  `retention_days`, then `codex delete --force`s their threads (without `--force` it refuses when
+  there is no terminal to confirm on) unless a live session still uses one.
   Sessions are decided first, each under its lock: a locked (in-use) or fresh session's thread is
   never deleted, even when an expired job names it. Session lock files are kept, since unlinking
-  one races its waiters.
-  Phase 2: never a job whose kept worktree holds unpublished commits.
+  one races its waiters. A task job is removed only when `delegate-task.sh cleanup` can remove its
+  worktree and branch: no uncommitted work other than build artifacts, and no commit on no
+  remote ref. Otherwise sweep keeps it and reports "kept N task(s) holding work"; `publish` or
+  `discard` releases it.
 
 ### Efficiency
 
@@ -304,7 +356,8 @@ Every field is a claim. Bash uses `status` only to choose between verify and `bl
   started a thread but reported no non-zero usage (`codex exec review` always reports zeros, as do
   turns that die before `turn.completed`) adds `unreported_tokens` (250000) to the ledger's
   `estimated` column. A turn that never started a thread (login, config) is charged nothing.
-  Phase 2: `task.max_tokens` between turns; mid-turn the wall-clock cap is the bound.
+  `task.max_tokens` caps a task's input + output + estimated tokens across its turns, checked
+  between turns (`over_budget`, exit 6); mid-turn the wall-clock cap is the bound.
 
 ## Trust
 
@@ -316,6 +369,15 @@ Every field is a claim. Bash uses `status` only to choose between verify and `bl
 - **The read-only sandbox limits writes and network, not reads.** Codex can read any file the
   user can, and what it reads goes to the model provider. Don't point `ask`/`review` at a cwd
   whose secrets matter more than the answer, and keep secrets out of world-readable paths.
+- **Verification runs agent-written code** (tests, build scripts) under the user's account,
+  inside `codex sandbox` by default: no network, writes only in the worktree and `/tmp`, reads
+  unrestricted. With `verify_sandbox: false` it runs with `env -i` and a timeout only, like
+  `contract_checks`; set that only for projects whose checks need Docker or the network.
+- **Nothing a task writes steers bash's git**: every call names the registered gitdir
+  (`--git-dir=<admin> --work-tree=<wt>`, never the worktree's own `.git`), with
+  `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `--literal-pathspecs` and `--no-verify`.
+- Review a task's branch before `publish`: codex can read anything the user can, so it could
+  write such content into the change.
 - Not added to `lib-poll-allowlist.sh`; watch collection and drafting are unchanged.
 
 ## Config
@@ -340,8 +402,18 @@ agent:
         unreported_tokens: 250000      # charged per model turn that reports no usage
 ```
 
-Phase 2 adds `timeouts.task`, `task: { max_attempts, max_tokens }` and reuses
-`projects.<slug>.exec.{worktree_setup, validate}`.
+Tasks add:
+
+```yaml
+agent:
+  branch_prefix: engineer-agent        # tasks commit on <branch_prefix>/<job-id>
+  delegate:
+    timeouts: { task: 5400, task_stall: 900, verify: 1800 }   # per turn; per turn; per check
+    task: { max_attempts: 3, max_tokens: 0, verify_sandbox: true }
+projects:
+  <slug>:
+    exec: { worktree_setup: "…", validate: "…" }   # setup before the first turn; first check
+```
 
 ## CLI
 
@@ -350,6 +422,9 @@ Implemented:
 ```
 delegate.sh ask [--project P | --cwd DIR] [--session NAME] <question… | ->
 delegate.sh review [--project P | --cwd DIR] [--base B | --commit SHA | --uncommitted] [instructions… | -]
+delegate.sh task --project P --spec FILE|- [--base B] [--accept CMD]… [--detach]
+delegate.sh reply [--detach] <id> <answer… | ->    delegate.sh resume [--detach] <id>
+delegate.sh wait [--timeout S] <id>    delegate.sh cancel|publish|discard <id>
 delegate.sh status|result [--full]|log [--raw] <id>
 delegate.sh list [--active]    delegate.sh sweep    delegate.sh setup
 ```
@@ -357,9 +432,8 @@ delegate.sh list [--active]    delegate.sh sweep    delegate.sh setup
 `review` with no target uses the checkout's remote-tracking `origin/HEAD` ref as given
 (`origin/main`, never the local `main`). codex rejects a target flag together with custom
 instructions, so a review with instructions passes no target flag and names the target in the
-stdin prompt (`review_prompt`). Resumed asks keep `--skip-git-repo-check`. Phase 2 adds
-`task --project P --spec FILE [--base B] [--accept CMD]… [--detach]` and
-`wait|reply|cancel|resume|publish <id>`.
+stdin prompt (`review_prompt`). Resumed asks keep `--skip-git-repo-check`. `--accept` commands come from the
+caller, never from the spec; each is one line, at most 20. A spec is at most 256 KiB.
 
 Exit codes: 0 succeeded, 2 usage, 3 config/preflight/login, 4 blocked (questions on stdout),
 5 failed (agent failure, malformed result, crash), 6 timeout/usage limit/token cap/no slot,
@@ -372,19 +446,25 @@ Exit codes: 0 succeeded, 2 usage, 3 config/preflight/login, 4 blocked (questions
    through success, blocked, malformed and schema-violating results, crash, usage limit, auth,
    transient retries, stall, wall clock, cancel, slots, the token cap, session resume and
    replacement, review targets, preflight refusals, the argv guard and sweep.
-2. `task`: worktree, verify/commit loop, `reply` / `resume` / `cancel`, `sweep` in the tick, ntfy.
+2. Done: `task` (worktree, sandboxed verify/commit loop, fix turns), `reply` / `resume` /
+   `wait` / `cancel` / `publish` / `discard`, detached runners, `sweep` in the tick, ntfy pushes.
+   `tests/delegate.test.sh` adds tasks through fix turns, exhausted attempts, stray files,
+   blocked and reply, detach and wait, cancel, a killed runner and resume, the token cap, the
+   verification sandbox, a rewritten `.git` and planted hooks, policy refusals, publish,
+   discard and retention.
 3. `/engineer-agent delegate` command and `delegate` skill (spec template: goal, context files,
    constraints, acceptance commands, out of scope).
 4. Optional: `claude-gateway` engine and a bake-off; `projects.<slug>.exec.engine` for queue
    tickets behind `execute-item`, the controller still owning completion; app-server adapter if
    steering is needed.
 
-## Open questions (verify before phase 2)
+## Open questions
 
 - Exact `--json` shapes for plan usage-limit, auth and sandbox-denial errors (capture from real
   runs), and whether a usage-limit error carries a reset time for `retry_after`. Phase 1
   classifies by message text; a logged-out home prints `Error: Not logged in` on stderr.
 - Headless auth under launchd on macOS: `auth.json` is file-based (`secret_auth_storage` off);
   confirm token refresh without a GUI session.
-- macOS Seatbelt: confirm the Linux probe's gitdir, tmp and network behavior.
+- macOS Seatbelt: confirm the Linux probe's gitdir, tmp and network behavior, for `exec` and for
+  `codex sandbox :workspace` (verification).
 - `opencode` with ChatGPT plan auth, if it ever becomes the second engine.

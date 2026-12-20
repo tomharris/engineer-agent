@@ -950,6 +950,26 @@ EA_NOW="$T0" tick
   && bad "hygiene left an idle leaked worktree" || ok "hygiene removes an idle leaked worktree"
 reset_state
 
+echo "== 13. the tick sweeps delegated codex jobs, at most every EA_DELEGATE_SWEEP_EVERY"
+reset_state; base_config
+DLAST="$STATE/_delegate-sweep.last-run"
+EA_NOW="$T0" tick
+[ -e "$DLAST" ] && bad "sweep ran with no delegate jobs" || ok "no delegate jobs: no sweep"
+DJ="$EA_AGENT_DIR/delegate/jobs/dg-20260801T090000Z-0123abcd"
+mkdir -p "$DJ"
+printf '{"state": "running", "attempt": 0, "updated_epoch": %s}\n' "$(date +%s)" > "$DJ/state.json"
+printf '{"mode": "ask"}\n' > "$DJ/request.json"
+EA_NOW="$T0" tick
+eq "a job whose runner died is marked interrupted" interrupted \
+  "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$DJ/state.json")"
+eq "sweep stamped with the tick's clock" "$T0" "$(cat "$DLAST" 2>/dev/null)"
+printf '{"state": "running", "attempt": 0, "updated_epoch": %s}\n' "$(date +%s)" > "$DJ/state.json"
+EA_NOW="$((T0 + 600))" tick
+eq "not due before 15m: no sweep" running \
+  "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$DJ/state.json")"
+rm -rf "$EA_AGENT_DIR/delegate"
+reset_state
+
 echo "== config lookups under pipefail (a match early in a config larger than a pipe buffer)"
 { printf 'agent.autonomy.auto_execute[]=implement\nprojects.p.trusted_authors[]=lead\nprojects.p.x=1\n'; seq -f 'filler.%g=x' 20000; } > "$TMP/bigcfg"
 out="$(bash -c 'set -uo pipefail; source "$1/scripts/lib-jobs.sh"; source "$1/scripts/lib-assign-rules.sh"; EA_JOBS_CFG="$(cat "$2")"

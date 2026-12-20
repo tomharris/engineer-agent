@@ -33,6 +33,8 @@ REQUIRED_FLAGS = (
                                     "--strict-config", "--skip-git-repo-check")),
     (("exec", "review", "--help"), ("--json", "--output-last-message", "--ephemeral", "--base",
                                     "--uncommitted", "--commit", "--strict-config")),
+    (("sandbox", "--help"), ("--permission-profile", "--cd")),
+    (("delete", "--help"), ("--force",)),
 )
 
 HEADER = "# Rendered by engineer-agent (scripts/delegate_codex.py) from engineer.yaml. Edits are overwritten.\n"
@@ -144,6 +146,9 @@ PERMS_TAG = "<permissions instructions>"
 PERMS_RE = re.compile(r"<permissions instructions>(.*)</permissions instructions>", re.S)
 SANDBOX_RE = re.compile(r"`sandbox_mode` is `([a-z-]+)`")
 APPROVAL_RE = re.compile(r"Approval policy is currently ([a-z-]+)\.")
+ROOT_RE = re.compile(r"The writable root is `([^`]+)`\.")
+ROOTS_RE = re.compile(r"writable roots? (?:is|are)", re.I)
+NETWORK_RESTRICTED = "Network access is restricted."
 
 
 def _strings(o):
@@ -158,7 +163,8 @@ def _strings(o):
 
 
 def prompt_policy(text):
-    """(sandbox_mode, approval) from `debug prompt-input` JSON, or None. Read only from codex's
+    """{sandbox, approval, network_restricted, roots} from `debug prompt-input` JSON, or None.
+    roots is None when the block names writable roots in a form other than one root. Read only from codex's
     own permissions block: a whole developer-message part, and the only block and policy sentences
     anywhere in the prompt, so other text can neither quote nor add one. Prompt text alone can be
     shaped by a trusted project layer (include_permissions_instructions = false plus
@@ -179,9 +185,25 @@ def prompt_policy(text):
         for part in item.get("content") or []:
             m = PERMS_RE.fullmatch(part.get("text", "").strip()) if isinstance(part, dict) else None
             if m:
-                sb, ap = SANDBOX_RE.findall(m.group(1)), APPROVAL_RE.findall(m.group(1))
-                return (sb[0], ap[0]) if len(sb) == 1 and len(ap) == 1 else None
+                block = m.group(1)
+                sb, ap = SANDBOX_RE.findall(block), APPROVAL_RE.findall(block)
+                if len(sb) != 1 or len(ap) != 1:
+                    return None
+                roots = ROOT_RE.findall(block)
+                mentions = len(ROOTS_RE.findall(block))
+                return {"sandbox": sb[0], "approval": ap[0],
+                        "network_restricted": NETWORK_RESTRICTED in block,
+                        "roots": roots if len(roots) == mentions else None}
     return None
+
+
+def policy_ok(mode, policy, cwd):
+    """ask/review: read-only. task: workspace-write limited to cwd itself, network off."""
+    if not policy or policy["approval"] != "never" or policy["sandbox"] != PROFILE_SANDBOX[mode]:
+        return False
+    if mode != "task":
+        return True
+    return policy["network_restricted"] and policy["roots"] == [os.path.realpath(cwd)]
 
 
 def project_layers(cwd):
@@ -207,9 +229,24 @@ def project_layers(cwd):
     return h.hexdigest()
 
 
+def probe(bin_path, home, env, mode, cwd):
+    """Raise unless codex tells the model, for mode's profile in cwd, the policy policy_ok wants.
+    Returns the project_layers digest the verdict holds for."""
+    profile = profile_name(mode)
+    before = project_layers(cwd)
+    rc, text = _run([bin_path, "-p", profile, "debug", "prompt-input", "preflight"], env,
+                    cwd=cwd, timeout=60)
+    if rc != 0 or not policy_ok(mode, prompt_policy(text), cwd) or project_layers(cwd) != before:
+        want = ("a workspace-write sandbox limited to the worktree, network off," if mode == "task"
+                else "a read-only sandbox")
+        raise EngineError("CODEX_HOME %s profile %s does not yield %s with approval policy never "
+                          "in %s; refusing" % (home, profile, want, cwd))
+    return before
+
+
 def preflight(bin_path, home, env, cache_path, digest, probes):
-    """Raise EngineError unless codex has every flag we use, each (profile, cwd) in probes tells
-    the model it is read-only with approval never, and the home is logged in with a ChatGPT plan.
+    """Raise EngineError unless codex has every flag we use, each (mode, cwd) in probes passes
+    probe(), and the home is logged in with a ChatGPT plan.
     Only the flag check is cached (per binary, version, rendering): the prompt probe runs in the
     launch cwd every time, since a trusted project's .codex/config.toml can widen the sandbox.
     Returns (version, {cwd: project_layers digest}) for the launcher to recheck."""
@@ -244,15 +281,8 @@ def preflight(bin_path, home, env, cache_path, digest, probes):
                 pass
             raise
     layers = {}
-    for profile, cwd in probes:
-        before = project_layers(cwd)
-        rc, text = _run([bin_path, "-p", profile, "debug", "prompt-input", "preflight"], env,
-                        cwd=cwd, timeout=60)
-        if rc != 0 or prompt_policy(text) != ("read-only", "never") \
-                or project_layers(cwd) != before:
-            raise EngineError("CODEX_HOME %s profile %s does not yield a read-only sandbox with "
-                              "approval policy never in %s; refusing" % (home, profile, cwd))
-        layers[cwd] = before
+    for mode, cwd in probes:
+        layers[cwd] = probe(bin_path, home, env, mode, cwd)
     rc, text = _run([bin_path, "login", "status"], env)
     if rc != 0 or "chatgpt" not in text.lower():
         raise EngineError("codex home %s is not logged in with a ChatGPT plan (%s). Run: "
@@ -293,6 +323,14 @@ def ask_argv(bin_path, out_file, schema, thread_id=None, fresh_opts=()):
     return check_argv(head + ["--skip-git-repo-check", "--no-subagents"] + list(fresh_opts) + tail)
 
 
+def task_argv(bin_path, out_file, schema, thread_id=None):
+    head = [bin_path, "-p", profile_name("task"), "exec"]
+    tail = ["--json", "--strict-config", "--output-schema", str(schema), "-o", str(out_file), "-"]
+    if thread_id:
+        return check_argv(head + ["resume", thread_id] + tail)
+    return check_argv(head + ["--no-subagents"] + tail)
+
+
 REVIEW_TARGETS = {
     "base": "the changes on the current branch against the base branch `%s` (from their merge "
             "base to HEAD)",
@@ -325,7 +363,8 @@ def review_argv(bin_path, out_file, target, has_prompt):
 
 
 def forget_argv(bin_path, thread_id):
-    return check_argv([bin_path, "delete", thread_id])
+    # Without --force, delete refuses when it has no terminal to confirm on.
+    return check_argv([bin_path, "delete", "--force", thread_id])
 
 
 def parse_turn(events_path, stderr_path, last_path):

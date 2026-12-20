@@ -1348,9 +1348,10 @@ check rollup on the same head are required before promotion.
 
 ## Delegating to codex
 
-`scripts/delegate.sh` sends one-off requests to the OpenAI `codex` CLI and supervises the run.
-It is outside the queue: both modes are read-only and nothing is posted. Spec-driven tasks,
-`reply` and a slash command come in later phases (see
+`scripts/delegate.sh` sends work to the OpenAI `codex` CLI and supervises the run: read-only
+one-off requests (`ask`, `review`) and spec-driven tasks (`task`) that end as a verified local
+commit. It is outside the queue and posts nothing; only `publish`, which you run, pushes a task's
+branch, through `confined-push.sh`. A slash command comes in a later phase (see
 [external-agents.md](docs/architecture/external-agents.md)).
 
 ```bash
@@ -1359,10 +1360,25 @@ CODEX_HOME=~/.local/share/engineer-agent/delegate/codex-home codex login --devic
 scripts/delegate.sh ask --project my-api "Where are retries configured?"
 scripts/delegate.sh ask --session api "And their limits?"  # resumes the same codex thread
 scripts/delegate.sh review --project my-api                # against origin/HEAD; or --base/--commit/--uncommitted
+scripts/delegate.sh task --project my-api --spec spec.md --accept 'make test' --detach
+scripts/delegate.sh wait --timeout 540 <job-id>            # 0 done, 4 blocked (questions on stdout)
+scripts/delegate.sh reply <job-id> "Use the v2 endpoint."  # resumes the blocked task's thread
+scripts/delegate.sh resume|cancel|publish|discard <job-id>
 scripts/delegate.sh status|result|log <job-id>
 scripts/delegate.sh list [--active]
-scripts/delegate.sh sweep                                  # interrupted runners, retention
+scripts/delegate.sh sweep                                  # interrupted runners, retention (also run by the jobs tick)
 ```
+
+A task runs in a fresh worktree on `<agent.branch_prefix>/<job-id>` from `origin/<base>`
+(`--base`, default the remote's default branch), after `exec.worktree_setup`. Codex edits files in
+a workspace-write sandbox limited to that worktree, with no network; bash owns git. When codex
+reports the work done, bash stages the changed files (never untracked build artifacts such as
+`__pycache__/`), runs `exec.validate` and each `--accept` command inside `codex sandbox` (no
+network, writes only in the worktree and `/tmp`; `agent.delegate.task.verify_sandbox: false` for
+checks that need Docker or the network), and commits only if every check exits 0. A failure is
+sent back to the same codex thread, up to `task.max_attempts` times. `--detach` returns at once;
+a detached task pushes once (no model text) when it finishes, blocks, or its runner dies.
+Review the branch before `publish`: codex could read anything your user can.
 
 Enable it with `agent.delegate.engines.codex.enabled: true` and a pinned `model` (see
 `config/engineer.example.yaml`). Codex runs with its own `CODEX_HOME`, logged in with your
@@ -1375,7 +1391,7 @@ shared with your own codex use, so a limit hit ends the job `deferred` without r
 report zeros) are charged `unreported_tokens` each.
 
 Exit codes: 0 ok, 2 usage, 3 config/preflight/login, 4 blocked (codex's questions on stdout),
-5 failed, 6 timeout, usage limit or token cap, 7 cancelled. Requires Python 3.9+.
+5 failed, 6 timeout, usage limit or token cap, 7 cancelled. Requires Python 3.9+ and git 2.25+.
 
 ## Push Notifications & Remote Approval
 
@@ -1572,7 +1588,9 @@ scripts/
   workflow_spend.py            Reserve model budgets and reconcile reported costs
   lib-workflow-reconcile.sh    Inspect interrupted attempts before dispatch
   evidence.py                  Archive acceptance evidence for the checked head
-  delegate.sh                  Delegate one-off requests to codex (wrapper for delegate.py)
+  delegate.sh                  Delegate requests and tasks to codex (wrapper for delegate.py)
+  delegate-task.sh             Task worktree, verification, commit and cleanup (bash; never model-run)
+  lib-stray.sh                 Stray-file and build-artifact patterns (confined-push, delegate-task)
   delegate.py                  Delegation broker: jobs, slots, watchdog, sessions, ledger, sweep
   delegate_codex.py            Codex engine: CODEX_HOME rendering, preflight, argv, event parsing
   lib-confined-run.sh          Confined headless ticket implementation (listener + implement-next)
@@ -1602,7 +1620,7 @@ config/
 ~/.local/share/engineer-agent/
   acceptance/                  Optional per-project evidence policies
   engineer.yaml                User config (all projects in one file)
-  delegate/                    codex delegation: codex-home/, jobs/<id>/, sessions/, slots/, ledger.tsv
+  delegate/                    codex delegation: codex-home/, jobs/<id>/, worktrees/<id>/, sessions/, slots/, ledger.tsv
   queue/
     incoming/                  Newly detected items (all projects)
     drafts/                    Items with drafted responses

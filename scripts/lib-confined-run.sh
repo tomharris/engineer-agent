@@ -211,8 +211,9 @@ project_build_rules() {
 # default and is fetched into origin/<base> by an explicit refspec. A branch the remote does not
 # have fails the run: falling back to the default branch would open the PR against the wrong base.
 # A fetch that fails for any other reason is the same transient case as above.
+# <dest> (optional) replaces the default ${AGENT_DIR}/worktrees/<item>-<epoch> path.
 create_run_worktree() {
-  local project_path="$1" item="$2" configured="${3:-}" fetched=1
+  local project_path="$1" item="$2" configured="${3:-}" dest="${4:-}" fetched=1
   WT_STALE=0
   if [ -n "$configured" ]; then
     WT_BASE="$configured"
@@ -222,7 +223,7 @@ create_run_worktree() {
     [ -n "$WT_BASE" ] || WT_BASE="$(git -C "$project_path" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's@^origin/@@')"
     WT_BASE="${WT_BASE:-main}"
   fi
-  WT_PATH="${AGENT_DIR}/worktrees/${item%.md}-$(date +%s)"
+  WT_PATH="${dest:-${AGENT_DIR}/worktrees/${item%.md}-$(date +%s)}"
   mkdir -p "$(dirname "$WT_PATH")"
   if [ -n "$configured" ]; then
     # `+`: a configured base (stage, develop) is often reset or force-pushed upstream, and an

@@ -222,4 +222,22 @@ if [ -z "$ONLY" ]; then
     fi
   fi
 fi
+
+# Delegated codex jobs (delegate.sh sweep): mark jobs whose runner died interrupted, one push each,
+# and apply retention. Throttled like hygiene; only once delegation has run at all.
+DELEGATE_LAST="${JOBS_STATE_DIR}/_delegate-sweep.last-run"
+if [ -z "$ONLY" ] && [ -d "${EA_AGENT_DIR}/delegate/jobs" ]; then
+  dlast="$(cat "$DELEGATE_LAST" 2>/dev/null || true)"
+  devery="$(jobs_duration_seconds "${EA_DELEGATE_SWEEP_EVERY:-15m}")"
+  case "$dlast" in ''|*[!0-9]*) dlast=0 ;; esac
+  if [ "$NOW" -ge $((dlast + ${devery:-900})) ]; then
+    echo "$NOW" > "$DELEGATE_LAST"
+    if [ "$FOREGROUND" = "1" ]; then
+      with_timeout 600 bash "${PLUGIN_ROOT}/scripts/delegate.sh" sweep </dev/null >>"$LOG_FILE" 2>&1
+    else
+      ( with_timeout 600 bash "${PLUGIN_ROOT}/scripts/delegate.sh" sweep ) </dev/null >>"$LOG_FILE" 2>&1 &
+      disown
+    fi
+  fi
+fi
 exit 0
