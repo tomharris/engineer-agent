@@ -12,6 +12,8 @@ set -uo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 die() { echo "confined-push: $*" >&2; exit 2; }
+# shellcheck source=lib-stray.sh
+. "${PLUGIN_ROOT}/scripts/lib-stray.sh"
 
 nv=() br=""
 while [ $# -gt 0 ]; do
@@ -47,13 +49,7 @@ if [ -n "$base" ] && git rev-parse --verify --quiet "refs/remotes/origin/${base}
   stray=""
   if [ -n "$added" ]; then
     while IFS= read -r f; do
-      case "$f" in
-        */*) ;;
-        .*.sh|.*.bash|.*.zsh|.*.py|.*.rb|.*.pl) stray="${stray}  ${f} (root dotfile script)"$'\n'; continue ;;
-      esac
-      case "${f##*/}" in
-        *.orig|*.rej|*.bak|*.swp|*~|.DS_Store) stray="${stray}  ${f} (merge/editor leftover)"$'\n' ;;
-      esac
+      why="$(stray_kind "$f")" && stray="${stray}  ${f} (${why})"$'\n'
     done <<< "$added"
     while IFS= read -r f; do
       [ -n "$f" ] && stray="${stray}  ${f} (matches an ignore rule)"$'\n'

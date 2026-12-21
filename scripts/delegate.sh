@@ -1,9 +1,13 @@
 #!/bin/bash
-# delegate.sh — send one-off requests to an external coding agent (codex) under a supervised,
-# read-only sandbox. See docs/architecture/external-agents.md.
+# delegate.sh — send work to an external coding agent (codex) under a supervised sandbox:
+# read-only one-off requests, and spec-driven tasks verified and committed by bash.
+# See docs/architecture/external-agents.md.
 #
 #   delegate.sh ask "<question>" [--project P | --cwd DIR] [--session NAME]
 #   delegate.sh review [--project P | --cwd DIR] [--base B | --commit SHA | --uncommitted] [instructions]
+#   delegate.sh task --project P --spec FILE|- [--base B] [--accept CMD]... [--detach]
+#   delegate.sh reply [--detach] <id> <answer|->    delegate.sh resume [--detach] <id>
+#   delegate.sh wait [--timeout S] <id>    delegate.sh cancel|publish|discard <id>
 #   delegate.sh status|result|log <id>    delegate.sh list [--active]    delegate.sh sweep|setup
 #
 # Exit: 0 ok, 2 usage, 3 config/preflight/auth, 4 blocked (questions on stdout), 5 failed,

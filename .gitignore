@@ -1,3 +1,5 @@
 .worktrees/
 .claude/*.local.json
 .superpowers/
+__pycache__/
+*.pyc

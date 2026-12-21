@@ -277,7 +277,13 @@ agent:
     slot_wait: 900                     # seconds to wait for a free codex slot
     retention_days: 14                 # sweep deletes finished jobs and idle sessions after this
     timeouts: { ask: 600, review: 1200, stall: 300 }   # stall: seconds with no codex output
+    # task: wall clock per turn; task_stall: no-output limit for task turns (long silent test runs);
+    # verify: per check command. Defaults: { task: 5400, task_stall: 900, verify: 1800 }
     session: { max_turns: 20, max_age_hours: 24 }      # warm `ask --session` threads rotate after either
+    task:
+      max_attempts: 3                  # verified "done" claims before the task fails
+      max_tokens: 0                    # input + output tokens per task, checked between turns; 0 = no cap
+      verify_sandbox: true             # run checks in `codex sandbox`; false for checks needing Docker/network
     engines:
       codex:
         enabled: false
