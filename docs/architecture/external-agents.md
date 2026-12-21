@@ -380,13 +380,19 @@ push names the job only; no model text leaves.
   `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `--literal-pathspecs` and `--no-verify`.
 - **Nor a human's git in a kept worktree**: after every run of turns, before verify and when a
   dead runner is reaped, `delegate.py` seals the worktree. It rewrites `<wt>/.git` to
-  `gitdir: <admin>` and deletes every other repository in the tree: a nested `.git` (file, dir or
-  symlink, submodules included) and any directory git would take for a bare repository (`HEAD`,
-  `objects/`, `refs/`). A repository config could otherwise run code (`core.fsmonitor`) for
-  whoever runs git there. It works relative to directory fds without following symlinks, so a
-  lingering agent process cannot redirect a delete, and overrides read-only modes the agent set.
-  A tracked repository-shaped fixture is kept while unchanged. A changed one, or any failure,
-  fails closed: verification does not run and `status` warns not to use the worktree.
+  `gitdir: <admin>` and deletes what could make git read agent-written config (`core.fsmonitor`
+  runs code):
+  - every other `.git` (file, dir or symlink, submodules included);
+  - every directory holding a `HEAD` entry of any type. git's repository test needs one, and
+    `objects/`, `refs/` and `commondir` may be symlinks;
+  - untracked symlinks that lead out of the worktree.
+
+  The walk opens each directory component by component relative to directory fds, never
+  following a symlink, so a lingering agent process cannot redirect a delete. It also overrides
+  read-only modes the agent set. A tracked `HEAD`-holding fixture is kept only if git reports no
+  change and its full listing has no untracked or ignored extras. Any other outcome fails
+  closed: a changed fixture, an unreadable directory or any error. Verification does not run,
+  and `status` warns not to use the worktree.
   `git config --global safe.bareRepository explicit` also stops git discovering bare repositories.
 - Review a task's branch before `publish`: codex can read anything the user can, so it could
   write such content into the change.

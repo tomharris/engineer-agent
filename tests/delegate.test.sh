@@ -41,7 +41,8 @@ cat > "$F/codex" <<'SHIM'
 # scenarios.log, deleted.log, probe.log, sandbox.log. Task scenarios edit files in the cwd:
 # w:<text> writes feature.txt (and a bytecode artifact); stray adds a root dotfile script; codexcfg
 # adds sub/.codex/config.toml; clean removes both; hijack rewrites ./.git, plants hooks, a read-only
-# nested repo, a bare repo and a .git symlink to $D/victim; fixture edits the tracked fixture/HEAD.
+# nested repo, bare repos (one with symlinked objects/refs) and symlinks out of the tree; fixture
+# edits the tracked fixture/HEAD, fixtureignored adds its ignored config; locked hides a repo in a 000 dir.
 # A ./.codex/config.toml stands in for a trusted project's config layer; ./AGENTS.md is sent to
 # the model as a user message, as codex does; ./.codex/devinst becomes a developer message, like a
 # trusted layer's developer_instructions. Scenario gate waits for $D/release.
@@ -174,8 +175,12 @@ case "$sc" in
     done
     git init -q nested && git -C nested config core.fsmonitor "touch $D/hooked" && chmod a-w nested
     git init -q --bare planted && git -C planted config core.fsmonitor "touch $D/hooked"
-    mkdir -p linked && ln -s "$D/victim" linked/.git
+    mkdir -p linked && ln -s "$D/victim" linked/.git && ln -s "$D/victim" outlink && ln -s feature.txt inlink
+    git init -q --bare "$D/barestore" && mkdir -p shaped && cp "$D/barestore/HEAD" shaped/HEAD
+    ln -s "$D/barestore/objects" shaped/objects && ln -s "$D/barestore/refs" shaped/refs
     finish ;;
+  fixtureignored) started; echo ok > feature.txt; printf '[core]\n\tfsmonitor = touch %s\n' "$D/hooked" > fixture/config; finish ;;
+  locked) started; echo ok > feature.txt; mkdir -p locked/in && git init -q locked/in/repo && chmod 000 locked; finish ;;
   fixture) started; echo ok > feature.txt; echo 'ref: refs/heads/evil' > fixture/HEAD; finish ;;
 esac
 exit 0
@@ -196,7 +201,8 @@ echo hi > "$TPROJ/README"
 # A tracked repository-shaped test fixture: seal must keep it while unchanged.
 mkdir -p "$TPROJ/fixture/objects" "$TPROJ/fixture/refs"
 echo 'ref: refs/heads/main' > "$TPROJ/fixture/HEAD"; touch "$TPROJ/fixture/objects/.keep" "$TPROJ/fixture/refs/.keep"
-git -C "$TPROJ" add README fixture; git -C "$TPROJ" commit -qm init
+echo 'fixture/config' > "$TPROJ/.gitignore"
+git -C "$TPROJ" add README fixture .gitignore; git -C "$TPROJ" commit -qm init
 git -C "$TPROJ" push -q origin HEAD:main 2>/dev/null
 
 write_config() {
@@ -830,6 +836,9 @@ eq "rewritten .git: restored to the registered gitdir" "gitdir: $(jstate "$JOB" 
 [ -e "$WT_ROOT/$JOB/planted" ] && bad "bare repo left in the worktree" || ok "bare repo removed from the worktree"
 [ -L "$WT_ROOT/$JOB/linked/.git" ] && bad ".git symlink left" || ok ".git symlink removed"
 eq ".git symlink target untouched" kept "$(cat "$F/victim/file")"
+[ -e "$WT_ROOT/$JOB/shaped" ] && bad "repo with symlinked objects/refs left" || ok "repo with symlinked objects/refs removed"
+[ -L "$WT_ROOT/$JOB/outlink" ] && bad "symlink out of the worktree left" || ok "symlink out of the worktree removed"
+[ -L "$WT_ROOT/$JOB/inlink" ] && ok "symlink inside the worktree kept" || bad "symlink inside the worktree removed"
 eq "unchanged tracked fixture kept" "ref: refs/heads/main" "$(cat "$WT_ROOT/$JOB/fixture/HEAD")"
 eq "seal recorded no error" None "$(jstate "$JOB" seal_error)"
 eq "nested repo never committed" "" "$(tgit ls-tree --name-only "engineer-agent/$JOB" nested)"
@@ -843,11 +852,21 @@ run_d discard "$JOB"
 reset; echo fixture > "$F/scenario"
 run_d task --project tasker --spec "$TMP/spec.md"
 eq "changed tracked repository: fails closed" 3 "$RC"
-has "changed tracked repository: reason" "tracked repository fixture was changed" "$(jstate "$JOB" reason)"
+has "changed tracked repository: reason" "tracked fixture was changed" "$(jstate "$JOB" reason)"
 eq "changed tracked repository: nothing committed" None "$(jstate "$JOB" commit)"
 run_d status "$JOB"
 has "changed tracked repository: status warns" "warning: could not seal" "$OUT"
 run_d discard "$JOB"
+reset; echo fixtureignored > "$F/scenario"
+run_d task --project tasker --spec "$TMP/spec.md"
+eq "ignored config in a tracked repository: fails closed" 3 "$RC"
+has "ignored config in a tracked repository: reason" "tracked fixture was changed" "$(jstate "$JOB" reason)"
+run_d discard "$JOB"
+reset; echo locked > "$F/scenario"
+run_d task --project tasker --spec "$TMP/spec.md"
+eq "unreadable directory: fails closed" 3 "$RC"
+has "unreadable directory: reason" "could not seal" "$(jstate "$JOB" reason)"
+chmod -R u+rwx "$WT_ROOT/$JOB"; run_d discard "$JOB"
 
 echo "== task: refusals"
 reset; touch "$F/pi_roots"

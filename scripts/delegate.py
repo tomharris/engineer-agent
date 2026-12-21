@@ -907,32 +907,94 @@ def _rm_at(pfd, name):
     os.rmdir(name, dir_fd=pfd)
 
 
-def _is_gitdir(pfd, name):
-    """git's own test for a repository directory: HEAD plus objects/ and refs/."""
+def _open_rel(root, rel):
+    """Open directory rel under root one component at a time, never following a symlink."""
+    fd = os.dup(root)
+    for part in [] if rel == "." else rel.split("/"):
+        try:
+            nfd = os.open(part, _DIR_FLAGS, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = nfd
+    return fd
+
+
+def _lexists(dfd, name):
     try:
-        fd = os.open(name, _DIR_FLAGS, dir_fd=pfd)
-    except OSError:
+        os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
         return False
-    try:
-        def kind(n, want):
+
+
+def _listing(dfd, top):
+    """Every non-directory path under the open directory dfd, relative to the worktree."""
+    out = []
+    for entry in list(os.scandir(dfd)):
+        rel = top + "/" + entry.name
+        if stat.S_ISDIR(os.stat(entry.name, dir_fd=dfd, follow_symlinks=False).st_mode):
+            fd = os.open(entry.name, _DIR_FLAGS, dir_fd=dfd)
             try:
-                return want(os.stat(n, dir_fd=fd, follow_symlinks=False).st_mode)
-            except OSError:
-                return False
-        return kind("HEAD", stat.S_ISREG) and kind("objects", stat.S_ISDIR) \
-            and kind("refs", stat.S_ISDIR)
-    finally:
-        os.close(fd)
+                out += _listing(fd, rel)
+            finally:
+                os.close(fd)
+        else:
+            out.append(rel)
+    return out
+
+
+class _Git:
+    def __init__(self, wt, admin):
+        self.base = ["git", "--literal-pathspecs", "--git-dir=" + admin, "--work-tree=" + wt,
+                     "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+
+    def __call__(self, *args):
+        try:
+            return subprocess.run(self.base + list(args), capture_output=True, timeout=60,
+                                  stdin=subprocess.DEVNULL, check=True).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            raise OSError("git %s failed: %s" % (args[0], e))
+
+    def tracked(self, rel):
+        return set(p for p in self("ls-files", "-z", "--", rel).decode(errors="surrogateescape")
+                   .split("\0") if p)
+
+    def changed(self, rel):
+        """A tracked file under rel differs. Extra files, ignored ones included, are the
+        listing's job: status hides ignored files."""
+        return bool(self("status", "--porcelain=v1", "-z", "--untracked-files=no",
+                         "--ignore-submodules=all", "--", rel))
+
+
+def _keep_tracked(git, rel, listing):
+    """True for a path the base commit tracks and the agent left exactly as it was (a test
+    fixture). Raises when tracked but changed: deleting it would commit the deletion."""
+    tracked = git.tracked(rel)
+    if not tracked:
+        return False
+    if git.changed(rel) or (listing is not None and set(listing) - tracked):
+        raise OSError("tracked %s was changed" % rel)
+    return True
+
+
+def _escapes(wt_real, top, target):
+    if os.path.isabs(target):
+        t = os.path.normpath(target)
+        return not (t == wt_real or t.startswith(wt_real + "/"))
+    t = os.path.normpath(os.path.join(top, target))
+    return t == ".." or t.startswith("../")
 
 
 def seal_worktree(wt, admin):
-    """Point <wt>/.git at the registered gitdir and delete every other repository in the tree
-    (a nested .git, a bare-repository-shaped directory), so a human's git in a kept worktree
-    reads no agent-written config. Raises OSError (or RecursionError) when it cannot."""
+    """Point <wt>/.git at the registered gitdir and delete what could make a human's git in a
+    kept worktree read agent-written config: every other .git, every directory holding a HEAD
+    entry (git's repository test needs one; objects/, refs/ and commondir may be symlinks), and
+    untracked symlinks leading out of the worktree. Fails closed: any unreadable directory or
+    other error raises OSError (or RecursionError)."""
+    git, wt_real = _Git(wt, admin), os.path.realpath(wt)
     root = os.open(wt, _DIR_FLAGS)
+    removed = []
     try:
-        if not stat.S_IMODE(os.fstat(root).st_mode) & stat.S_IWUSR:
-            os.fchmod(root, stat.S_IMODE(os.fstat(root).st_mode) | 0o700)
         want = ("gitdir: %s\n" % admin).encode()
         try:
             st = os.stat(".git", dir_fd=root, follow_symlinks=False)
@@ -940,51 +1002,47 @@ def seal_worktree(wt, admin):
         except FileNotFoundError:
             same = False
         if not same:
-            try:
+            if _lexists(root, ".git"):
                 _rm_at(root, ".git")
-            except FileNotFoundError:
-                pass
             fd = os.open(".git", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644,
                          dir_fd=root)
             with os.fdopen(fd, "wb") as f:
                 f.write(want)
-        removed = []
-        for top, dirs, files, dfd in os.fwalk(".", dir_fd=root, follow_symlinks=False):
-            mine = top != "."
-            doomed = [n for n in dirs + files if n == ".git" and mine]
-            for n in dirs:
-                if n != ".git" and _is_gitdir(dfd, n):
-                    rel = os.path.normpath(os.path.join(top, n))
-                    if not _tracked_unchanged(wt, admin, rel):
-                        doomed.append(n)
-            if doomed:
-                os.fchmod(dfd, stat.S_IMODE(os.fstat(dfd).st_mode) | 0o700)
-            for n in doomed:
-                _rm_at(dfd, n)
-                removed.append(os.path.normpath(os.path.join(top, n)))
-            dirs[:] = [n for n in dirs if n not in doomed]
+        pending = ["."]
+        while pending:
+            top = pending.pop()
+            dfd = _open_rel(root, top)
+            try:
+                dmode = stat.S_IMODE(os.fstat(dfd).st_mode)
+                if dmode & 0o700 != 0o700:
+                    os.fchmod(dfd, dmode | 0o700)
+                for entry in list(os.scandir(dfd)):
+                    n = entry.name
+                    rel = n if top == "." else top + "/" + n
+                    if rel == ".git":
+                        continue
+                    mode = os.stat(n, dir_fd=dfd, follow_symlinks=False).st_mode
+                    doomed = n == ".git"
+                    if not doomed and stat.S_ISLNK(mode):
+                        doomed = _escapes(wt_real, top, os.readlink(n, dir_fd=dfd)) \
+                            and not _keep_tracked(git, rel, None)
+                    elif not doomed and stat.S_ISDIR(mode):
+                        fd = os.open(n, _DIR_FLAGS, dir_fd=dfd)
+                        try:
+                            if _lexists(fd, "HEAD"):
+                                doomed = not _keep_tracked(git, rel, _listing(fd, rel))
+                        finally:
+                            os.close(fd)
+                        if not doomed:
+                            pending.append(rel)
+                    if doomed:
+                        _rm_at(dfd, n)
+                        removed.append(rel)
+            finally:
+                os.close(dfd)
         return removed
     finally:
         os.close(root)
-
-
-def _tracked_unchanged(wt, admin, rel):
-    """A repository-shaped directory the base commit tracks (a test fixture) and the agent left
-    as it was. Raises when it is tracked but changed: deleting it would commit the deletion."""
-    def git(*args):
-        return subprocess.run(["git", "--literal-pathspecs", "--git-dir=" + admin, "--work-tree=" + wt,
-                               "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
-                              + list(args), capture_output=True, stdin=subprocess.DEVNULL,
-                              timeout=60, check=True).stdout
-    try:
-        if not git("ls-files", "-z", "--", rel):
-            return False
-        if git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all",
-               "--", rel):
-            raise OSError("tracked repository %s was changed" % rel)
-    except (subprocess.SubprocessError) as e:
-        raise OSError("git could not check %s: %s" % (rel, e))
-    return True
 
 
 def _read_at(dfd, name):
