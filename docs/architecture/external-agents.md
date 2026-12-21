@@ -385,7 +385,8 @@ push names the job only; no model text leaves.
   - every other `.git` (file, dir or symlink, submodules included);
   - every directory holding a `HEAD` entry of any type. git's repository test needs one, and
     `objects/`, `refs/` and `commondir` may be symlinks;
-  - untracked symlinks that lead out of the worktree.
+  - untracked symlinks that lead out of the worktree, by their text or once resolved (`esc/..`
+    with `esc` a link out).
 
   The walk opens each directory component by component relative to directory fds, never
   following a symlink, so a lingering agent process cannot redirect a delete. It also overrides

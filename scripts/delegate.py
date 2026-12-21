@@ -978,11 +978,12 @@ def _keep_tracked(git, rel, listing):
 
 
 def _escapes(wt_real, top, target):
-    if os.path.isabs(target):
-        t = os.path.normpath(target)
-        return not (t == wt_real or t.startswith(wt_real + "/"))
-    t = os.path.normpath(os.path.join(top, target))
-    return t == ".." or t.startswith("../")
+    """Out of the worktree by its text or, through other symlinks (esc/.. with esc a link out),
+    once resolved."""
+    def inside(t):
+        return t == wt_real or t.startswith(wt_real + "/")
+    lexical = os.path.normpath(os.path.join(wt_real, top, target))
+    return not inside(lexical) or not inside(os.path.realpath(os.path.join(wt_real, top, target)))
 
 
 def seal_worktree(wt, admin):

@@ -175,7 +175,7 @@ case "$sc" in
     done
     git init -q nested && git -C nested config core.fsmonitor "touch $D/hooked" && chmod a-w nested
     git init -q --bare planted && git -C planted config core.fsmonitor "touch $D/hooked"
-    mkdir -p linked && ln -s "$D/victim" linked/.git && ln -s "$D/victim" outlink && ln -s feature.txt inlink
+    mkdir -p linked && ln -s "$D/victim" linked/.git && ln -s "$D/victim" outlink && ln -s feature.txt inlink && ln -s esc/.. sneaky
     git init -q --bare "$D/barestore" && mkdir -p shaped && cp "$D/barestore/HEAD" shaped/HEAD
     ln -s "$D/barestore/objects" shaped/objects && ln -s "$D/barestore/refs" shaped/refs
     finish ;;
@@ -202,7 +202,9 @@ echo hi > "$TPROJ/README"
 mkdir -p "$TPROJ/fixture/objects" "$TPROJ/fixture/refs"
 echo 'ref: refs/heads/main' > "$TPROJ/fixture/HEAD"; touch "$TPROJ/fixture/objects/.keep" "$TPROJ/fixture/refs/.keep"
 echo 'fixture/config' > "$TPROJ/.gitignore"
-git -C "$TPROJ" add README fixture .gitignore; git -C "$TPROJ" commit -qm init
+# A tracked symlink out of the tree: kept, but nothing may resolve through it.
+mkdir -p "$F/victim/sub"; ln -s "$F/victim/sub" "$TPROJ/esc"
+git -C "$TPROJ" add README fixture .gitignore esc; git -C "$TPROJ" commit -qm init
 git -C "$TPROJ" push -q origin HEAD:main 2>/dev/null
 
 write_config() {
@@ -839,6 +841,8 @@ eq ".git symlink target untouched" kept "$(cat "$F/victim/file")"
 [ -e "$WT_ROOT/$JOB/shaped" ] && bad "repo with symlinked objects/refs left" || ok "repo with symlinked objects/refs removed"
 [ -L "$WT_ROOT/$JOB/outlink" ] && bad "symlink out of the worktree left" || ok "symlink out of the worktree removed"
 [ -L "$WT_ROOT/$JOB/inlink" ] && ok "symlink inside the worktree kept" || bad "symlink inside the worktree removed"
+[ -L "$WT_ROOT/$JOB/sneaky" ] && bad "symlink resolving out through another left" || ok "symlink resolving out through another removed"
+[ -L "$WT_ROOT/$JOB/esc" ] && ok "unchanged tracked symlink kept" || bad "unchanged tracked symlink removed"
 eq "unchanged tracked fixture kept" "ref: refs/heads/main" "$(cat "$WT_ROOT/$JOB/fixture/HEAD")"
 eq "seal recorded no error" None "$(jstate "$JOB" seal_error)"
 eq "nested repo never committed" "" "$(tgit ls-tree --name-only "engineer-agent/$JOB" nested)"
