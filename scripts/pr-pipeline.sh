@@ -222,7 +222,12 @@ trap 'touch "$D/.done"; [ -z "$WATCHDOG" ] || jobs_kill_tree "$WATCHDOG"; cleanu
 # .timed-out tells its TERM apart from one sent by anything else.
 trap 'cleanup; if [ -e "$D/.timed-out" ]; then stop "exceeded after_pr.max_runtime"; else stop "terminated by SIGTERM"; fi' TERM
 MAX="$(jobs_duration_seconds "$(_arc "$P.max_runtime")")"; MAX="${MAX:-7200}"
-( me="$(self_pid)"; sleep "$MAX"
+# A sleep killed early (a stray TERM) is not a timeout: sleep out the rest of the deadline.
+( me="$(self_pid)"; end=$(( $(date +%s) + MAX ))
+  while left=$(( end - $(date +%s) )); [ "$left" -gt 0 ]; do
+    sleep "$left"
+    [ -e "$D/.done" ] && exit 0
+  done
   [ -e "$D/.done" ] && exit 0
   touch "$D/.timed-out"
   kill -TERM "$$" 2>/dev/null

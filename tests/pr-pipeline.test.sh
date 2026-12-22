@@ -1786,6 +1786,24 @@ wait "$ext" 2>/dev/null
 eq "external TERM: stopped with a signal reason" "stopped	terminated by SIGTERM" "$(head -1 "$PD/result")"
 gc_state >/dev/null
 
+echo "== a watchdog sleep killed early is not a timeout"
+reset; rm -f "$TMP/gc.pid"; write_config '["pr-ready"]' "$(orphan_cfg 2h)"
+BROWSER=hang bash "$PIPE" --item "$ITEM" >/dev/null 2>&1 & ext=$!
+for _ in $(seq 100); do [ -s "$ST/browser.n" ] && break; sleep 0.1; done
+wd_sleep=""
+for c in $(pgrep -P "$ext"); do wd_sleep="$(pgrep -P "$c" -fx 'sleep 7200')" && break; done
+if [ -n "$wd_sleep" ]; then
+  kill -TERM "$wd_sleep"; sleep 1
+  kill -0 "$ext" 2>/dev/null && ok "pipeline still running after its watchdog sleep was killed" \
+    || bad "pipeline exited after its watchdog sleep was killed: $(head -1 "$PD/result")"
+else
+  bad "watchdog sleep not found"
+fi
+kill -TERM "$ext"; for c in $(pgrep -P "$ext"); do kill -TERM "$c" 2>/dev/null; done
+wait "$ext" 2>/dev/null
+eq "killed watchdog sleep: not reported as max_runtime" "stopped	terminated by SIGTERM" "$(head -1 "$PD/result")"
+gc_state >/dev/null
+
 echo "== a busy serve port stops before serving"
 # Keep the real listener off port 3999, which other groups probe concurrently.
 # listen <nc-args...> — start a listener (NCP) on 3988; rc 1 if it never accepts (e.g. an nc
