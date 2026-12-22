@@ -1099,14 +1099,30 @@ resume_push_verdict() {
       back($to; 0)' 2>/dev/null || echo unknown
 }
 
+# blockers_closed_since <item> <ISO time> — rc 0 when the item's GitHub issue has blockers, all are
+# closed, and the last one closed after <ISO time>. Unreadable counts as no.
+blockers_closed_since() {
+  local row key tracker
+  [[ "$2" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || return 1
+  row="$(autopilot_lookup "$1")" || return 1
+  IFS="	" read -r _ _ key tracker <<< "$row"
+  [ "$tracker" = github ] && [[ "$key" =~ ^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#([0-9]+)$ ]] || return 1
+  [ "$(with_timeout "${EA_POLL_CMD_TIMEOUT:-120}" gh api graphql -f owner="${BASH_REMATCH[1]}" -f name="${BASH_REMATCH[2]}" -F number="${BASH_REMATCH[3]}" \
+    -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { blockedBy(first: 50) { totalCount nodes { state closedAt } } } } }' \
+    --jq '.data.repository.issue.blockedBy | (.nodes // []) as $n
+      | ($n | length) > 0 and .totalCount == ($n | length) and all($n[]; .state == "CLOSED")
+        and ([$n[].closedAt // ""] | max) > "'"$2"'"' 2>/dev/null)" = true ]
+}
+
 # pr_pipeline_resume_stopped <job> — relaunch each of the job's stopped pipelines whose remote
 # branch has moved past the tip it stopped on (stopped_head), so a pushed fix gets the same CI,
 # review and ready handling. Every push since the head that run started from (trusted_from) must
 # be the gh user's (resume_push_verdict): anyone else's ends the watch with an urgent push, and an
 # unverifiable one waits a tick. The relaunch names the checked tip, and the pipeline runs only
-# if the PR head still is it. A deleted branch ends the watch; an unreachable remote skips the tick.
+# if the PR head still is it. An unmoved branch whose browser test failed (blocked_since) is relaunched
+# once when its issue's last blocker closes. A deleted branch ends the watch; an unreachable remote skips the tick.
 pr_pipeline_resume_stopped() {
-  local job="$1" slug idx path repo item d br tip out verdict who EA_JOBS_CFG=""
+  local job="$1" slug idx path repo item d br tip out verdict who unblocked EA_JOBS_CFG=""
   [ -f "$AUTOPILOT_LEDGER" ] || return 0
   command -v jobs_enumerate >/dev/null 2>&1 || . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"
   jobs_cfg_load
@@ -1120,7 +1136,7 @@ pr_pipeline_resume_stopped() {
     recovery_sweep "$job" "$path" "$repo"
   fi
   awk -F'\t' '{print $1}' "$AUTOPILOT_LEDGER" | sort -u | while IFS= read -r item; do
-    d="${PR_PIPELINE_DIR}/${item%.md}"
+    d="${PR_PIPELINE_DIR}/${item%.md}" unblocked=0
     if recovery_enabled && [ -e "$d/recovery" ]; then continue; fi
     [ -s "$d/stopped_head" ] && [ -s "$d/trusted_from" ] || continue
     [ "$(autopilot_pipeline_job "$item")" = "$job" ] || continue
@@ -1136,7 +1152,10 @@ pr_pipeline_resume_stopped() {
       # Stopped because another worktree had the branch: resume once none does, moved or not.
       [ -z "$(branch_holder "$path" "$br")" ] || continue
     else
-      [ "$tip" = "$(head -1 "$d/stopped_head")" ] && continue
+      if [ "$tip" = "$(head -1 "$d/stopped_head")" ]; then
+        [ -s "$d/blocked_since" ] && blockers_closed_since "$item" "$(head -1 "$d/blocked_since")" || continue
+        unblocked=1
+      fi
     fi
     verdict="$(resume_push_verdict "$repo" "$br" "$(head -1 "$d/trusted_from")" "$tip")"
     case "$verdict" in
@@ -1156,6 +1175,10 @@ pr_pipeline_resume_stopped() {
       # Resume a held stop once: a relaunch that stops before it starts (no open PR, say) keeps
       # stopped_head but would otherwise keep held_by too, relaunching and pushing every tick.
       rm -f "$d/held_by"
+    elif [ "$unblocked" = 1 ]; then
+      log "autopilot: the blockers of ${item} are closed; resuming it on ${tip:0:7}"
+      # on-failed.head too: the same head failing again is news to the ticket.
+      rm -f "$d/blocked_since" "$d/on-failed.head"
     else
       log "autopilot: ${br} moved to ${tip:0:7} since its pipeline stopped; resuming ${item}"
     fi
