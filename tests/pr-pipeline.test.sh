@@ -106,6 +106,10 @@ case "$1 $2" in
     jq -n --arg sha "$(head)" --argjson n "$(cat "$ST/attempt" 2>/dev/null || echo 1)" '{id:11,repository:{full_name:"acme/web"},head_sha:$sha,pull_requests:[{number:42}],run_attempt:$n,status:"completed",conclusion:(if $n==1 then "failure" else "success" end)}' ;;
   "api repos/acme/web/actions/jobs/1")
     jq -n --arg sha "$(head)" '{id:1,run_id:11,head_sha:$sha,run_attempt:1,conclusion:"failure",steps:[{name:"Run actions/checkout@v4",conclusion:"failure"}]}' ;;
+  "api graphql")   # the issue's blockers, from $ST/blockers.json, through the caller's --jq
+    [ -e "$ST/blockers.json" ] || exit 1
+    while [ "$1" != --jq ]; do shift; done
+    jq -r "$2" "$ST/blockers.json" ;;
   "api repos/"*)   # repository activity: $ST/activity.json; GH_API_FAIL=1 fails it
     [ -z "${GH_API_FAIL:-}" ] || exit 1
     cat "$ST/activity.json" 2>/dev/null || echo '[]' ;;
@@ -166,6 +170,11 @@ case "$*" in
     if [ -n "${DECLINE:-}" ]; then   # the fix run declines: $DECLINE to its decline-file Edit target
       t="$(printf '%s\n' "$@" | sed -n 's#^Edit(/\(/.*/decline\.json\))$#\1#p' | head -1)"
       [ -n "$t" ] && printf '%s' "$DECLINE" > "$t"
+    fi
+    if [ -n "${OTHER_REPO:-}" ]; then   # the fix run blames another project: $OTHER_REPO with NONCE filled in
+      t="$(printf '%s\n' "$@" | sed -n 's#^Edit(/\(/.*/other-repo\))$#\1#p' | head -1)"
+      n="$(printf '%s' "$*" | sed -nE "s/.*'OTHER-REPO ([0-9a-f]+) <project>'.*/\1/p" | head -1)"
+      [ -n "$t" ] && printf '%b' "${OTHER_REPO/NONCE/$n}" > "$t"
     fi
     [ "${FIX:-push}" = push ] && { b="$(git rev-parse HEAD)"; echo fix >> fixed.txt; git add fixed.txt; git commit -qm fix; git push -q origin "HEAD:refs/heads/$BR"
       jq --arg b "$b" --arg a "$(git rev-parse HEAD)" --arg l "${FIX_PUSHER:-tom}" '[{before: $b, after: $a, actor: {login: $l}}] + .' \
@@ -1664,6 +1673,35 @@ FIX=none BROWSER=fail run >/dev/null
 eq "a fix that pushes nothing is a final failure" 1 "$(issue_comments)"
 has "comment says nothing was pushed" "fix attempt 1 pushed nothing" "$(cat "$ST/issue-comment.md" 2>/dev/null)"
 
+echo "== the cause is in another project's repo"
+API_PROJ='  api:
+    path: "/tmp/api"
+    github: { owner: acme, repos: ["api"] }'
+# blamed <verdict> — a failed browser test whose fix run pushes nothing and writes <verdict>.
+blamed() {
+  reset; write_config '["pr-ready", "ticket-comment"]' "$OF"; printf '%s\n' "$API_PROJ" >> "$EA_CONFIG_FILE"
+  OTHER_REPO="$1" FIX=none BROWSER=fail run >/dev/null
+}
+blamed 'OTHER-REPO NONCE api\nThe API never saves the run, says @bob.'
+eq "it stops after one fix run and one test" "stopped|1|1" "$(res)|$(browser_fix_runs)|$(browser_runs)"
+has "the stop names the project and the explanation's file" "cause in api, see $PD/other-repo.txt" "$(cat "$PD/result")"
+has "the explanation is kept locally" "The API never saves the run" "$(cat "$PD/other-repo.txt" 2>/dev/null)"
+C="$(cat "$ST/issue-comment.md" 2>/dev/null)"
+has "the comment says the cause is elsewhere" "the cause is outside this repository" "$C"
+case "$C" in *acme/api*|*"cause in api"*|*"never saves the run"*) bad "the comment leaks the other project or the run's text" ;; *) ok "the comment leaves out the other project and the run's text" ;; esac
+has "the comment says how to resume it" "mark this issue as blocked by it" "$C"
+
+blamed 'OTHER-REPO 0000000000000000 api\nx'
+has "a verdict without this run's nonce is ignored" "fix attempt 1 pushed nothing" "$(cat "$PD/result")"
+blamed 'OTHER-REPO NONCE nosuch\nx'
+has "a project that is not configured is ignored" "fix attempt 1 pushed nothing" "$(cat "$PD/result")"
+blamed 'OTHER-REPO NONCE web\nx'
+has "the project's own slug is ignored" "fix attempt 1 pushed nothing" "$(cat "$PD/result")"
+
+reset; write_config '["pr-ready", "ticket-comment"]' "$OF"; printf '%s\n' "$API_PROJ" >> "$EA_CONFIG_FILE"
+OTHER_REPO='OTHER-REPO NONCE api\nx' BROWSER=fail-once run >/dev/null
+eq "a run that pushed a fix is retested whatever it blamed" ready "$(res)"
+
 reset; write_config '["pr-ready", "ticket-comment"]'
 BROWSER=fail run >/dev/null
 eq "without on_failed nothing is posted" 0 "$(issue_comments)"
@@ -1982,6 +2020,33 @@ eq "and that job's own sweep still resumes it" ready "$(res)"
 
 stopped_on_ci; rm -f "$Q/completed/$ITEM"; push_commit; sweep; n="$(pipeline_runs)"; sweep
 eq "an item the pipeline refused is not resumed again" "refused|$n" "$(res)|$(pipeline_runs)"
+
+echo "== resume when the issue's blockers close"
+# blockers <state,closedAt>... — what GitHub reports as blocking the issue.
+blockers() {
+  printf '%s\n' "$@" | jq -R 'select(. != "") | split(",") | {state: .[0], closedAt: (.[1] // null)}' \
+    | jq -s '{data: {repository: {issue: {blockedBy: {totalCount: length, nodes: .}}}}}' > "$ST/blockers.json"
+}
+stopped_on_browser() { reset; write_config '["pr-ready", "ticket-comment"]' "$OF"; FIX=none BROWSER=fail run >/dev/null; n="$(pipeline_runs)"; }
+LATER=2999-01-01T00:00:00Z
+
+stopped_on_browser; blockers "CLOSED,$LATER"; sweep
+eq "a blocker closed since the run resumes it on the same head" ready "$(res)"
+
+stopped_on_browser; blockers "CLOSED,$LATER"; BROWSER=fail FIX=none sweep; m="$(pipeline_runs)"
+eq "still failing: it ran again and stopped" "stopped|$((n+1))" "$(res)|$m"
+eq "and the ticket hears about the new failure" 2 "$(grep -c '^issue comment 7' "$ST/calls")"
+blockers "CLOSED,2020-01-01T00:00:00Z"; sweep
+eq "a blocker closed before the last run does not resume it" "stopped|$m" "$(res)|$(pipeline_runs)"
+
+stopped_on_browser; blockers "CLOSED,$LATER" OPEN; sweep
+eq "an open blocker holds it" "stopped|$n" "$(res)|$(pipeline_runs)"
+stopped_on_browser; blockers ""; sweep
+eq "an issue with no blockers is not resumed" "stopped|$n" "$(res)|$(pipeline_runs)"
+stopped_on_browser; sweep
+eq "unreadable blockers do not resume it" "stopped|$n" "$(res)|$(pipeline_runs)"
+stopped_on_ci; n="$(pipeline_runs)"; blockers "CLOSED,$LATER"; sweep
+eq "a CI stop does not resume on blockers" "stopped|$n" "$(res)|$(pipeline_runs)"
 
 stopped_on_ci; n="$(pipeline_runs)"
 git --git-dir="$ORIGIN" update-ref -d "refs/heads/$BR"

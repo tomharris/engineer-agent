@@ -407,6 +407,19 @@ reader will otherwise "fix" back:
   runs with `--setting-sources user --strict-mcp-config` and a deny list, so the branch's settings
   cannot widen them (`--chrome` still connects under `--strict-mcp-config`, checked 2026-12-17), so a page cannot steer it into
   publishing a local file; `browser.read_files` re-admits named files such as login seeds.
+- **A browser fix run can blame another repo.** A ticket can need a change in a second project (web
+  reads what the API must first save); no fix on this branch passes that test, and "pushed nothing"
+  hides why. The fix run may write `other-repo` (nonce, project slug, explanation) instead of
+  pushing. Bash honors it only for another configured project and only when nothing was pushed, then
+  stops without spending the remaining attempts. The project and explanation stay local (the push and
+  `other-repo.txt`): the fix run's reads are unscoped and the other repo may be private to the
+  ticket's readers, so the comment says only that the cause is outside this repository.
+- **A final browser failure also resumes when the issue's blockers close.** The stop writes the
+  run's start time to `blocked_since`. The sweep relaunches the unmoved head once every GitHub
+  "blocked by" issue is closed and the last closed after that time. Opening the blocker stays with a
+  person: creating issues needs approval. Not covered: Jira items, and items the
+  `EA_WORKFLOW_RECONCILE` sweep owns. The served app must also run the merged dependency, so
+  `browser.setup` should update it.
 - **A stop leaves the claim.** Unlike a failed implementation, the PR exists, so `on_fail` does not
   apply.
 - **A stop resumes on new commits.** A stop after the run has started writes two files under
