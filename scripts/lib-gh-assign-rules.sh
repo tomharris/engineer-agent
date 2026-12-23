@@ -215,9 +215,14 @@ _gr_board_ids() {
   return 0
 }
 
+# _GR_OWN_JQ — defines own: a comment engineer-agent posted. Those carry model text under a trusted
+# login, so only the text tells them apart: EA_OWN_COMMENT_PREFIX, or investigate-ticket's provenance
+# line, which can follow an archive header. A quoted line ("> ...") does not match.
+_GR_OWN_JQ='def own: (.body // "") | startswith("engineer-agent: ") or test("(^|\n)_Investigation by engineer-agent ");'
+
 # _gr_facts <issue-json> <board-owner> <board-number> — "name<TAB>value" lines; lists repeat the name.
 _gr_facts() {
-  jq -r --arg bo "$(_gr_lower "$2")" --arg bn "$3" '
+  jq -r --arg bo "$(_gr_lower "$2")" --arg bn "$3" "$_GR_OWN_JQ"'
     def l(n; v): "\(n)\t\(v)";
     l("repo"; .repository.nameWithOwner // "" | ascii_downcase),
     l("number"; .number // ""), l("state"; .state // ""),
@@ -245,7 +250,7 @@ _gr_facts() {
      | ([.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt <= $r) | .createdAt] | max // $r) as $w
      | l("reopened_at"; $r),
        l("closed_after_reopen"; $r != "" and ([.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt > $r)] | length) > 0),
-       l("feedback_count"; if $r == "" then 0 else [.comments.nodes[]? | select(.createdAt > $w and ((.body // "") | startswith("engineer-agent: ") | not))] | length end))
+       l("feedback_count"; if $r == "" then 0 else [.comments.nodes[]? | select(.createdAt > $w and (own | not))] | length end))
   ' "$1"
 }
 
@@ -671,9 +676,9 @@ gr_untrusted_reason() {
 # _GR_FEEDBACK_JQ — defines $r (latest reopen), $w (the close it undid; $r if none is known; $since
 # when that is later) and $fb (comments after $w) on the issue: a fetch or a search node. Needs
 # --arg since: "", or the ISO time an earlier run of this reopen covered. The window starts at the close, not the reopen: GitHub's
-# "Reopen with comment" stamps the comment at, or a second before, the reopen. Comments the pipeline
-# posted (EA_OWN_COMMENT_PREFIX) are dropped first: they carry model text under a trusted login.
-_GR_FEEDBACK_JQ='def own: (.body // "") | startswith("engineer-agent: ");
+# "Reopen with comment" stamps the comment at, or a second before, the reopen. Our own comments
+# (_GR_OWN_JQ) are dropped first.
+_GR_FEEDBACK_JQ="$_GR_OWN_JQ"'
   ((.data.repository.issue // .) | ([.comments.nodes[]? | select(own)] | length) as $n
     | if $n == 0 then . else .comments.nodes |= map(select(own | not)) | .comments.totalCount -= $n end) as $i
   | ([$i.reopens.nodes[]? | select(.__typename == "ReopenedEvent")] | max_by(.createdAt)) as $ev
@@ -802,13 +807,13 @@ gr_branch_pusher_verdict() {
 
 # Ignore assignment, board transitions, updatedAt and untrusted comments.
 gr_block_digest() {
-  jq -ceS --arg trusted "$(_arcl "projects.$2.job.$3.trusted_authors")" '
+  jq -ceS --arg trusted "$(_arcl "projects.$2.job.$3.trusted_authors")" "$_GR_OWN_JQ"'
     ($trusted | ascii_downcase | split("\n")) as $ok |
     def trusted: (.login // "" | ascii_downcase) as $l | $l != "" and ($ok | index($l)) != null;
     .data.repository.issue | select(.id) |
     {id,title,body,labels,blockedBy,cycle,reopens,feedbackPrs,refPrs,
      comments:[.comments.nodes[]? | select((.author | trusted)
-       and ((.body // "") | startswith("engineer-agent: ") | not)
+       and (own | not)
        and (.userContentEdits.totalCount // 0) <= (.userContentEdits.nodes // [] | length)
        and all(.userContentEdits.nodes[]?; .editor | trusted))]}' "$1" | shasum -a 256 | cut -d' ' -f1
 }
