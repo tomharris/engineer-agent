@@ -176,6 +176,10 @@ fb_issue 1 '.comments.nodes[1].body = "engineer-agent: browser test failed for a
 echo "1" > "$ST/search"
 eq "the pipeline's own comment is not feedback" \
   "acme/web#1 skip  reopened_with_feedback: no comment since it was closed" "$(verdicts | paste -sd'|' -)"
+FINDINGS='_Investigation by engineer-agent — web @ deadbee, 2025-11-09T11:00:00Z. Read-only; no code changes._\n\n## Findings'
+fb_issue 1 ".comments.nodes[1].body = \"$FINDINGS\""
+eq "nor are its posted investigation findings" \
+  "acme/web#1 skip  reopened_with_feedback: no comment since it was closed" "$(verdicts | paste -sd'|' -)"
 
 reset; write_config "[]"
 fb_issue 1 '.comments.nodes[1].createdAt = "2025-11-08T10:00:00Z"'
@@ -213,6 +217,12 @@ fb_issue 1 "$(later_comment stranger "Still off on tablet")"
 eq "a newer untrusted comment is not" "$SKIPPED" "$(verdicts)"
 fb_issue 1 "$(later_comment tom "engineer-agent: browser test failed for acme/web#1")"
 eq "the pipeline's own comment is not" "$SKIPPED" "$(verdicts)"
+fb_issue 1 "$(later_comment tom "$FINDINGS")"
+eq "posted investigation findings are not" "$SKIPPED" "$(verdicts)"
+fb_issue 1 "$(later_comment tom "<!--\nticket: #1\n-->\n\n$FINDINGS")"
+eq "nor are findings under an archive header" "$SKIPPED" "$(verdicts)"
+fb_issue 1 "$(later_comment lead "> $FINDINGS\n\nGo with option 2")"
+eq "a person's reply quoting the findings is new work" "acme/web#1 PICK" "$(verdicts)"
 fb_issue 1 "$(later_comment lead "Still off on tablet")"
 mkdir -p "$EA_AGENT_DIR/state/pr-pipeline/$HANDLED/lock"; echo $$ > "$EA_AGENT_DIR/state/pr-pipeline/$HANDLED/lock/pid"
 eq "it waits while the earlier run's pipeline is alive" \
