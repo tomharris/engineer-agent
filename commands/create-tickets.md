@@ -2,10 +2,11 @@
 description: "Break a design doc (Slite or local file) into phased implementation tickets"
 model: sonnet
 argument-hint: "<slite-url-or-id|path> [--project <slug>]"
-allowed-tools: ["Read", "Write", "Glob", "Grep", "AskUserQuestion",
+allowed-tools: ["Read", "Glob", "Grep", "AskUserQuestion",
   "mcp__slite__get-note", "mcp__slite__get-note-children",
   "mcp__atlassian__searchJiraIssuesUsingJql", "mcp__atlassian__getJiraIssue",
-  "Bash(gh issue list:*)", "Bash(ls:*)", "Bash(mkdir:*)", "Bash(mv:*)", "Bash(date:*)", "Bash(echo:*)"]
+  "Bash(gh issue list:*)", "Bash(ls:*)", "Bash(mkdir:*)", "Bash(mv:*)", "Bash(date:*)", "Bash(echo:*)",
+  "Edit(~/.local/share/engineer-agent/queue/**)"]
 ---
 
 # Engineer Agent: Create Tickets

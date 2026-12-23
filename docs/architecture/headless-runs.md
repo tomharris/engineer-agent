@@ -15,6 +15,8 @@ from a run that failed silently):
   `bash script.sh` does not cover `bash "script.sh"`; every part of a pipe or `&&` chain needs its own
   rule. `ls`/`mv`/`mkdir` rules do not reach outside the working directory, which bare `Bash` did, so
   the queue needs `permissions.additionalDirectories` (or `--add-dir`) in the default mode.
+  Bare `Write`/`Edit` likewise allow any file (the `/plugin` screen says so); an `Edit(~/dir/**)` rule
+  covers both tools inside that folder only.
 - **Allowlist a CLI's read-only *preflight* verbs, not just its data verbs.** The model routinely
   probes a tool's health before using it (`gh auth status`, `gh --version`, `slack-mcp.sh auth`);
   when the probe is denied it concludes the **whole CLI is unavailable** and abandons every source

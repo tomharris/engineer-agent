@@ -1,10 +1,11 @@
 ---
 description: "Register the current project with engineer-agent"
 model: haiku
-allowed-tools: ["Read", "Write", "Edit", "Glob", "AskUserQuestion",
+allowed-tools: ["Read", "Glob", "AskUserQuestion",
   "Bash(git remote get-url:*)", "Bash(gh api user:*)", "Bash(mkdir:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/jobs-default-watch.sh:*)",
-  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh:*)", "Bash(echo:*)"]
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh:*)", "Bash(echo:*)",
+  "Edit(~/.local/share/engineer-agent/engineer.yaml)"]
 ---
 
 # Engineer Agent: Add Project

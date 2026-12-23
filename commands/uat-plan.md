@@ -2,7 +2,7 @@
 description: "Generate a User Acceptance Testing (UAT) checklist from a list of GitHub issues / Jira tickets, grouped by feature area, or audit an existing QA kit's AC coverage (--audit)"
 model: sonnet
 argument-hint: "<ticket-or-issue> [more refs...] [--project <slug>] [--audit <artifact> [--compare <artifact>]]"
-allowed-tools: ["Read", "Write", "Glob", "Grep", "AskUserQuestion",
+allowed-tools: ["Read", "Glob", "Grep", "AskUserQuestion",
   "mcp__atlassian__getJiraIssue",
   "mcp__atlassian__searchJiraIssuesUsingJql",
   "mcp__atlassian__listJiraIssueComments",
@@ -11,7 +11,8 @@ allowed-tools: ["Read", "Write", "Glob", "Grep", "AskUserQuestion",
   "Agent(engineer-agent:uat-auditor)",
   "Bash(gh issue view:*)", "Bash(gh pr view:*)", "Bash(gh api \"repos/*/contents/*\" --jq .content)",
   "Bash(base64 -d)", "Bash(bash ${CLAUDE_PLUGIN_ROOT}/scripts/uat-audit-scope.sh:*)", "Bash(ls:*)",
-  "Bash(mkdir:*)", "Bash(date:*)", "Bash(echo:*)"]
+  "Bash(mkdir:*)", "Bash(date:*)", "Bash(echo:*)",
+  "Edit(~/.local/share/engineer-agent/uat-plans/**)"]
 ---
 
 # Engineer Agent: UAT Plan

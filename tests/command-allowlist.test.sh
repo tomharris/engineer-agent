@@ -1,6 +1,6 @@
 #!/bin/bash
-# Tests for the allowed-tools frontmatter of commands/*.md: no blanket shell access, and every
-# plugin script a command tells Claude to run is pre-approved in the form it is written.
+# Tests for the allowed-tools frontmatter of commands/*.md: no blanket shell or
+# file-write access, and every plugin script a command tells Claude to run is pre-approved in the form it is written.
 #
 # Run: bash tests/command-allowlist.test.sh
 set -uo pipefail
@@ -21,6 +21,12 @@ bash_rules()  { frontmatter "$1" | sed 's/\\"/'"'"'/g' | grep -oE '"Bash[^"]*"' 
 # Rules that approve any command, or any command of an interpreter or of git/gh as a whole.
 blanket_rules() {
   bash_rules "$1" | grep -E '^Bash$|^Bash\(((bash|sh|zsh|env|eval|xargs|sudo|python3?|node|git|gh)?[ :]*\*+)\)$'
+}
+
+# File-write rules that are not confined to the data directory. Write(path) rules are not valid.
+unscoped_writes() {
+  frontmatter "$1" | grep -oE '"(Write|Edit|MultiEdit|NotebookEdit)[^"]*"' | tr -d '"' \
+    | grep -vE '^Edit\(~/\.local/share/engineer-agent/[a-z]'
 }
 
 # Plugin scripts invoked in fenced bash blocks, as "bash <name>" or "<name>".
@@ -51,7 +57,7 @@ missing_scripts() {
 echo "== the checks catch bad commands"
 cat > "$TMP/bad.md" <<'MD'
 ---
-allowed-tools: ["Read", "Bash", "Bash(*)", "Bash(git:*)", "Bash(gh pr view:*)",
+allowed-tools: ["Read", "Write", "Edit(**)", "Edit(~/.local/share/engineer-agent/queue/**)", "Bash", "Bash(*)", "Bash(git:*)", "Bash(gh pr view:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/gone.sh:*)"]
 ---
 ```bash
@@ -60,6 +66,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/gone.sh" x
 ```
 MD
 eq "blanket rules are reported" "Bash Bash(*) Bash(git:*)" "$(blanket_rules "$TMP/bad.md" | paste -sd' ' -)"
+eq "unscoped writes are reported" "Write Edit(**)" "$(unscoped_writes "$TMP/bad.md" | paste -sd' ' -)"
 eq "unapproved scripts are reported" 'bash "gone.sh",notify.sh' "$(unapproved_scripts "$TMP/bad.md" | LC_ALL=C sort | paste -sd, -)"
 eq "rules for absent scripts are reported" "scripts/gone.sh" "$(missing_scripts "$TMP/bad.md")"
 
@@ -68,6 +75,7 @@ for f in "$REPO_ROOT"/commands/*.md; do
   echo "== $c"
   eq "$c declares Bash rules" yes "$([ -n "$(bash_rules "$f")" ] && echo yes || echo no)"
   eq "$c has no blanket Bash rule" "" "$(blanket_rules "$f")"
+  eq "$c writes only under the data directory" "" "$(unscoped_writes "$f")"
   eq "$c pre-approves the scripts it runs" "" "$(unapproved_scripts "$f")"
   eq "$c names only scripts that exist" "" "$(missing_scripts "$f")"
 done

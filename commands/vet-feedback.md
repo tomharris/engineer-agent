@@ -1,7 +1,7 @@
 ---
 description: "Vet new review comments on your PR against the code and ticket AC, then fix the ones you pick and reply on their threads"
 argument-hint: "[pr-url-or-number] [--project <slug>]"
-allowed-tools: ["Read", "Edit", "Write", "Glob", "Grep", "AskUserQuestion",
+allowed-tools: ["Read", "Glob", "Grep", "AskUserQuestion",
   "mcp__atlassian__getJiraIssue",
   "mcp__atlassian__listJiraIssueComments",
   "Bash(gh repo view:*)", "Bash(gh pr view:*)", "Bash(gh pr comment:*)", "Bash(gh issue view:*)",
