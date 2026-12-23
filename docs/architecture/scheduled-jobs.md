@@ -402,9 +402,9 @@ reader will otherwise "fix" back:
   deduped on the PR head (`on-failed.head`), and a handler failure is added to the stop's reason,
   never replacing it. The comment is posted as a trusted author but carries model text, so it opens
   with `EA_OWN_COMMENT_PREFIX` and both trackers' comment readers drop it; otherwise a later run
-  would read the browser report as trusted ticket text. The GitHub reader also drops posted
-  investigation findings, by their `_Investigation by engineer-agent` line: otherwise findings
-  posted on a reopened issue would start a feedback round. With `ticket_comment` on, the browser run's
+  would read the browser report as trusted ticket text. Both readers also drop posted
+  investigation findings, by their `_Investigation by engineer-agent` line: otherwise findings would
+  read as trusted text, and on a reopened GitHub issue would start a feedback round. With `ticket_comment` on, the browser run's
   reads are scoped as QA's are (no bare Read/Glob/Grep, no git verb), and it
   runs with `--setting-sources user --strict-mcp-config` and a deny list, so the branch's settings
   cannot widen them (`--chrome` still connects under `--strict-mcp-config`, checked 2026-12-17), so a page cannot steer it into
