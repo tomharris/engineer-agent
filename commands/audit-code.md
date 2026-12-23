@@ -2,8 +2,9 @@
 description: "Scan a project for bugs and security issues; verified findings enter the review queue"
 model: sonnet
 argument-hint: "[subdir] [--project <slug>]"
-allowed-tools: ["Read", "Write", "Glob", "Grep", "AskUserQuestion", "Agent",
-  "Bash(ls:*)", "Bash(mkdir:*)", "Bash(date:*)", "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/notify.sh:*)", "Bash(echo:*)"]
+allowed-tools: ["Read", "Glob", "Grep", "AskUserQuestion", "Agent",
+  "Bash(ls:*)", "Bash(mkdir:*)", "Bash(date:*)", "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/notify.sh:*)", "Bash(echo:*)",
+  "Edit(~/.local/share/engineer-agent/queue/**)", "Edit(~/.local/share/engineer-agent/state/audit-code.log)"]
 ---
 
 # Engineer Agent: Audit Code

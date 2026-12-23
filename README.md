@@ -61,8 +61,9 @@ cd /path/to/another-project
 
 ### Permissions
 
-Each command pre-approves only the shell commands it needs. Everything else follows your permission
-mode, including your project's own test and build commands and generated QA scripts. Outside `auto`
+Each command pre-approves only the shell commands it needs and writes only to its own folders under
+`~/.local/share/engineer-agent`. Everything else follows your permission mode, including edits to your
+code, approved memory or `CLAUDE.md` changes, your project's own test and build commands and generated QA scripts. Outside `auto`
 mode, let commands move queue files without prompting by adding the data directory to
 `~/.claude/settings.json`:
 

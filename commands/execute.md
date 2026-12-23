@@ -2,14 +2,15 @@
 description: "Headlessly execute (approve/reject) a single queue item — used by the ntfy remote-approval listener"
 model: sonnet
 argument-hint: "<item-id> <approve|reject> [reason...]"
-allowed-tools: ["Read", "Write", "Edit", "Glob", "Grep", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__atlassian__createJiraIssue", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue",
+allowed-tools: ["Read", "Glob", "Grep", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__atlassian__createJiraIssue", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue",
   "Bash(gh auth status:*)", "Bash(gh pr view:*)", "Bash(gh pr review:*)", "Bash(gh issue view:*)",
   "Bash(gh issue comment:*)", "Bash(gh issue create:*)", "Bash(spy:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-mcp.sh:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-event.sh:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/queue-reject.sh:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/notify.sh:*)", "Bash(ls:*)", "Bash(mkdir:*)", "Bash(mv:*)",
-  "Bash(date:*)", "Bash(echo:*)"]
+  "Bash(date:*)", "Bash(echo:*)",
+  "Edit(~/.local/share/engineer-agent/queue/**)", "Edit(~/.local/share/engineer-agent/investigations/**)"]
 ---
 
 # Engineer Agent: Execute Item

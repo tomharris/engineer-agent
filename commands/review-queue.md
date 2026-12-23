@@ -2,7 +2,7 @@
 description: "Review and approve/reject queued engineer-agent work items"
 model: sonnet
 argument-hint: "[filter: pr|slack|ticket|investigation|ticket-plan|doc|spec|design|refinement|qa|audit|codify] [--all] [--project <slug>]"
-allowed-tools: ["Read", "Write", "Edit", "Glob", "Grep", "Agent", "AskUserQuestion", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__slite__list-channels", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue",
+allowed-tools: ["Read", "Glob", "Grep", "Agent", "AskUserQuestion", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__slite__list-channels", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue",
   "Bash(gh auth status:*)", "Bash(gh pr view:*)", "Bash(gh pr list:*)", "Bash(gh pr diff:*)",
   "Bash(gh pr review:*)", "Bash(gh pr create:*)", "Bash(gh issue view:*)", "Bash(gh issue list:*)",
   "Bash(gh issue comment:*)", "Bash(gh issue create:*)", "Bash(git fetch origin:*)",
@@ -15,7 +15,8 @@ allowed-tools: ["Read", "Write", "Edit", "Glob", "Grep", "Agent", "AskUserQuesti
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-event.sh:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/draft-lint.sh:*)",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/notify.sh:*)", "Bash(ls:*)", "Bash(mkdir:*)", "Bash(mv:*)",
-  "Bash(date:*)", "Bash(echo:*)"]
+  "Bash(date:*)", "Bash(echo:*)",
+  "Edit(~/.local/share/engineer-agent/queue/**)", "Edit(~/.local/share/engineer-agent/qa-plans/**)", "Edit(~/.local/share/engineer-agent/investigations/**)"]
 ---
 
 # Engineer Agent: Review Queue
