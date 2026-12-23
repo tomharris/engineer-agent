@@ -2,9 +2,11 @@
 description: "Generate a QA test plan for a feature branch using ticket acceptance criteria and code changes"
 model: sonnet
 argument-hint: "[ticket-url-or-key] [--project <slug>] [--base <branch>]"
-allowed-tools: ["Bash", "Read", "Write", "Glob", "Grep", "AskUserQuestion", "Agent",
+allowed-tools: ["Read", "Write", "Glob", "Grep", "AskUserQuestion", "Agent",
   "mcp__atlassian__getJiraIssue",
-  "mcp__plugin_github_github__issue_read"]
+  "mcp__plugin_github_github__issue_read",
+  "Bash(gh pr list:*)", "Bash(gh pr view:*)", "Bash(gh issue view:*)", "Bash(ls:*)", "Bash(mkdir:*)",
+  "Bash(mv:*)", "Bash(date:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: QA

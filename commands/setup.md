@@ -1,7 +1,11 @@
 ---
 description: "Set up engineer-agent at the user level"
 model: haiku
-allowed-tools: ["Bash", "Read", "Write", "Glob"]
+allowed-tools: ["Read", "Write", "Glob",
+  "Bash(git remote get-url:*)", "Bash(mkdir:*)", "Bash(crontab -l)", "Bash(spy auth:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-mcp.sh auth:*)",
+  "Bash(bash ${CLAUDE_PLUGIN_ROOT}/scripts/install-jobs.sh:*)",
+  "Bash(bash ${CLAUDE_PLUGIN_ROOT}/scripts/migrate-poll-to-jobs.sh:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent Setup

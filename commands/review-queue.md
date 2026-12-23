@@ -2,7 +2,20 @@
 description: "Review and approve/reject queued engineer-agent work items"
 model: sonnet
 argument-hint: "[filter: pr|slack|ticket|investigation|ticket-plan|doc|spec|design|refinement|qa|audit|codify] [--all] [--project <slug>]"
-allowed-tools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Agent", "AskUserQuestion", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__slite__list-channels", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue"]
+allowed-tools: ["Read", "Write", "Edit", "Glob", "Grep", "Agent", "AskUserQuestion", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__slite__list-channels", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue",
+  "Bash(gh auth status:*)", "Bash(gh pr view:*)", "Bash(gh pr list:*)", "Bash(gh pr diff:*)",
+  "Bash(gh pr review:*)", "Bash(gh pr create:*)", "Bash(gh issue view:*)", "Bash(gh issue list:*)",
+  "Bash(gh issue comment:*)", "Bash(gh issue create:*)", "Bash(git fetch origin:*)",
+  "Bash(git checkout -b:*)", "Bash(git switch -c:*)", "Bash(git add:*)", "Bash(git commit:*)",
+  "Bash(git restore:*)", "Bash(git rm --cached:*)", "Bash(git ls-remote:*)",
+  "Bash(git push -u origin:*)", "Bash(git push --no-verify -u origin:*)", "Bash(spy:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-mcp.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/queue-list.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/queue-reject.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-event.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/draft-lint.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/notify.sh:*)", "Bash(ls:*)", "Bash(mkdir:*)", "Bash(mv:*)",
+  "Bash(date:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: Review Queue

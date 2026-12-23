@@ -2,17 +2,22 @@
 description: "Headlessly execute (approve/reject) a single queue item — used by the ntfy remote-approval listener"
 model: sonnet
 argument-hint: "<item-id> <approve|reject> [reason...]"
-allowed-tools: ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__atlassian__createJiraIssue", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue"]
+allowed-tools: ["Read", "Write", "Edit", "Glob", "Grep", "mcp__slite__append-blocks", "mcp__slite__create-note", "mcp__atlassian__createJiraIssue", "mcp__atlassian__addCommentToJiraIssue", "mcp__atlassian__getTransitionsForJiraIssue", "mcp__atlassian__transitionJiraIssue",
+  "Bash(gh auth status:*)", "Bash(gh pr view:*)", "Bash(gh pr review:*)", "Bash(gh issue view:*)",
+  "Bash(gh issue comment:*)", "Bash(gh issue create:*)", "Bash(spy:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-mcp.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-event.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/queue-reject.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/notify.sh:*)", "Bash(ls:*)", "Bash(mkdir:*)", "Bash(mv:*)",
+  "Bash(date:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: Execute Item
 
-> **The `allowed-tools` list above is a second gate on top of the listener's `--allowedTools`; both
-> must name a verb.** This command runs unattended, and a permission prompt in a headless run is a
-> denial — an unlisted MCP write verb means the action silently never happens and the item strands in
-> `drafts/`, the exact failure mode docs/architecture/headless-runs.md documents for the poll's `gh`/Slack allowlists.
-> (`mcp__atlassian__createJiraIssue`, needed by `code-audit-finding`, was missing here until the
-> investigation work added the comment verbs alongside it.)
+> **The `allowed-tools` list above adds to the listener's `--allowedTools`; it never narrows it.**
+> A bare `Bash` here would let the run execute any command despite the listener's allowlist. A verb
+> in neither list is denied in a headless run, so the action silently never happens and the item
+> strands in `drafts/`.
 
 Execute the approved or rejected action for a single queue item, non-interactively.
 This is the headless entry point that `scripts/approval-listener.sh` invokes when you tap

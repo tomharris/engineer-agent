@@ -1,9 +1,14 @@
 ---
 description: "Vet new review comments on your PR against the code and ticket AC, then fix the ones you pick and reply on their threads"
 argument-hint: "[pr-url-or-number] [--project <slug>]"
-allowed-tools: ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "AskUserQuestion",
+allowed-tools: ["Read", "Edit", "Write", "Glob", "Grep", "AskUserQuestion",
   "mcp__atlassian__getJiraIssue",
-  "mcp__atlassian__listJiraIssueComments"]
+  "mcp__atlassian__listJiraIssueComments",
+  "Bash(gh repo view:*)", "Bash(gh pr view:*)", "Bash(gh pr comment:*)", "Bash(gh issue view:*)",
+  "Bash(gh api -X POST repos/*/pulls/*/comments/*/replies *)", "Bash(git fetch origin:*)",
+  "Bash(git add:*)", "Bash(git commit:*)", "Bash(git restore:*)", "Bash(git push)",
+  "Bash(git push --no-verify)", "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/pr-feedback.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/draft-lint.sh:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: Vet Feedback

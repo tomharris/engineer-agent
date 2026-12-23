@@ -2,7 +2,8 @@
 description: "Manually add a Jira ticket or GitHub issue to the implementation queue"
 model: haiku
 argument-hint: "<jira-key|jira-url|github-url|owner/repo#N> [--project <slug>] [--no-draft] [--investigate|--implement]"
-allowed-tools: ["Bash", "Read", "Write", "Glob", "Grep", "AskUserQuestion", "mcp__atlassian__getJiraIssue"]
+allowed-tools: ["Read", "Write", "Glob", "Grep", "AskUserQuestion", "mcp__atlassian__getJiraIssue",
+  "Bash(gh issue view:*)", "Bash(ls:*)", "Bash(mkdir:*)", "Bash(mv:*)", "Bash(date:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: Add Ticket

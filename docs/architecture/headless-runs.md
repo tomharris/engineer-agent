@@ -7,6 +7,14 @@ from a run that failed silently):
 - **`--permission-mode` is not enough on its own — pass `--allowedTools`.** Only a built-in set of
   Bash commands (`ls`, `cat`, `grep`, read-only `git`, …) is auto-approved. `gh` and `spy` are not
   in it, so they prompt in every mode, and a prompt in `-p` is a denial.
+- **A slash command's `allowed-tools` adds to `--allowedTools`; it does not narrow it.** On CLI
+  2.1.357 a `-p` run allowlisted to `Read` still ran an arbitrary script when the command's
+  frontmatter said `Bash`. So `commands/*.md` list specific `Bash(...)` rules, never bare `Bash`
+  (`tests/command-allowlist.test.sh`). Matching rules, from the same probe:
+  `${CLAUDE_PLUGIN_ROOT}` expands; a rule for `script.sh` does not cover `bash script.sh`; a rule for
+  `bash script.sh` does not cover `bash "script.sh"`; every part of a pipe or `&&` chain needs its own
+  rule. `ls`/`mv`/`mkdir` rules do not reach outside the working directory, which bare `Bash` did, so
+  the queue needs `permissions.additionalDirectories` (or `--add-dir`) in the default mode.
 - **Allowlist a CLI's read-only *preflight* verbs, not just its data verbs.** The model routinely
   probes a tool's health before using it (`gh auth status`, `gh --version`, `slack-mcp.sh auth`);
   when the probe is denied it concludes the **whole CLI is unavailable** and abandons every source
