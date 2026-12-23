@@ -160,7 +160,7 @@ _gr_fields() {
   [ -n "$board" ] && printf '%s' ' projectItems(first: 50) { pageInfo { hasNextPage } nodes { id isArchived project { id number owner { ... on Organization { login } ... on User { login } } } status: fieldValueByName(name: $field) { ... on ProjectV2ItemFieldSingleSelectValue { name } } } }'
   [ "$linked" = 1 ] && printf '%s' ' closedByPullRequestsReferences(first: 1, includeClosedPrs: false) { totalCount } linkedBranches(first: 1) { totalCount } xrefs: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: 100) { totalCount nodes { ... on CrossReferencedEvent { source { ... on PullRequest { state } } } } }'
   [ "$blockers" = 1 ] && printf '%s' ' blockedBy(first: 50) { totalCount nodes { state closedAt } }'
-  [ "$reopen" = 1 ] && printf '%s' " $GR_REOPEN_FIELDS comments(last: 100) { totalCount nodes { createdAt body } }"
+  [ "$reopen" = 1 ] && printf '%s' " $GR_REOPEN_FIELDS comments(last: 100) { totalCount nodes { createdAt body author { login } } }"
   return 0
 }
 
@@ -344,12 +344,74 @@ gr_reopen_epoch() {
 
 # gr_queue_sid <issue-json> <owner/repo#N> <action> — the queue identity. address-feedback keys
 # each reopen cycle separately (<sid>@reopen-<epoch>) so a handled issue can be picked again
-# after it is reopened, but never twice for the same reopen. Empty: no reopen to key on.
+# after it is reopened. Empty: no reopen to key on. gr_feedback_next adds the follow-up suffix.
 gr_queue_sid() {
   local e
   [ "$3" = address-feedback ] || { printf '%s' "$2"; return 0; }
   e="$(gr_reopen_epoch "$1")"
   [[ "$e" =~ ^[0-9]+$ ]] && printf '%s@reopen-%s' "$2" "$e"
+}
+
+# gr_feedback_through <item> — epoch of the newest comment a feedback item covered, recorded by bash
+# at the pick. An item from before that record is dated by its queue filename (UTC); else empty.
+gr_feedback_through() {
+  local v
+  v="$(cat "${EA_AGENT_DIR}/state/pr-pipeline/${1%.md}/feedback_through" 2>/dev/null)"
+  if ! [[ "$v" =~ ^[0-9]+$ ]] && [[ "$1" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})- ]]; then
+    v="$(epoch_of_iso "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}T${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]}Z")"
+  fi
+  [[ "$v" =~ ^[0-9]+$ ]] && printf '%s' "$v"
+}
+
+# gr_feedback_prior <reopen-sid> — "<queue-dir>|<item>|<through epoch>" for the item that decides
+# this reopen: a live one if any, else the one covering the newest comment. Nothing when unhandled.
+gr_feedback_prior() {
+  local f sid dir item through best="" top=-1
+  while IFS= read -r f; do
+    sid="$(fm "$f" source_id)"
+    case "$sid" in
+      "$1") ;;
+      "$1"-c*) [[ "${sid#"$1"-c}" =~ ^[0-9]+$ ]] || continue ;;
+      *) continue ;;
+    esac
+    [ "$(type_family "$(fm "$f" type)")" = "$(type_family ticket)" ] || continue
+    dir="$(basename "$(dirname "$f")")" item="$(basename "$f")"
+    case "$dir" in incoming|drafts) printf '%s|%s|\n' "$dir" "$item"; return 0 ;; esac
+    through="$(gr_feedback_through "$item")"
+    if [ "${through:-0}" -gt "$top" ]; then top="${through:-0}" best="${dir}|${item}|${through}"; fi
+  done < <(queue_items)
+  [ -z "$best" ] || printf '%s\n' "$best"
+}
+
+# gr_feedback_next <issue-json> <owner/repo#N> <trusted-logins newline list> — "<sid>|<since>" for
+# the feedback to handle now (rc 0), or why there is none (rc 1). The first run of a reopen has the
+# plain reopen sid and no <since>. Once that run is completed, a newer comment by a trusted author
+# is new work: <sid>-c<epoch of the newest one>, covering the comments after <since> (ISO).
+gr_feedback_next() {
+  local base dir item through day newest pid
+  base="$(gr_queue_sid "$1" "$2" address-feedback)"
+  [ -n "$base" ] || { echo "reopened_with_feedback: never reopened"; return 1; }
+  IFS='|' read -r dir item through <<< "$(gr_feedback_prior "$base")"
+  [ -n "$dir" ] || { printf '%s|\n' "$base"; return 0; }
+  day="$(iso_of_epoch "${base##*@reopen-}")"; day="${day%%T*}"
+  case "$dir" in
+    completed) ;;
+    rejected) echo "feedback from the ${day} reopen was rejected"; return 1 ;;
+    *) echo "feedback from the ${day} reopen is already queued (${dir})"; return 1 ;;
+  esac
+  newest=""
+  [ -z "$through" ] || newest="$(jq -r --arg t "$3" --arg since "$(iso_of_epoch "$through")" "$_GR_FEEDBACK_JQ"'
+    | ($t | ascii_downcase | split("\n") | map(select(. != ""))) as $ok
+    | [$fb[] | select((.author.login // "" | ascii_downcase) as $l | $l != "" and ($ok | index($l)) != null) | .createdAt]
+    | max // ""' "$1" 2>/dev/null)"
+  newest="$(epoch_of_iso "$newest")"
+  [[ "$newest" =~ ^[0-9]+$ ]] || { echo "feedback from the ${day} reopen already handled (${item%.md}); no newer trusted comment"; return 1; }
+  # The earlier run's pipeline may still be pushing to the same PR branch.
+  pid="$(head -1 "${EA_AGENT_DIR}/state/pr-pipeline/${item%.md}/lock/pid" 2>/dev/null)"
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    echo "new feedback waits for the PR pipeline of ${item%.md}"; return 1
+  fi
+  printf '%s-c%s|%s\n' "$base" "$newest" "$(iso_of_epoch "$through")"
 }
 
 # gr_init — rc 1 with GR_ERR set when gh/jq are missing. Call directly, not in $(...).
@@ -413,7 +475,7 @@ _gr_rejection_expired() {
 # eligible, or a reason (rc 2) on error. A failed search aborts rather than falling through.
 # AR_TRACE=1 logs every verdict to stderr; AR_EVAL_ALL=1 keeps evaluating after the pick.
 gr_select() {
-  local slug="$1" idx="$2" n j p name q count k sid qsid action pick="" reason need_me=0 hit fields board bo bn bf after page more on_board
+  local slug="$1" idx="$2" n j p name q count k sid action trusted pick="" reason need_me=0 hit fields board bo bn bf after page more on_board
   local -a vars
   jobs_cfg_load
   n="$(_arc "projects.${slug}.job.${idx}.rule_count")"
@@ -428,6 +490,7 @@ gr_select() {
   fields="$(_gr_fields "$slug" "$idx")"
   board="$(gr_board "$slug" "$idx")"
   action="$(gr_job_action "$slug" "$idx")"
+  trusted="$(_arcl "projects.${slug}.job.${idx}.trusted_authors")"
   IFS="	" read -r bo bn bf <<< "$board"
 
   j=0
@@ -485,16 +548,19 @@ gr_select() {
         k=$((k+1))
         sid="$(jq -r '"\(.repository.nameWithOwner // "")#\(.number // "")"' "$TMPD/issue.json")"
         [[ "$sid" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]+$ ]] || { _ar_trace "  ?  skip  not an issue"; continue; }
-        qsid="$(gr_queue_sid "$TMPD/issue.json" "$sid" "$action")"
-        [ -n "$qsid" ] || { _ar_trace "  ${sid}  skip  reopened_with_feedback: never reopened"; continue; }
+        if [ "$action" = address-feedback ]; then
+          reason="$(gr_feedback_next "$TMPD/issue.json" "$sid" "$trusted")" || { _ar_trace "  ${sid}  skip  ${reason}"; continue; }
+        fi
         if gr_blocked "$slug" "$idx" "$sid"; then
           _ar_trace "  ${sid}  skip  waiting for changed inputs"
           continue
         fi
-        hit="$(queue_lookup ticket "$qsid")"
-        if [ -n "$hit" ] && ! { [ "$action" = implement-next ] && _gr_rejection_expired "$TMPD/issue.json" "$qsid" "${hit%%	*}"; }; then
-          _ar_trace "  ${sid}  skip  already queued (${hit%%	*})"
-          continue
+        if [ "$action" = implement-next ]; then
+          hit="$(queue_lookup ticket "$sid")"
+          if [ -n "$hit" ] && ! _gr_rejection_expired "$TMPD/issue.json" "$sid" "${hit%%	*}"; then
+            _ar_trace "  ${sid}  skip  already queued (${hit%%	*})"
+            continue
+          fi
         fi
         if reason="$(gr_eval "$TMPD/issue.json" "$p" "$slug" "$idx")" && reason="$(_gr_kind_skip "$TMPD/issue.json" "$slug")"; then
           if [ -z "$pick" ]; then
@@ -602,35 +668,37 @@ gr_untrusted_reason() {
 # One fetch feeds the queue item, both trust checks and the branch decision, so the model reads
 # exactly the text that was checked and the branch comes from GitHub's PR fields, never issue text.
 
-# _GR_FEEDBACK_JQ — defines $r (latest reopen), $w (the close it undid; $r if none is known) and $fb
-# (comments after $w) on the fetched issue. The window starts at the close, not the reopen: GitHub's
+# _GR_FEEDBACK_JQ — defines $r (latest reopen), $w (the close it undid; $r if none is known; $since
+# when that is later) and $fb (comments after $w) on the issue: a fetch or a search node. Needs
+# --arg since: "", or the ISO time an earlier run of this reopen covered. The window starts at the close, not the reopen: GitHub's
 # "Reopen with comment" stamps the comment at, or a second before, the reopen. Comments the pipeline
 # posted (EA_OWN_COMMENT_PREFIX) are dropped first: they carry model text under a trusted login.
 _GR_FEEDBACK_JQ='def own: (.body // "") | startswith("engineer-agent: ");
-  (.data.repository.issue | ([.comments.nodes[]? | select(own)] | length) as $n
+  ((.data.repository.issue // .) | ([.comments.nodes[]? | select(own)] | length) as $n
     | if $n == 0 then . else .comments.nodes |= map(select(own | not)) | .comments.totalCount -= $n end) as $i
   | ([$i.reopens.nodes[]? | select(.__typename == "ReopenedEvent")] | max_by(.createdAt)) as $ev
   | ($ev.createdAt // "") as $r
-  | ([$i.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt <= $r) | .createdAt] | max // $r) as $w
+  | ([$i.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt <= $r) | .createdAt] | max // $r) as $c
+  | ([$c, $since] | max) as $w
   | [$i.comments.nodes[]? | select($r != "" and .createdAt > $w)] as $fb'
 
-# gr_feedback_state <fetch-json> — "ok", or why the issue is no longer eligible (re-checked on the
+# gr_feedback_state <fetch-json> [since] — "ok", or why the issue is no longer eligible (re-checked on the
 # fetch: the issue may have changed since selection).
 gr_feedback_state() {
-  jq -r "$_GR_FEEDBACK_JQ"'
+  jq -r --arg since "${2:-}" "$_GR_FEEDBACK_JQ"'
     | if $r == "" then "never reopened"
       elif ($i.state // "") != "OPEN" then "not open"
       elif ([$i.reopens.nodes[]? | select(.__typename == "ClosedEvent" and .createdAt > $r)] | length) > 0 then "closed again since the last reopen"
-      elif ($fb | length) == 0 then "no comment since it was closed"
+      elif ($fb | length) == 0 then (if $since == "" then "no comment since it was closed" else "no comment since \($since)" end)
       else "ok" end' "$1" 2>/dev/null || echo "unreadable issue JSON"
 }
 
-# gr_feedback_untrusted_reason <fetch-json> <trusted-logins newline list> — empty when the reopener
+# gr_feedback_untrusted_reason <fetch-json> <trusted-logins newline list> [since] — empty when the reopener
 # and every author and editor of a comment since the close the reopen undid is trusted. A truncated comment list
 # that may hide part of the feedback fails closed.
 gr_feedback_untrusted_reason() {
   [ -n "$2" ] || { echo "no trusted_authors configured"; return 0; }
-  jq -r --arg t "$2" "$_GR_FEEDBACK_JQ"'
+  jq -r --arg t "$2" --arg since "${3:-}" "$_GR_FEEDBACK_JQ"'
     | ($t | ascii_downcase | split("\n") | map(select(. != ""))) as $ok
     | def trusted(l): (l // "" | ascii_downcase) as $l | $l != "" and ($ok | index($l)) != null;
       if (trusted($ev.actor.login) | not) then "reopened by \($ev.actor.login // "(deleted user)"), not a trusted author"
@@ -644,19 +712,24 @@ gr_feedback_untrusted_reason() {
       end' "$1"
 }
 
-# gr_feedback_md <fetch-json> — the feedback comments as markdown, oldest first.
+# gr_feedback_newest <fetch-json> [since] — epoch of the newest feedback comment.
+gr_feedback_newest() {
+  epoch_of_iso "$(jq -r --arg since "${2:-}" "$_GR_FEEDBACK_JQ"' | [$fb[].createdAt] | max // ""' "$1" 2>/dev/null)"
+}
+
+# gr_feedback_md <fetch-json> [since] — the feedback comments as markdown, oldest first.
 gr_feedback_md() {
-  jq -r "$_GR_FEEDBACK_JQ"'
-    | "Reopened \($r) by @\($ev.actor.login // "unknown"). Comments since it was closed (\($w)):\n",
+  jq -r --arg since "${2:-}" "$_GR_FEEDBACK_JQ"'
+    | "Reopened \($r) by @\($ev.actor.login // "unknown"). Comments since \(if $since == "" then "it was closed" else "the last feedback run" end) (\($w)):\n",
       ($fb | sort_by(.createdAt)[] | "### @\(.author.login // "unknown") — \(.createdAt)\n\n\(.body // "")\n")' "$1"
 }
 
-# gr_trusted_comments_md <fetch-json> <trusted-logins newline list> — the issue's comments as a
+# gr_trusted_comments_md <fetch-json> <trusted-logins newline list> [since] — the issue's comments as a
 # "## Comments" markdown section: only those whose author and every editor is trusted. Untrusted and
 # unfetched comments are counted, never shown, so a reader knows context is missing. Comments that
 # gr_feedback_md prints are left out. Prints nothing when there are none.
 gr_trusted_comments_md() {
-  jq -r --arg t "$2" "$_GR_FEEDBACK_JQ"'
+  jq -r --arg t "$2" --arg since "${3:-}" "$_GR_FEEDBACK_JQ"'
     | ($t | ascii_downcase | split("\n") | map(select(. != ""))) as $ok
     | def trusted(l): (l // "" | ascii_downcase) as $l | $l != "" and ($ok | index($l)) != null;
       (($i.comments.nodes // []) - $fb | sort_by(.createdAt)) as $all

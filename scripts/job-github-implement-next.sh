@@ -2,7 +2,7 @@
 # job-github-implement-next.sh — the github-issues / implement-next scheduled job: pick the next
 # issue by the job's rules, queue it, and (only with both autonomy tiers) claim and implement it.
 # Also serves github-issues / address-feedback: the same sequence for an issue reopened with
-# feedback comments, keyed per reopen cycle, with the comments since the reopen in the item, their
+# feedback comments, keyed per reopen and per later round of comments, with those comments in the item, their
 # authors under the trust gate, and the fix pushed to the original PR's branch while that PR is open.
 #
 # Usage: job-github-implement-next.sh --job <project>.<id> --errors <file> --items <file> [--budget <usd>]
@@ -107,20 +107,19 @@ if [ "${EA_WORKFLOW_READINESS:-}" = 1 ] && [ "$ACTION" = implement-next ]; then
   decision="$(jq -r .decision <<< "$assessment")"
   [ "$decision" = implement ] || defer_selection "$KEY readiness: $decision (see state/readiness)"
 fi
-# Scope decisions and answers to the issue's open questions often live only in comments.
-gr_trusted_comments_md "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")" >> "$TMPD/body"
-SID="$KEY" SHORT="gh-${NUM}"
+SID="$KEY" SHORT="gh-${NUM}" SINCE=""
 if [ "$ACTION" = address-feedback ]; then
   # Re-checked on this fetch, which is what the item and the trust gate are built from.
-  st="$(gr_feedback_state "$TMPD/issue.json")"
+  st="$(gr_feedback_next "$TMPD/issue.json" "$KEY" "$(_arcl "${P}.trusted_authors")")" \
+    || { log "${KEY} no longer eligible: ${st}"; exit 0; }
+  IFS='|' read -r SID SINCE <<< "$st"
+  st="$(gr_feedback_state "$TMPD/issue.json" "$SINCE")"
   [ "$st" = ok ] || { log "${KEY} no longer eligible: ${st}"; exit 0; }
-  SID="$(gr_queue_sid "$TMPD/issue.json" "$KEY" "$ACTION")"
-  [ -n "$SID" ] || { log "${KEY}: no reopen to key on"; exit 0; }
-  hit="$(queue_lookup ticket "$SID")"
-  [ -z "$hit" ] || { log "${SID} already queued (${hit%%	*})"; exit 0; }
-  REOPEN_EPOCH="${SID##*@reopen-}"
+  FB_THROUGH="$(gr_feedback_newest "$TMPD/issue.json" "$SINCE")"
+  [[ "$FB_THROUGH" =~ ^[0-9]+$ ]] || { err "${KEY}: unreadable feedback timestamps"; exit 1; }
+  FB_CYCLE="${SID##*@reopen-}"
   SHORT="gh-${NUM}-feedback"
-  gr_feedback_md "$TMPD/issue.json" > "$TMPD/feedback"
+  gr_feedback_md "$TMPD/issue.json" "$SINCE" > "$TMPD/feedback"
   prefix="$("${PLUGIN_ROOT}/scripts/ea-config.sh" dump 2>/dev/null | awk -F= '$1=="agent.branch_prefix" {print $2; exit}')"
   prefix="${prefix:-engineer-agent}"
   IFS='|' read -r FB_MODE FB_BRANCH FB_PR FB_REPO <<< "$(gr_feedback_branch "$TMPD/issue.json" "$SLUG" "$prefix")"
@@ -130,10 +129,12 @@ if [ "$ACTION" = address-feedback ]; then
   fi
   if [ "${FB_MODE:-}" != reuse ]; then
     FB_MODE=new
-    FB_BRANCH="${prefix}/issue-${NUM}-$(branch_slug "$(jq -r "${I}.title // \"\"" "$TMPD/issue.json")")-feedback-${REOPEN_EPOCH}"
+    FB_BRANCH="${prefix}/issue-${NUM}-$(branch_slug "$(jq -r "${I}.title // \"\"" "$TMPD/issue.json")")-feedback-${FB_CYCLE}"
   fi
   [[ "$FB_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || { err "${KEY}: unusable feedback branch name"; exit 1; }
 fi
+# Scope decisions and answers to the issue's open questions often live only in comments.
+gr_trusted_comments_md "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")" "$SINCE" >> "$TMPD/body"
 jq -r "${I}.labels.nodes[]?.name // empty" "$TMPD/issue.json" > "$TMPD/labels"
 prio=normal
 grep -qiE '^(priority:[[:space:]]*high|urgent)$' "$TMPD/labels" && prio=urgent
@@ -176,10 +177,11 @@ write_ticket_item --path "$DRAFT" --type ticket --source github --source-url "$U
   --labels-file "$TMPD/labels" --kind-method default --body-file "$TMPD/body"
 if [ "$ACTION" = address-feedback ]; then
   { printf '\n## Feedback\n\n'; cat "$TMPD/feedback"; } >> "$DRAFT"
-  fm_set "$DRAFT" feedback_reopen "$REOPEN_EPOCH"
+  fm_set "$DRAFT" feedback_reopen "${FB_CYCLE%%-*}"
   # The branch the confined run lands on, decided here from GitHub's PR fields. Read by
   # run_ticket_implementation from state, never from the item, which a model may have written.
   mkdir -p "${PR_PIPELINE_DIR}/${ITEM%.md}"
+  printf '%s\n' "$FB_THROUGH" > "${PR_PIPELINE_DIR}/${ITEM%.md}/feedback_through" || exit 1
   if [ "$FB_MODE" = reuse ]; then
     printf '%s\n' "$FB_REPO" > "${PR_PIPELINE_DIR}/${ITEM%.md}/feedback_repo" || exit 1
   fi
@@ -219,7 +221,7 @@ elif [ -n "$repick" ]; then
 else
   gate="$(gr_untrusted_reason "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")")"
   if [ -z "$gate" ] && [ "$ACTION" = address-feedback ]; then
-    gate="$(gr_feedback_untrusted_reason "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")")"
+    gate="$(gr_feedback_untrusted_reason "$TMPD/issue.json" "$(_arcl "${P}.trusted_authors")" "$SINCE")"
   fi
 fi
 if [ -n "$gate" ]; then

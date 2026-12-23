@@ -18,8 +18,8 @@ jobs-tick.sh (every 60s; install-jobs.sh)
                            → push for Approve, or (implement + jira-claim) claim → confined run
       github-issues:implement-next  job-github-implement-next.sh: same shape, gr_select,
                            gh-claim.sh, tier github-claim
-      github-issues:address-feedback  same handler: a reopened issue, keyed per reopen,
-                           feedback comments in the item and the gate, branch decided by bash
+      github-issues:address-feedback  same handler: a reopened issue, keyed per reopen and
+                           later round of comments, feedback comments in the item and the gate, branch decided by bash
       github:pr-watch      job-github-pr-watch.sh: ledger → recorded branch → PR → one GraphQL read
                            → push once per condition (CI failing, check stuck, new review/comment)
       slack:cr-qa          job-slack-cr-qa.sh: tiers → Slack read → crqa_candidates → status → ticket trust
@@ -593,7 +593,17 @@ shared.
 - **Identity**: `source_id` is `<owner/repo#N>@reopen-<epoch of the reopen>`, so the absorbing
   terminal rule (`references/queue-reconciliation.md`) still holds per reopen cycle: the same reopen
   is never picked twice, a later reopen is a new item. The ledger keeps the plain key, so
-  `gh-claim.sh` (which accepts the `@reopen-<digits>` form) and `pr-pipeline.sh` need nothing new.
+  `gh-claim.sh` (which accepts the `@reopen-<digits>[-c<digits>]` form) and `pr-pipeline.sh` need
+  nothing new.
+- **Later rounds** (`gr_feedback_next`): once the reopen's newest item is in `completed/`, a comment
+  by a trusted author after the ones it covered starts another round, `source_id`
+  `…@reopen-<epoch>-c<epoch of the newest trusted comment>`. "Covered" is
+  `state/pr-pipeline/<item>/feedback_through`, written by bash at the pick; an older item falls back
+  to its queue filename's time. `## Feedback` and `gr_feedback_untrusted_reason` then cover only the
+  later comments; the handled ones move to `## Comments`. Only trusted comments trigger a round,
+  because anyone can comment on a public issue, and `engineer-agent: ` comments never do, or the
+  pipeline would feed itself. An item in `drafts/` or `rejected/` blocks new rounds, and so does a
+  live PR pipeline of the earlier item, which may still push to the same branch.
 - **Text and trust**: one fetch (`gr_issue_fetch`) supplies the item's `## Feedback` section
   (comments since that close), `ticket.md` for the review guard, and both trust checks. Unattended
   needs the usual issue checks plus `gr_feedback_untrusted_reason`: the reopener and every author and

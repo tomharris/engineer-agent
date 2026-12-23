@@ -30,6 +30,7 @@ def pick(store, item, source, job, run):
     if not re.fullmatch(r"[A-Za-z0-9._-]+\.md", item):
         raise ValueError("invalid queue item")
     issue, _, cycle = source.partition("@reopen-")
+    cycle = cycle.rpartition("-c")[2]
     policy = hashlib.sha256(sys.stdin.buffer.read()).hexdigest()
     try:
         store.start(issue, item, policy, pick=(job, run or None, int(cycle) if cycle else None))
