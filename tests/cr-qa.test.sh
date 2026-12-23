@@ -83,6 +83,10 @@ jq -n '{fields: {summary: "Hourly schedule", description: "AC1: schedule is regi
     {author: {accountId: "acc-tom"}, created: "2026-11-10T10:00:00.000-0700", body: "QA passed for https://github.com/o/r/pull/1\n\nOWN-PASS-COMMENT"},
     {author: {accountId: "acc-tom"}, created: "2026-11-10T11:00:00.000-0700", body: "QA could not run for https://github.com/o/r/pull/1\n\nOWN-NOTRUN-COMMENT"},
     {author: {accountId: "acc-tom"}, created: "2026-11-10T11:00:00.000-0700", body: "CR/QA skipped: OWN-SKIP-COMMENT"},
+    {author: {accountId: "acc-tom"}, created: "2026-11-10T11:30:00.000-0700", body: "_Investigation by engineer-agent — web @ deadbee, 2026-11-10T18:30:00Z. Read-only; no code changes._\n\nOWN-FINDINGS-FIRST"},
+    {author: {accountId: "acc-tom"}, created: "2026-11-10T11:30:00.000-0700", body: "{_}Investigation by engineer-agent — web @ deadbee, 2026-11-10T18:30:00Z. Read-only; no code changes.{_}\r\n\r\nOWN-FINDINGS-BRACED"},
+    {author: {accountId: "acc-tom"}, created: "2026-11-10T11:30:00.000-0700", body: "ticket: ENG-7\r\n\r\n_Investigation by engineer-agent — web @ deadbee, 2026-11-10T18:30:00Z. Read-only; no code changes._\r\n\r\nOWN-FINDINGS-HEADER"},
+    {author: {accountId: "acc-tom"}, created: "2026-11-10T11:30:00.000-0700", body: "bq. _Investigation by engineer-agent — web @ deadbee, 2026-11-10T18:30:00Z. Read-only; no code changes._\n\nGo with option 2"},
     {author: {accountId: "acc-tom"}, created: "2026-11-10T12:00:00.000-0700", body: "Retested: the QA failed for one run, then passed"}]},
   attachment: [
     {id: "101", filename: "ENG-7-qa.py", author: {accountId: "acc-tom"}},
@@ -102,6 +106,10 @@ grep -q "OWN-FAIL-COMMENT" "$TMP/qa/ticket.md" && bad "own QA-failed comment lea
 grep -q "OWN-PASS-COMMENT" "$TMP/qa/ticket.md" && bad "own QA-passed comment leaked" || ok "own QA-passed comment dropped"
 grep -q "OWN-NOTRUN-COMMENT" "$TMP/qa/ticket.md" && bad "own QA-could-not-run comment leaked" || ok "own QA-could-not-run comment dropped"
 grep -q "OWN-SKIP-COMMENT" "$TMP/qa/ticket.md" && bad "own CR/QA comment leaked" || ok "own CR/QA comment dropped"
+for c in FIRST BRACED HEADER; do
+  grep -q "OWN-FINDINGS-$c" "$TMP/qa/ticket.md" && bad "own investigation findings leaked ($c)" || ok "own investigation findings dropped ($c)"
+done
+has "person's reply quoting the findings kept" "Go with option 2" "$(cat "$TMP/qa/ticket.md")"
 has "human comment mentioning QA kept" "Retested: the QA failed for one run" "$(cat "$TMP/qa/ticket.md")"
 eq "only the trusted script attachments" "101${TAB}ENG-7-qa.py
 105${TAB}ENG-7-qa.php" "$(cat "$TMP/qa/scripts.tsv")"
