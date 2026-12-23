@@ -189,6 +189,26 @@ not a pass: say which ones and why, and set the result to `partial`. Never claim
 without its output (a `php -l` "pass" reported without running `php` shipped a parse error that
 failed every CI job).
 
+#### Browser test data
+
+Skip this when the change has no user-visible behavior. Otherwise `after_pr` may browser-test the PR
+against a development database, and a criterion whose data is missing there keeps the PR in draft.
+Unit-test mocks do not count: the browser sees only real records. Before the first edit:
+
+1. For each acceptance criterion, name the records and account state needed to see it on screen,
+   empty and error states included.
+2. Look for that data in the seeds and browser fixtures the repo's CLAUDE.md describes. Do not assume
+   it exists because the feature does.
+3. Create what is missing, in this branch, the way the repo documents it: a development seed when the
+   repo owns the data, else its browser-fixture convention. Fixtures are deterministic, safe to
+   re-run, and add their own records and accounts; they never change or delete existing ones.
+4. In the PR body, add a **Test data** table: criterion, the seed or fixture that supplies it, and
+   the account or URL that shows it.
+
+If the repo has no convention for data it does not own, or you cannot tell how to create a record, do
+not invent one: put the criterion in the table as `missing`, say what is needed, and record it as
+`deferred` in the ledger. Say which fixtures you could not execute here.
+
 **Exit condition — write it down before the first edit.** From the Definition of done and the
 acceptance criteria, state a checkable predicate: the exact command(s) that must pass (the run's
 validate command when it names one) plus each criterion you can check. Every pass then:
@@ -227,6 +247,7 @@ Review the diff for (scoped-to-self-review version of `review-pr`'s checklist):
 - **Correctness** — logic errors, off-by-one, null/undefined handling, missing edge cases
 - **Bugs** — race conditions, resource cleanup, security (injection, auth), error-handling gaps
 - **Tests** — is the new behavior actually covered? Are assertions meaningful, not vacuous?
+- **Browser test data** — does every user-visible criterion have a seed or fixture, or a `missing` row?
 - **Scope & conventions** — follows the repo's CLAUDE.md patterns; no unrelated refactors; no
   leftover debug output, dead code, or secrets in the diff
 - **Stray files** — list what the branch adds with
@@ -369,7 +390,8 @@ here: do **not** run `gh pr create` (that PR picks up the push). Report its PR n
 result. Otherwise use the prompt's branch as `--head` and add a line referencing the earlier PR
 it names after the attribution line.
 
-Then the **Intent block** from Step 1, then the changes summary and test results, then the
+Then the **Intent block** from Step 1, then the changes summary, the **Test data** table (Step 3, when
+the change is user-visible) and test results, then the
 **Findings & Disposition** ledger from the Implementation Result (when non-empty). This makes
 the PR self-contained as an intent + integrate record — a reviewer can see where the work came
 from, the goal, the definition of done, and how each finding was resolved without opening the

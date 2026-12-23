@@ -1331,6 +1331,12 @@ runs even after partial setup. Helpers inherit the scrubbed server environment
 and `EA_BROWSER_URL`, have 60 seconds each and run under the server lock.
 Use idempotent helpers that refuse non-test databases.
 
+These helpers run only after an attempt reports missing coverage. For data every
+attempt needs, load it from `browser.setup`, which runs in the branch's worktree
+before the first one. The implement-ticket skill has each run add the seeds or
+fixtures its acceptance criteria need, following the convention in the target
+repo's CLAUDE.md, so have `browser.setup` load that location too.
+
 Each attempt writes ordered criterion outcomes under `coverage/<full SHA>/`.
 Only observed failures enter repair. Missing fixtures or untested criteria
 block readiness without posting a defect. Legacy reports without structured
