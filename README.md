@@ -59,6 +59,17 @@ cd /path/to/another-project
 /engineer-agent add-project
 ```
 
+### Permissions
+
+Each command pre-approves only the shell commands it needs. Everything else follows your permission
+mode, including your project's own test and build commands and generated QA scripts. Outside `auto`
+mode, let commands move queue files without prompting by adding the data directory to
+`~/.claude/settings.json`:
+
+```json
+{ "permissions": { "additionalDirectories": ["~/.local/share/engineer-agent"] } }
+```
+
 ## Configuration
 
 Edit `~/.local/share/engineer-agent/engineer.yaml`:

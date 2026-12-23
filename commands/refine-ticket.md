@@ -2,8 +2,10 @@
 description: "Analyze existing tickets for scope, feasibility, testability, and sizing"
 model: sonnet
 argument-hint: "<jira-key|github-url|--jql \"...\"|--text \"...\"> [--project <slug>]"
-allowed-tools: ["Bash", "Read", "Write", "Glob", "Grep", "Agent", "AskUserQuestion",
-  "mcp__atlassian__getJiraIssue", "mcp__atlassian__searchJiraIssuesUsingJql"]
+allowed-tools: ["Read", "Write", "Glob", "Grep", "Agent", "AskUserQuestion",
+  "mcp__atlassian__getJiraIssue", "mcp__atlassian__searchJiraIssuesUsingJql",
+  "Bash(gh issue view:*)", "Bash(gh issue list:*)", "Bash(gh pr list:*)", "Bash(ls:*)",
+  "Bash(mkdir:*)", "Bash(mv:*)", "Bash(date:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: Refine Ticket

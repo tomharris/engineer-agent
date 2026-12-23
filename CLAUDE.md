@@ -156,6 +156,8 @@ docs/architecture/          detailed design rationale (read before changing that
 - Reference plugin files via `${CLAUDE_PLUGIN_ROOT}`, never a bare relative path (scheduled jobs
   run from `$HOME`). `references/` is plain markdown, not a skill: the drafting allowlist has `Read`
   but not `Skill`, and of `Agent` only `engineer-agent:adversarial-reviewer`.
+- Command `allowed-tools` list specific `Bash(...)` rules, never bare `Bash`: it adds to a headless
+  run's `--allowedTools`. A new script or CLI verb in a command needs its own rule.
 - Headless `claude -p` rules (details in `headless-runs.md`): pin `--permission-mode`; pass
   `--allowedTools` including read-only preflights (`gh auth status`, `gh --version`, Slack `auth`,
   `echo:*`); don't put `--allowedTools` last; use `Edit(//abs)` not `Write(path)`; `</dev/null`;

@@ -1,7 +1,8 @@
 ---
 description: "List, run, pause, or resume scheduled jobs (per-project, per-integration work on its own interval)"
 argument-hint: "[list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]"
-allowed-tools: ["Bash", "Read"]
+allowed-tools: ["Read",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: Scheduled Jobs

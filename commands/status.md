@@ -1,6 +1,9 @@
 ---
 description: "Show engineer-agent status: queue counts, discovery coverage, job health"
-allowed-tools: ["Bash", "Read", "Glob", "Grep"]
+allowed-tools: ["Read", "Glob", "Grep",
+  "Bash(gh auth status:*)", "Bash(spy auth:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/queue-status.sh:*)",
+  "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/slack-mcp.sh auth:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent Status

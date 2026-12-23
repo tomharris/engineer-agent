@@ -2,13 +2,16 @@
 description: "Generate a User Acceptance Testing (UAT) checklist from a list of GitHub issues / Jira tickets, grouped by feature area, or audit an existing QA kit's AC coverage (--audit)"
 model: sonnet
 argument-hint: "<ticket-or-issue> [more refs...] [--project <slug>] [--audit <artifact> [--compare <artifact>]]"
-allowed-tools: ["Bash", "Read", "Write", "Glob", "Grep", "AskUserQuestion",
+allowed-tools: ["Read", "Write", "Glob", "Grep", "AskUserQuestion",
   "mcp__atlassian__getJiraIssue",
   "mcp__atlassian__searchJiraIssuesUsingJql",
   "mcp__atlassian__listJiraIssueComments",
   "mcp__plugin_github_github__issue_read",
   "mcp__slite__get-note",
-  "Agent(engineer-agent:uat-auditor)"]
+  "Agent(engineer-agent:uat-auditor)",
+  "Bash(gh issue view:*)", "Bash(gh pr view:*)", "Bash(gh api \"repos/*/contents/*\" --jq .content)",
+  "Bash(base64 -d)", "Bash(bash ${CLAUDE_PLUGIN_ROOT}/scripts/uat-audit-scope.sh:*)", "Bash(ls:*)",
+  "Bash(mkdir:*)", "Bash(date:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: UAT Plan
@@ -157,7 +160,7 @@ Then drop tickets that are not build work. Write one TSV row per leaf ticket (`k
 strip tabs and newlines from values) and run:
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/uat-audit-scope.sh" [--project <slug>] < rows.tsv
+bash ${CLAUDE_PLUGIN_ROOT}/scripts/uat-audit-scope.sh [--project <slug>] < rows.tsv
 ```
 
 Each output line is `key<TAB>include|exclude<TAB>reason`. Audit only `include` tickets; list every

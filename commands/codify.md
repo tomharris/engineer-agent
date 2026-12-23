@@ -2,7 +2,9 @@
 description: "Capture recurring in-session learnings back into memory files, skill notes, or CLAUDE.md"
 model: sonnet
 argument-hint: "[--since <YYYY-MM-DD>|last-week] [--project <slug>]"
-allowed-tools: ["Bash", "Read", "Write", "Glob", "Grep"]
+allowed-tools: ["Read", "Write", "Glob", "Grep",
+  "Bash(ls:*)", "Bash(mkdir:*)", "Bash(date:*)",
+  "Bash(bash ${CLAUDE_PLUGIN_ROOT}/scripts/review-misses.sh:*)", "Bash(echo:*)"]
 ---
 
 # Engineer Agent: Codify Learnings
