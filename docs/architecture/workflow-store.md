@@ -42,7 +42,7 @@ leaves the outcome unresolved. `history` includes UTC epoch seconds, failure cat
 full heads when available.
 
 Each attempt uses the queue filename as its key under the lowercase owner/repo#number.
-`cycle` is the reopen epoch for feedback. `run` links the job to its scheduler receipt
+`cycle` is the reopen epoch for feedback, or the comment epoch for a later round on that reopen. `run` links the job to its scheduler receipt
 and is null for direct handler runs. The policy fingerprint hashes the configuration dump
 at selection. The observer stores no config contents, tracker text or approval credentials.
 Repeated registration of one item is idempotent. Distinct picks remain visible even if they

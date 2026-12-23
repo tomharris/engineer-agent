@@ -191,10 +191,61 @@ reset; write_config "[]"
 printf -- '---\ntype: ticket\nsource_id: "acme/web#1"\n---\n' > "$Q/completed/old-ticket-gh-1.md"
 eq "an issue handled before its reopen is eligible again" "acme/web#1 PICK" "$(verdicts)"
 printf -- '---\ntype: ticket\nsource_id: "acme/web#1@reopen-%s"\n---\n' "$R1" > "$Q/completed/fb-ticket-gh-1-feedback.md"
-eq "the same reopen is never picked twice" "acme/web#1 skip  already queued (completed)" "$(verdicts)"
+eq "the same reopen is never picked twice" "acme/web#1 skip  feedback from the 2025-11-08 reopen already handled (fb-ticket-gh-1-feedback); no newer trusted comment" "$(verdicts)"
 fb_issue 1 '.reopens.nodes += [{__typename: "ClosedEvent", createdAt: "2025-11-08T20:00:00Z"}, {__typename: "ReopenedEvent", createdAt: "2025-11-09T10:00:00Z", actor: {login: "lead"}}]
             | .comments.nodes += [{createdAt: "2025-11-09T11:00:00Z", body: "Still off", author: {login: "lead"}, userContentEdits: {totalCount: 0, nodes: []}}]'
 eq "a later reopen is a new cycle" "acme/web#1 PICK" "$(verdicts)"
+
+echo "== comments after the reopen was handled"
+HANDLED=20251108-120000-ticket-gh-1-feedback   # picked at 12:00Z, after the 11:00Z comment
+SKIPPED="acme/web#1 skip  feedback from the 2025-11-08 reopen already handled (${HANDLED}); no newer trusted comment"
+handled() { printf -- '---\ntype: ticket\nsource_id: "acme/web#1@reopen-%s"\n---\n' "$R1" > "$Q/$1/${HANDLED}.md"; }
+# later_comment <login> <body> [createdAt] — jq filter adding a comment.
+later_comment() {
+  printf '.comments.nodes += [{createdAt: "%s", body: "%s", author: {login: "%s"}, userContentEdits: {totalCount: 0, nodes: []}}] | .comments.totalCount += 1' \
+    "${3:-2025-11-09T11:00:00Z}" "$2" "$1"
+}
+reset; write_config "[]"; handled completed
+eq "no newer comment: not picked again" "$SKIPPED" "$(verdicts)"
+fb_issue 1 "$(later_comment lead "Still off on tablet")"
+eq "a newer trusted comment is new work" "acme/web#1 PICK" "$(verdicts)"
+fb_issue 1 "$(later_comment stranger "Still off on tablet")"
+eq "a newer untrusted comment is not" "$SKIPPED" "$(verdicts)"
+fb_issue 1 "$(later_comment tom "engineer-agent: browser test failed for acme/web#1")"
+eq "the pipeline's own comment is not" "$SKIPPED" "$(verdicts)"
+fb_issue 1 "$(later_comment lead "Still off on tablet")"
+mkdir -p "$EA_AGENT_DIR/state/pr-pipeline/$HANDLED/lock"; echo $$ > "$EA_AGENT_DIR/state/pr-pipeline/$HANDLED/lock/pid"
+eq "it waits while the earlier run's pipeline is alive" \
+  "acme/web#1 skip  new feedback waits for the PR pipeline of ${HANDLED}" "$(verdicts)"
+for d in drafts rejected; do
+  reset; handled "$d"; fb_issue 1 "$(later_comment lead "Still off on tablet")"
+  case "$d" in drafts) want="is already queued (drafts)" ;; *) want="was rejected" ;; esac
+  eq "an item in ${d}/ still blocks newer comments" "acme/web#1 skip  feedback from the 2025-11-08 reopen ${want}" "$(verdicts)"
+done
+
+echo "== job: a second round of comments on one reopen"
+C2=1762686000   # 2025-11-09T11:00:00Z
+new_round() { rm -f "$ST/pushed"; fb_issue 1 "$1"; run_job; }   # the git stub's HEAD is unpushed again
+reset; write_config "[implement, github-claim]"; run_job
+FIRST="$(done_item)"
+new_round "$(later_comment lead "Still off on tablet")"
+ITEM="$(ls "$Q/completed" | grep -vxF "$FIRST")"
+eq "the follow-up item has its own identity" "acme/web#1@reopen-${R1}-c${C2}|${R1}" \
+  "$(fm_of "$Q/completed/$ITEM" source_id)|$(fm_of "$Q/completed/$ITEM" feedback_reopen)"
+eq "only the new comment is feedback; the handled one is context" \
+  "Comments: The button is misaligned on mobile|Feedback: Still off on tablet" \
+  "$(awk '/^## / {h=$2} /^(Still off on tablet|The button is misaligned on mobile)$/ {print h ": " $0}' "$Q/completed/$ITEM" | paste -sd'|' -)"
+eq "it gets its own branch" "new|tom/issue-1-fix-thing-1-feedback-${R1}-c${C2}|7|acme/web#1" "$(branch_row "$ITEM")"
+: > "$CLAUDE_LOG"; new_round "$(later_comment lead "Still off on tablet")"
+eq "the follow-up is handled once" "0|0" "$(cat "$TMP/items")|$(grep -c . "$CLAUDE_LOG")"
+new_round "$(later_comment lead "Still off on tablet") | $(later_comment lead "And on desktop" 2025-11-10T11:00:00Z)"
+eq "a third round is picked too" "1|1" "$(cat "$TMP/items")|$(grep -c . "$CLAUDE_LOG")"
+
+reset; write_config "[implement, github-claim]"; run_job; FIRST="$(done_item)"; : > "$CLAUDE_LOG"
+new_round "$(later_comment lead "Still off on tablet") | $(later_comment stranger "Me too")"
+eq "an untrusted comment in the new round needs Approve" "1|0" "$(ls "$Q/drafts" | grep -c .)|$(grep -c . "$CLAUDE_LOG")"
+grep -qF "Unattended run not allowed: feedback comment by stranger, not a trusted author" "$Q/drafts/"*.md \
+  && ok "with the reason at the gate" || bad "gate reason: $(grep -h 'not allowed' "$Q/drafts/"*.md)"
 
 echo "== job: full autonomy, merged PR -> new branch"
 reset; write_config "[implement, github-claim]"
@@ -324,6 +375,10 @@ fb_issue 1 '.comments.nodes[1].body="edited after pick"'
 approve_feedback; eq "changed feedback requires a fresh pick" "5|0" "$?|$(grep -c . "$REQ_LOG")"
 fb_issue 1 '.reopens.nodes[1].createdAt="2025-11-09T10:00:00Z"'
 approve_feedback; eq "later reopen invalidates approval" "5|0" "$?|$(grep -c . "$REQ_LOG")"
+
+reset; write_config "[]"; handled completed; fb_issue 1 "$(later_comment lead "Still off on tablet")"; run_job
+item="$Q/drafts/$(drafts)"
+approve_feedback; eq "an approved follow-up is claimed" "0|tom|In Progress" "$?|$(state 1)"
 
 echo "== dispatcher"
 reset; write_config "[implement, github-claim]"

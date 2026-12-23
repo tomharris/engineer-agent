@@ -1077,13 +1077,17 @@ way for an issue that was implemented, closed, then **reopened with feedback com
 needs `require.reopened_with_feedback: true` (the latest reopen has no close after it and at least
 one comment was posted since the close it undid, which includes "Reopen with comment"); the other predicates except `no_linked_pr` still apply. Differences:
 
-- Each reopen is picked once (the item's `source_id` is `owner/repo#N@reopen-<epoch>`).
+- Each reopen is picked once (the item's `source_id` is `owner/repo#N@reopen-<epoch>`). Once that
+  run has completed, a newer comment by a `trusted_authors` login on the still-open issue is picked
+  as another round (`…@reopen-<epoch>-c<epoch>`), with only the new comments as feedback. Any such
+  comment counts, even a "thanks", so set `require.min_quiet` or a low `daily_cap` if that is noisy.
+  A rejected item stays rejected until the next reopen.
 - The comments since that close go into the item's `## Feedback` section (earlier ones go under
   `## Comments`), and for an unattended run
   the reopener and every author and editor of those comments must be in `trusted_authors`.
 - If the original PR is still open (same repo, not a fork, branch under `agent.branch_prefix`, and
   every push to that branch was yours per the repository activity API) the fix is pushed to its
-  branch; otherwise a new `<prefix>/issue-N-<slug>-feedback-<epoch>` branch
+  branch; otherwise a new `<prefix>/issue-N-<slug>-feedback-<epoch>` branch (plus `-c<epoch>` for a later round)
   and draft PR referencing the original. Both paths require PR verification before `after_pr`.
 - Use `assignee: any` and `on_fail.unassign: false`; see the commented `gh-feedback` example.
 

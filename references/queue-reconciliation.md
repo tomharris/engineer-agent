@@ -116,7 +116,8 @@ new `blocked:` rejection is absorbing until a later blocker closes. Pollers, Jir
 The `github-issues` / `address-feedback` scheduled job picks reopened issues on purpose. It does not
 break the rule above: its items carry their own `source_id`, `<owner/repo#N>@reopen-<epoch>`, one
 per reopen cycle. A terminal item for that id is still absorbing, so the same reopen is never
-re-queued; only a new reopen mints a new item. See `docs/architecture/scheduled-jobs.md`.
+re-queued. A new reopen mints a new item, and so does a newer trusted comment once the reopen's item
+is in `completed/` (`<owner/repo#N>@reopen-<epoch>-c<epoch>`); `rejected/` stays absorbing. See `docs/architecture/scheduled-jobs.md`.
 
 ### Manual add
 

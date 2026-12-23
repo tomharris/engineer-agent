@@ -95,9 +95,11 @@ class HistoryTest(unittest.TestCase):
         self.invoke("pick", "b.md", "Org/B#1", "web.auto", "tick2")
         self.invoke("pick", "c.md", "org/a#1@reopen-123", "web.fb", "tick3")
         self.invoke("pick", "d.md", "org/a#1@reopen-456", "web.fb", "tick4")
+        self.invoke("pick", "e.md", "org/a#1@reopen-456-c789", "web.fb", "tick5")
         self.assertEqual([(r["issue"], r["cycle"], r["run"]) for r in self.rows()], [
             ("org/a#1", None, "tick1"), ("org/b#1", None, "tick2"),
-            ("org/a#1", 123, "tick3"), ("org/a#1", 456, "tick4")])
+            ("org/a#1", 123, "tick3"), ("org/a#1", 456, "tick4"),
+            ("org/a#1", 789, "tick5")])
         self.assertEqual([e["event"] for e in self.rows()[0]["history"]], ["queue_intent"])
 
     def test_legacy_comparison_does_not_create_database_or_replay(self):
