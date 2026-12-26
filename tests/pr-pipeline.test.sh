@@ -25,7 +25,8 @@ bad() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 — want [$2] got [$3]"; fi; }
 has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1 — [$2] not in [$3]" ;; esac; }
 
-TMP="$(mktemp -d)"; [ -n "${KEEP:-}" ] || trap 'rm -rf "$TMP"' EXIT
+# pwd -P: git reports worktrees by real path, and macOS's TMPDIR is under the /var symlink.
+TMP="$(cd "$(mktemp -d)" && pwd -P)"; [ -n "${KEEP:-}" ] || trap 'rm -rf "$TMP"' EXIT
 export EA_AGENT_DIR="$TMP/agent" EA_CONFIG_FILE="$TMP/agent/engineer.yaml"
 Q="$EA_AGENT_DIR/queue"
 export ST="$TMP/gh" NOTIFY_LOG="$TMP/notify.log" CLAUDE_ARGS="$TMP/claude.args"
