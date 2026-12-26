@@ -283,6 +283,11 @@ a guarantee about the interface, not about truth — validate the thresholds on 
 - **`set -o pipefail` + `grep -q`** reports a *successful* match as a failed pipeline, because
   `grep -q` closes the pipe and the upstream dies of SIGPIPE. Capture output first, then grep.
 - **`close` is a reserved word in awk** and cannot be a parameter name.
+- **gawk rejects its own keywords as `-v` names.** `-v include=1` is fatal under gawk (`cannot use
+  gawk builtin ... as variable name`, exit 2, no output) while mawk and BSD awk accept it, and
+  installing gawk on Ubuntu takes over `awk`. Avoid `include`, `load`, `namespace`, `eval`, `func`,
+  `switch`, `case`, `default`, `BEGINFILE`, `ENDFILE` and gawk functions such as `and`, `or`,
+  `systime`, `gensub` and `typeof`, for `-v` names and inside the program.
 - **No apostrophes inside the awk program.** `lib-yaml.sh` holds its whole awk script in a
   single-quoted string, so an apostrophe in a *comment* terminates it and the file stops parsing.
   That is why the existing code writes `\047` for a literal quote. A comment reading "the

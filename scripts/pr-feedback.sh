@@ -77,7 +77,7 @@ gh api graphql --paginate -f owner="$OWNER" -f name="$NAME" -F number="$N" -f qu
 echo "# pr=${R}#${N} author=${AUTHOR} last_commit=${LAST_COMMIT:-?} threads=${THREADS}"
 cat "$TMP/inline" "$TMP/review" "$TMP/conversation" | awk -F'\t' -v OFS='\t' \
   -v author="$AUTHOR" -v last="$LAST_COMMIT" -v threads="$THREADS" -v tfile="$TMP/threads" \
-  -v include="$INCLUDE_UNTRUSTED" '
+  -v show_untrusted="$INCLUDE_UNTRUSTED" '
   BEGIN { while ((getline l < tfile) > 0) { split(l, t, "\t"); state[t[1]] = t[2] } }
   { kind[NR] = $1; id[NR] = $2; root[NR] = $3; login[NR] = $4; type[NR] = $5; assoc[NR] = $6
     at[NR] = $7; where[NR] = $8; url[NR] = $9; body[NR] = $10; n = NR
@@ -99,10 +99,10 @@ cat "$TMP/inline" "$TMP/review" "$TMP/conversation" | awk -F'\t' -v OFS='\t' \
       since = (last == "") ? "?" : ((at[i] > last) ? "new" : "old")
       trusted = (assoc[i] == "OWNER" || assoc[i] == "MEMBER" || assoc[i] == "COLLABORATOR")
       if (!trusted) untrusted++
-      b = (trusted || include) ? body[i] : ""
+      b = (trusted || show_untrusted) ? body[i] : ""
       r = at[i] "\t" kind[i] OFS id[i] OFS root[i] OFS login[i] OFS assoc[i] OFS at[i] OFS \
         since OFS where[i] OFS ts OFS replied OFS url[i] OFS b
-      if (trusted || include) main[++k] = r; else apart[++u] = r
+      if (trusted || show_untrusted) main[++k] = r; else apart[++u] = r
     }
     printf "# skipped bots=%d own=%d resolved=%d empty_reviews=%d\n", bots, own, resolved, empty
     print "kind", "id", "thread", "login", "association", "created_at", "since", "where",
@@ -111,7 +111,7 @@ cat "$TMP/inline" "$TMP/review" "$TMP/conversation" | awk -F'\t' -v OFS='\t' \
     sorter = "sort -t \"\t\" -k1,1 -s | cut -f2-"
     for (i = 1; i <= k; i++) print main[i] | sorter
     close(sorter)
-    if (include) printf "# untrusted=%d included\n", untrusted
+    if (show_untrusted) printf "# untrusted=%d included\n", untrusted
     else printf "# untrusted=%d (author not OWNER/MEMBER/COLLABORATOR; bodies withheld; --include-untrusted to vet)\n", untrusted
     fflush()
     for (i = 1; i <= u; i++) print apart[i] | sorter
