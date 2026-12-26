@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run every test suite. CI (.github/workflows/ci.yml) runs this on Ubuntu and macOS.
+# Run every test suite. CI (.github/workflows/ci.yml) runs this on Ubuntu only.
 #
 # Each suite is self-isolating (its own mktemp -d + EA_AGENT_DIR), so they run in parallel and
 # never touch the real ~/.local/share/engineer-agent. Start the slowest suites before the pipeline
