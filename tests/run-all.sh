@@ -1,6 +1,5 @@
 #!/bin/bash
-# Run every test suite. There was no runner before this — each tests/*.test.sh was run by hand,
-# and there is no CI, so "did anything break?" had no single answer.
+# Run every test suite. CI (.github/workflows/ci.yml) runs this on Ubuntu and macOS.
 #
 # Each suite is self-isolating (its own mktemp -d + EA_AGENT_DIR), so they run in parallel and
 # never touch the real ~/.local/share/engineer-agent. Start the slowest suites before the pipeline

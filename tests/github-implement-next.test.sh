@@ -443,7 +443,7 @@ eq "blocked claim released" "|Ready" "$(state 1)"
 run_job
 eq "unchanged blocker skips the next poll" 1 "$(grep -c . "$CLAUDE_LOG")"
 eq "no completed ticket" 0 "$(ls "$Q/completed" | wc -l | tr -d ' ')"
-python3 "$REPO_ROOT/scripts/workflow_status.py" "$EA_AGENT_DIR/state" "$EA_NOW" | grep -q 'clarification.*which account' && ok "resume input shown" || bad "missing blocker"
+python3 "$REPO_ROOT/scripts/workflow_status.py" "$EA_AGENT_DIR/state" "$EA_NOW" | grep 'clarification.*which account' >/dev/null && ok "resume input shown" || bad "missing blocker"
 echo "1 2" > "$ST/search"
 run_job
 eq "other issues remain eligible" "tom|In Progress" "$(state 2)"
