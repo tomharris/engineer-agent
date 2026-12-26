@@ -393,6 +393,12 @@ with_timeout() {
   ) </dev/null >/dev/null 2>&1 &
   local wd=$!
   wait "$pid" || rc=$?
+  # A forked bash TERMed before it has set its own traps runs the caller's EXIT trap, which would
+  # delete the caller's temp dir. The watchdog's sleep starts after its trap, so wait for a child.
+  local n=0
+  while [ "$n" -lt 100 ] && kill -0 "$wd" 2>/dev/null && ! pgrep -P "$wd" >/dev/null 2>&1; do
+    sleep 0.02; n=$((n + 1))
+  done
   kill -TERM "$wd" 2>/dev/null || true
   local wrc=0; wait "$wd" 2>/dev/null || wrc=$?
   [ "$wrc" -eq 124 ] && return 124
