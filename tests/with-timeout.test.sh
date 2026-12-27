@@ -33,6 +33,11 @@ with_timeout 5 sh -c 'exit 3'; eq "returns the command's status" 3 "$?"
 echo "== a quick command does not wait out the timeout"
 s=$SECONDS; with_timeout 30 true; le "returns immediately" 1 $((SECONDS - s))
 
+echo "== a quick command never runs the caller's EXIT trap"
+bash -c '. "$1/scripts/lib-paths.sh"; trap "echo x >> \"$2\"" EXIT
+  i=0; while [ "$i" -lt 60 ]; do with_timeout 30 true; i=$((i + 1)); done' _ "$REPO_ROOT" "$TMP/traps"
+eq "EXIT trap ran once, at exit" 1 "$(grep -c x "$TMP/traps")"
+
 echo "== a timed-out command's descendants are killed"
 s=$SECONDS; with_timeout 1 "$TMP/spawner.sh" "$TMP/g1" 2>/dev/null; rc=$?
 eq "returns 124" 124 "$rc"

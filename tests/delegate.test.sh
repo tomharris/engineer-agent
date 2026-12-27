@@ -511,7 +511,7 @@ eq "invalid session name: exit 2" 2 "$RC"
 
 echo "== review"
 reset
-REPO="$TMP/repo"; git init -q "$REPO" && git -C "$REPO" commit -q --allow-empty -m init
+REPO="$TMP/repo"; git init -q "$REPO" && git -C "$REPO" -c user.name=Tester -c user.email=t@example.com commit -q --allow-empty -m init
 git -C "$REPO" update-ref refs/remotes/origin/develop HEAD
 git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/develop
 run_d review --cwd "$REPO"
@@ -824,7 +824,7 @@ eq "a check cannot change what is committed" ok "$(tgit show "engineer-agent/$JO
 
 echo "== task: the agent cannot steer bash's git"
 reset; mkdir -p "$F/victim"; echo kept > "$F/victim/file"
-OTHER="$TMP/other"; git init -q "$OTHER"; git -C "$OTHER" commit -q --allow-empty -m other
+OTHER="$TMP/other"; git init -q "$OTHER"; git -C "$OTHER" -c user.name=Tester -c user.email=t@example.com commit -q --allow-empty -m other
 echo "$OTHER/.git" > "$F/hijack_to"; echo hijack > "$F/scenario"
 tgit config core.hooksPath .hooks
 run_d task --project tasker --spec "$TMP/spec.md"

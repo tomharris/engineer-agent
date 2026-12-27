@@ -97,8 +97,10 @@ if [ "$path" = graphql ]; then
     *"node(id"*)
       node "${F_id#I_}" | jq '{data: {node: {projectItems: (.projectItems | .nodes |= map(.project = {id: .project.id}))}}}' ;;
     *"repository(owner"*)
-      # Comments come back only if the query asks for them.
-      node "${F_n}" | jq --argjson c "$(case "$query" in *"comments("*) echo true ;; *) echo false ;; esac)" \
+      # Comments come back only if the query asks for them. Not `$(case … in pat) …)`: bash 3.2
+      # misparses a case pattern inside $().
+      c=false; case "$query" in *"comments("*) c=true ;; esac
+      node "${F_n}" | jq --argjson c "$c" \
         '{data: {repository: {issue: (if $c then . else del(.comments) end)}}}' ;;
     *) echo '{"errors":[{"message":"unknown query"}]}'; exit 1 ;;
   esac

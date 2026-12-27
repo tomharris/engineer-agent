@@ -1,0 +1,33 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML
+        run: python3 -m pip install --disable-pip-version-check pyyaml
+      - name: Check prerequisites
+        run: |
+          /bin/bash --version | head -1
+          jq --version
+          git --version
+          python3 -c 'import sys, sqlite3, yaml; print(sys.version, sqlite3.sqlite_version, yaml.__version__); assert sys.version_info >= (3, 9) and hasattr(sqlite3.Connection, "backup")'
+      - name: Run every suite
+        run: /bin/bash tests/run-all.sh

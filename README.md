@@ -1672,7 +1672,7 @@ config/
 
 Run `bash tests/run-all.sh` locally. Use `-j N` to limit concurrency across suites and PR pipeline
 groups. List groups with `bash tests/pr-pipeline.test.sh --list` and run one with
-`bash tests/pr-pipeline.test.sh browser`. [PR CI](.github/workflows/workflow-store.yml) runs the
-workflow store, capacity and history suites on Ubuntu and macOS.
+`bash tests/pr-pipeline.test.sh browser`. [CI](.github/workflows/ci.yml) runs
+every suite on Ubuntu for pull requests and pushes to `main`. It does not cover macOS.
 
 When adding, changing, or removing commands, skills, config options, or integrations, check `CLAUDE.md`, `README.md` and `docs/architecture/` for needed updates. Keep them in sync with each other and with actual plugin behavior.

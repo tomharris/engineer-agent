@@ -197,8 +197,8 @@ zero. Preserve the issue key across handoffs and charge the destination project.
 
 ## Tests
 
-Run `bash tests/run-all.sh` locally. Pull request CI runs only `bash tests/workflow-store.test.sh`
-on Ubuntu and macOS. Check for skipped prerequisites, including PyYAML for profile tests.
+Run `bash tests/run-all.sh` locally. CI (`.github/workflows/ci.yml`) runs it on Ubuntu only, for
+every pull request and push to `main`; run it on macOS yourself. Check for skipped prerequisites, including PyYAML for profile tests.
 Keep suites isolated. Shell suites typically use `set -uo pipefail`,
 `PASS`/`FAIL` counters, an `mktemp -d` sandbox, `export EA_AGENT_DIR=…`, PATH shims for external
 binaries (`gh`, `claude`, `curl`, `security`). Follow that shape.
