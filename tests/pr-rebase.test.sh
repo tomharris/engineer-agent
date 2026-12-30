@@ -67,6 +67,8 @@ case "${FAKE:-resolve}" in
   offbase)  git rebase --abort ;;
   ci)       fix; mkdir -p .github/workflows; echo 'on: push' > .github/workflows/x.yml
             git add -- .github/workflows/x.yml; git rebase --continue ;;
+  cimove)   while [ -d "$(git rev-parse --git-path rebase-merge)" ]; do fix; git rebase --continue || exit 1; done
+            printf 'a\n1\n2\n3\nb\nrun\n' > .github/workflows/w.yml; git add -- .github; git commit -qm move ;;
   extra)    fix; echo x > extra.txt; git add -- extra.txt; git rebase --continue ;;
   decide)   f="$(tr ' ' '\n' < "$ST/claude_args" | grep -m1 'unresolved.txt$')"
             n="$(grep -o 'UNRESOLVED [0-9a-f]*' "$ST/claude_args" | head -1)"
@@ -187,10 +189,12 @@ has "extra file named" "Also changed, not in the PR before: extra.txt." "$(cat "
 echo "== a PR's own CI change survives =="
 setup; git -C "$TMP/proj" checkout -q tom/x; mkdir -p "$TMP/proj/.github/workflows"
 commit "$TMP/proj" .github/workflows/pr.yml "on: push" "add CI"; git -C "$TMP/proj" push -q origin tom/x; OLD="$(local_x)"
-git -C "$TMP/proj" checkout -q main
+git -C "$TMP/proj" checkout -q main; mkdir -p "$TMP/proj/.github/workflows"
+commit "$TMP/proj" .github/workflows/main.yml "on: main" "CI in main"; git -C "$TMP/proj" push -q origin main
 jq --arg h "$OLD" '.[0].headRefOid=$h' "$ST/list_all" > "$ST/l" && mv "$ST/l" "$ST/list_all"
 jq --arg h "$OLD" '.headRefOid=$h' "$ST/view" > "$ST/l" && mv "$ST/l" "$ST/view"
-run >/dev/null; eq "pushed with it" "1 on: push" "$(cat "$TMP/items") $(show .github/workflows/pr.yml)"
+run >/dev/null; eq "main's CI change comes along" "on: main" "$(show .github/workflows/main.yml)"
+eq "pushed with it" "1 on: push" "$(cat "$TMP/items") $(show .github/workflows/pr.yml)"
 
 echo "== merge commits in the branch are flattened =="
 setup clean
@@ -229,6 +233,27 @@ git -C "$TMP/proj" push -qf origin tom/x; OLD="$(local_x)"; git -C "$TMP/proj" c
 jq --arg h "$OLD" '.[0].headRefOid=$h' "$ST/list_all" > "$ST/l" && mv "$ST/l" "$ST/list_all"
 export FAKE=base; run >/dev/null; untouched "empty result"
 has "empty result: says why" "nothing is left of it" "$(cat "$PUSHES")"
+
+echo "== the checks do not depend on git config or the checkout's layout =="
+for c in color.ui=always diff.external=true; do
+  setup; export FAKE=ci; git -C "$TMP/proj" config "${c%%=*}" "${c#*=}"; run >/dev/null; untouched "CI edit with ${c}"
+  setup; export FAKE=markers; git -C "$TMP/proj" config "${c%%=*}" "${c#*=}"; run >/dev/null; untouched "markers with ${c}"
+done
+setup; export FAKE=ci; mkdir "$TMP/proj/sub"; sed -i.bak 's#/proj"#/proj/sub"#' "$EA_AGENT_DIR/engineer.yaml"
+run >/dev/null; untouched "CI edit with a project path below the root"
+
+echo "== a CI line moved elsewhere =="
+setup; mkdir -p "$TMP/proj/.github/workflows"
+git -C "$TMP/proj" checkout -q -B tom/x main~1; mkdir -p "$TMP/proj/.github/workflows"
+commit "$TMP/proj" .github/workflows/w.yml $'a\n1\n2\n3\nb' "CI base"; git -C "$TMP/proj" checkout -q main
+git -C "$TMP/proj" reset -q --hard tom/x; commit "$TMP/proj" a.txt base "change a in main"
+git -C "$TMP/proj" checkout -q tom/x; commit "$TMP/proj" a.txt pr "change a in the PR"
+commit "$TMP/proj" .github/workflows/w.yml $'a\nrun\n1\n2\n3\nb' "run in a"; OLD="$(local_x)"
+git -C "$TMP/proj" checkout -q main; git -C "$TMP/proj" push -qf origin main tom/x
+jq --arg h "$OLD" '.[0].headRefOid=$h' "$ST/list_all" > "$ST/l" && mv "$ST/l" "$ST/list_all"
+jq --arg h "$OLD" '.headRefOid=$h' "$ST/view" > "$ST/l" && mv "$ST/l" "$ST/view"
+export FAKE=cimove; run >/dev/null; untouched "moved CI line"
+has "moved CI line: says why" "changes CI configuration" "$(cat "$PUSHES")"
 
 echo "== the branch changed during the run =="
 setup; git clone -q "$TMP/github.com/acme/web.git" "$TMP/other" 2>/dev/null

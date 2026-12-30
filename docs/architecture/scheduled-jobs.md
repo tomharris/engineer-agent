@@ -784,8 +784,10 @@ one per run, oldest first. Things not to undo:
   stack's parent is skipped because rebasing it orphans the commits its children share.
 - **`exec.validate` is required and fails closed.** `_exec_command` drops an unusable command with
   only a log line, so the job checks for that before it picks.
-- **CI config is compared in bash.** Its added and removed lines must equal the PR's own, or the PR is
-  left for you: CI runs with the repo's secrets, and the prompt's rule alone enforces nothing. Other
+- **CI config is compared in bash, by blob.** It must be exactly what `git merge-tree` of the PR and
+  the base gives, or the PR is left for you: CI runs with the repo's secrets, and the prompt's rule
+  alone enforces nothing. Don't compare diff text instead: it misses a line moved to another job, and
+  git config or attributes can blank it. A conflict in a CI file is therefore always yours. Other
   files the PR did not touch before are named in the notification, since regenerating may need them.
 - **Other users of the branch win.** A live run is found by the branch bash recorded for its item,
   since a pipeline waiting on CI has no worktree, and checked again before the push. A worktree that

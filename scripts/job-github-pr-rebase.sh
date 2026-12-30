@@ -58,7 +58,8 @@ reason="$(jobs_validate_pr_rebase "$SLUG" "$IDX")" || { echo "$reason" >&2; exit
 P="projects.${SLUG}.job.${IDX}"
 PREFIX="$(_jcfg agent.branch_prefix)"; PREFIX="${PREFIX:-engineer-agent}"
 PROJECT_PATH="$(yaml_project_scalar "$SLUG" path)"; PROJECT_PATH="${PROJECT_PATH/#\~/$HOME}"
-COMMON="$(repo_common_dir "$PROJECT_PATH")" || { err "projects.${SLUG}.path is not a git checkout"; exit 1; }
+# The top level: git resolves pathspecs and check-ignore paths from where it runs.
+PROJECT_PATH="$(git -C "$PROJECT_PATH" rev-parse --show-toplevel 2>/dev/null)" && COMMON="$(repo_common_dir "$PROJECT_PATH")" || { err "projects.${SLUG}.path is not a git checkout"; exit 1; }
 # github.repos may also list an issues-only repo; only the checkout's own repo can be rebased here.
 REPO="$(git -C "$PROJECT_PATH" config --get remote.origin.url 2>/dev/null \
   | sed -E 's#^(git@[^:]+:|https?://[^/]+/|ssh://[^/]+/)##; s#\.git$##' | tr '[:upper:]' '[:lower:]')"
@@ -271,26 +272,31 @@ NEW="$(wgit rev-parse HEAD 2>/dev/null)"
 [ -z "$(wgit status --porcelain --untracked-files=no --ignore-submodules=all 2>&1)" ] || failed "the resolution run left uncommitted changes"
 pgit merge-base --is-ancestor "$BASE_SHA" "$NEW" || failed "the result is not based on ${BASE}"
 # Pushing the base's own tree would make GitHub close or empty the PR.
-! pgit diff --quiet "$BASE_SHA" "$NEW" || give_up "nothing is left of it after the rebase; ${BASE} already has its changes. Close it if that is right"
-markers() { pgit diff "$1" "$2" | grep -cE '^\+(<{7}|>{7}|\|{7}) '; }
+[ "$(pgit rev-parse "${BASE_SHA}^{tree}")" != "$(pgit rev-parse "${NEW}^{tree}")" ] || give_up "nothing is left of it after the rebase; ${BASE} already has its changes. Close it if that is right"
+# Explicit options, so the user's git config or the repo's attributes cannot blank or color a diff.
+rawdiff() { pgit -c core.quotePath=false diff --no-ext-diff --no-textconv --no-color --no-relative --no-renames --text "$@"; }
+# awk, not `grep -c`, whose exit 1 on no match would hide a failed diff.
+markers() { rawdiff "$1" "$2" | LC_ALL=C awk '/^\+(<<<<<<<|>>>>>>>|[|][|][|][|][|][|][|]) / {n++} END {print n + 0}'; }
 old_base="$(pgit merge-base "$BASE_SHA" "$OLD")"
-[ "$(markers "$BASE_SHA" "$NEW")" -le "$(markers "$old_base" "$OLD")" ] || failed "conflict markers are left in the result"
+now="$(markers "$BASE_SHA" "$NEW")" && was="$(markers "$old_base" "$OLD")" && [ "$now" -le "$was" ] || failed "conflict markers are left in the result"
 stray=""
 while IFS= read -r f; do
   [ -n "$f" ] && ! pgit cat-file -e "${OLD}:${f}" 2>/dev/null || continue
   if stray_kind "$f" >/dev/null || pgit check-ignore --no-index -q -- "$f"; then stray="${stray:+${stray}, }${f}"; fi
-done < <(pgit -c core.quotePath=false diff --name-only --diff-filter=A "$BASE_SHA" "$NEW")
+done < <(rawdiff --name-only --diff-filter=A "$BASE_SHA" "$NEW")
 [ -z "$stray" ] || failed "the resolution added local leftovers ($(printf '%s' "$stray" | _neutral | cut -c1-120))"
 
-# CI runs with the repo's secrets, so its config must come out of the rebase with the PR's own edits.
-ci_edits() {
-  pgit diff -U0 --no-renames "$1" "$2" -- .github .gitlab-ci.yml .circleci .buildkite .travis.yml \
-    azure-pipelines.yml Jenkinsfile | grep '^[+-]'
+# CI runs with the repo's secrets, so its files must be exactly what git's own merge of the PR and the
+# base gives. A CI file that conflicts has markers in the merged tree, so it never matches.
+ci_files() {
+  pgit ls-tree -r --full-tree "$1" -- .github .gitlab-ci.yml .circleci .buildkite .travis.yml azure-pipelines.yml Jenkinsfile
 }
-[ "$(ci_edits "$BASE_SHA" "$NEW")" = "$(ci_edits "$old_base" "$OLD")" ] \
-  || give_up "the rebased branch changes CI configuration differently from the PR"
-EXTRA="$(LC_ALL=C comm -13 <(pgit -c core.quotePath=false diff --name-only --no-renames "$old_base" "$OLD" | LC_ALL=C sort) \
-  <(pgit -c core.quotePath=false diff --name-only --no-renames "$BASE_SHA" "$NEW" | LC_ALL=C sort) | head -5 | paste -sd, - | sed 's/,/, /g')"
+merged="$(pgit merge-tree --write-tree "$BASE_SHA" "$OLD" 2>>"$LOG_FILE")"
+[ $? -le 1 ] || failed "git merge-tree failed (see state/jobs.log)"
+want="$(ci_files "${merged%%$'\n'*}")" && got="$(ci_files "$NEW")" || failed "could not compare the CI configuration"
+[ "$want" = "$got" ] || give_up "the rebased branch changes CI configuration differently from the PR"
+EXTRA="$(LC_ALL=C comm -13 <(rawdiff --name-only "$old_base" "$OLD" | LC_ALL=C sort) \
+  <(rawdiff --name-only "$BASE_SHA" "$NEW" | LC_ALL=C sort) | head -5 | paste -sd, - | sed 's/,/, /g')"
 
 log "${LABEL}: running exec.validate on ${NEW:0:7}"
 # One simple command (_exec_command), so splitting on spaces runs it without a shell.
