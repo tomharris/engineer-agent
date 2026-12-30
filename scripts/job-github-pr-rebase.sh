@@ -287,12 +287,16 @@ done < <(rawdiff --name-only --diff-filter=A "$BASE_SHA" "$NEW")
 [ -z "$stray" ] || failed "the resolution added local leftovers ($(printf '%s' "$stray" | _neutral | cut -c1-120))"
 
 # CI runs with the repo's secrets, so its files must be exactly what git's own merge of the PR and the
-# base gives. A CI file that conflicts has markers in the merged tree, so it never matches.
-ci_files() {
-  pgit ls-tree -r --full-tree "$1" -- .github .gitlab-ci.yml .circleci .buildkite .travis.yml azure-pipelines.yml Jenkinsfile
-}
-merged="$(pgit merge-tree --write-tree "$BASE_SHA" "$OLD" 2>>"$LOG_FILE")"
+# base gives. A CI conflict is refused by name: a modify/delete one leaves the file in the merged tree
+# without markers.
+CI_PATHS=( .github .circleci .buildkite .gitlab-ci.yml .travis.yml azure-pipelines.yml Jenkinsfile )
+ci_files() { pgit ls-tree -r --full-tree "$1" -- "${CI_PATHS[@]}"; }
+# The tree id, then the conflicted paths, one per line (pipefail keeps merge-tree's exit code).
+merged="$(pgit merge-tree --write-tree -z --name-only --no-messages "$BASE_SHA" "$OLD" 2>>"$LOG_FILE" | tr '\0' '\n')"
 [ $? -le 1 ] || failed "git merge-tree failed (see state/jobs.log)"
+# `~`: git names one side of a file/directory conflict <path>~<commit>.
+ci_re="$(printf '%s\n' "${CI_PATHS[@]}" | sed 's/\./\\./g' | paste -sd'|' -)"
+! grep -qE "^(${ci_re})(/|~|\$)" <<< "$(tail -n +2 <<< "$merged")" || give_up "its CI configuration conflicts with ${BASE}"
 want="$(ci_files "${merged%%$'\n'*}")" && got="$(ci_files "$NEW")" || failed "could not compare the CI configuration"
 [ "$want" = "$got" ] || give_up "the rebased branch changes CI configuration differently from the PR"
 EXTRA="$(LC_ALL=C comm -13 <(rawdiff --name-only "$old_base" "$OLD" | LC_ALL=C sort) \

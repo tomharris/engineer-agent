@@ -69,6 +69,7 @@ case "${FAKE:-resolve}" in
             git add -- .github/workflows/x.yml; git rebase --continue ;;
   cimove)   while [ -d "$(git rev-parse --git-path rebase-merge)" ]; do fix; git rebase --continue || exit 1; done
             printf 'a\n1\n2\n3\nb\nrun\n' > .github/workflows/w.yml; git add -- .github; git commit -qm move ;;
+  cikeep)   while [ -d "$(git rev-parse --git-path rebase-merge)" ]; do fix; git add -- .github 2>/dev/null; git rebase --continue; done ;;
   extra)    fix; echo x > extra.txt; git add -- extra.txt; git rebase --continue ;;
   decide)   f="$(tr ' ' '\n' < "$ST/claude_args" | grep -m1 'unresolved.txt$')"
             n="$(grep -o 'UNRESOLVED [0-9a-f]*' "$ST/claude_args" | head -1)"
@@ -242,18 +243,27 @@ done
 setup; export FAKE=ci; mkdir "$TMP/proj/sub"; sed -i.bak 's#/proj"#/proj/sub"#' "$EA_AGENT_DIR/engineer.yaml"
 run >/dev/null; untouched "CI edit with a project path below the root"
 
-echo "== a CI line moved elsewhere =="
+# setup_ci [delete] — setup, plus a workflow from the merge base that the PR adds a line to (and main deletes)
+setup_ci() {
 setup; mkdir -p "$TMP/proj/.github/workflows"
 git -C "$TMP/proj" checkout -q -B tom/x main~1; mkdir -p "$TMP/proj/.github/workflows"
 commit "$TMP/proj" .github/workflows/w.yml $'a\n1\n2\n3\nb' "CI base"; git -C "$TMP/proj" checkout -q main
 git -C "$TMP/proj" reset -q --hard tom/x; commit "$TMP/proj" a.txt base "change a in main"
+[ "${1:-}" != delete ] || { git -C "$TMP/proj" rm -q .github/workflows/w.yml; git -C "$TMP/proj" commit -qm "drop CI"; }
 git -C "$TMP/proj" checkout -q tom/x; commit "$TMP/proj" a.txt pr "change a in the PR"
 commit "$TMP/proj" .github/workflows/w.yml $'a\nrun\n1\n2\n3\nb' "run in a"; OLD="$(local_x)"
 git -C "$TMP/proj" checkout -q main; git -C "$TMP/proj" push -qf origin main tom/x
 jq --arg h "$OLD" '.[0].headRefOid=$h' "$ST/list_all" > "$ST/l" && mv "$ST/l" "$ST/list_all"
 jq --arg h "$OLD" '.headRefOid=$h' "$ST/view" > "$ST/l" && mv "$ST/l" "$ST/view"
+}
+echo "== a CI line moved elsewhere =="
+setup_ci
 export FAKE=cimove; run >/dev/null; untouched "moved CI line"
 has "moved CI line: says why" "changes CI configuration" "$(cat "$PUSHES")"
+
+echo "== main deleted a CI file the PR edits =="
+setup_ci delete; export FAKE=cikeep; run >/dev/null; untouched "deleted CI file kept by the run"
+has "deleted CI file: says why" "CI configuration conflicts" "$(cat "$PUSHES")"
 
 echo "== the branch changed during the run =="
 setup; git clone -q "$TMP/github.com/acme/web.git" "$TMP/other" 2>/dev/null

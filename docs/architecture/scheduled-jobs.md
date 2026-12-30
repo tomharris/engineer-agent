@@ -787,7 +787,8 @@ one per run, oldest first. Things not to undo:
 - **CI config is compared in bash, by blob.** It must be exactly what `git merge-tree` of the PR and
   the base gives, or the PR is left for you: CI runs with the repo's secrets, and the prompt's rule
   alone enforces nothing. Don't compare diff text instead: it misses a line moved to another job, and
-  git config or attributes can blank it. A conflict in a CI file is therefore always yours. Other
+  git config or attributes can blank it. A conflict on a CI path is refused from git's own list of
+  conflicted files, since a modify/delete conflict leaves no markers in the merged tree. Other
   files the PR did not touch before are named in the notification, since regenerating may need them.
 - **Other users of the branch win.** A live run is found by the branch bash recorded for its item,
   since a pipeline waiting on CI has no worktree, and checked again before the push. A worktree that
