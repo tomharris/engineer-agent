@@ -10,7 +10,8 @@
 #   jobs-ctl.sh resume <key>       clear a pause (manual or circuit-breaker) and its failure streak;
 #                                  a circuit-breaker pause also expires after
 #                                  guards.auto_resume_after_hours (default 24, 0 = never)
-#   jobs-ctl.sh preview <key>      implement-next / address-feedback only: fetch each rule's tickets and show which
+#   jobs-ctl.sh preview <key>      pr-rebase: list conflicting PRs and what would happen to each;
+#                                  implement-next / address-feedback only: fetch each rule's tickets and show which
 #                                  one would be picked and why each other one was skipped (read-only;
 #                                  ignores the job's guards)
 # <key> is <project>.<id>.
@@ -39,6 +40,9 @@ cmd_preview() {
   row="$(jobs_enumerate | awk -F'|' -v k="$key" '($1 "." $3) == k { print; exit }')"
   [ -n "$row" ] || die "no such job: $key"
   IFS='|' read -r slug idx _ integ action _ <<< "$row"
+  if [ "${integ}:${action}" = github:pr-rebase ]; then
+    exec bash "${PLUGIN_ROOT}/scripts/job-github-pr-rebase.sh" --job "$key" --preview
+  fi
   # shellcheck source=lib-time.sh
   . "${PLUGIN_ROOT}/scripts/lib-time.sh"
   # shellcheck source=lib-queue.sh
@@ -61,7 +65,7 @@ cmd_preview() {
       reason="$(gr_validate "$slug" "$idx")" || die "$key rules are invalid: $reason"
       gr_init || die "$GR_ERR"
       out="$(AR_TRACE=1 AR_EVAL_ALL=1 gr_select "$slug" "$idx" 2>&1 >"$TMPD/pick")"; rc=$? ;;
-    *) die "preview applies to implement-next and address-feedback jobs only" ;;
+    *) die "preview applies to implement-next, address-feedback and pr-rebase jobs only" ;;
   esac
   printf '%s\n' "$out"
   case "$rc" in

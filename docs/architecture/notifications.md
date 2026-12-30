@@ -82,6 +82,12 @@ session start, so an existing install needs `/plugin update engineer-agent` (or 
 the listener's own mtime self-reexec covers `approval-listener.sh` but not this.
 
 
+### PR rebase pushes (`github` / `pr-rebase`, opt-in)
+
+`job-github-pr-rebase.sh` pushes an FYI (no buttons) for each PR it rebased, naming the previous head.
+A skip you can act on and a final failure each push once per head commit. The question from an
+undecided resolution is model text, so it goes through `_neutral`. See `scheduled-jobs.md`.
+
 ### PR watch pushes (`github` / `pr-watch`, opt-in)
 
 `job-github-pr-watch.sh` pushes an FYI (no buttons) when a PR an `implement-next` job opened

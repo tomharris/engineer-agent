@@ -119,7 +119,7 @@ _source_state() {
 # --- Scheduled jobs (scripts/jobs-tick.sh) -----------------------------------------------------
 # The (integration:action) pairs the dispatcher has a handler for. Single source of truth: jobs
 # naming anything else are reported unsupported and never run.
-JOBS_SUPPORTED="slack:watch github:watch github-issues:watch jira:watch slite:watch slack:cr-qa jira:implement-next github-issues:implement-next github-issues:address-feedback github:pr-watch"
+JOBS_SUPPORTED="slack:watch github:watch github-issues:watch jira:watch slite:watch slack:cr-qa jira:implement-next github-issues:implement-next github-issues:address-feedback github:pr-watch github:pr-rebase"
 
 # _emit_jobs <slug> — shape only; semantic validation lives in lib-jobs.sh.
 # Keyed by index, not id: a duplicate or malformed id must still reach the validator to be reported.

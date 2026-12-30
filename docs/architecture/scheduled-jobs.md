@@ -760,6 +760,39 @@ comment. Things not to undo:
   never stuck on first sight.
 - **Merged/closed is terminal** (`done=`); that PR is never read again.
 
+## `github` / `pr-rebase` (`job-github-pr-rebase.sh`)
+
+Opt-in (add the job and the `pr-rebase` tier). Rebases your open PRs that conflict with their base,
+one per run, oldest first. Things not to undo:
+- **This is the plugin's only forced push, and it stays in bash.** `confined-push.sh` is callable by
+  models, so it must never learn to force. The job pushes one sha to one branch with
+  `--force-with-lease=<ref>:<head it started from>`; a bare lease would trust the remote-tracking ref,
+  which any concurrent fetch moves. The resolution run gets no push, `gh`, `checkout -b` or network
+  verb, and `git rebase --continue` is allowed without `:*`, so no other rebase form matches.
+- **The run's report is not evidence.** Bash checks that the rebase finished, nothing is uncommitted,
+  the result contains the fetched base, differs from it (pushing the base's tree would close the PR),
+  adds no conflict markers and no stray files, and that `exec.validate` passes on that commit. Then it
+  re-reads the PR. git runs through the registered admin dir, not the worktree's own `.git`.
+- **Detached worktree.** The local branch ref moves only after the push, by compare-and-swap, so a
+  killed run leaves nothing to repair. The previous head is kept in
+  `refs/engineer-agent/before-rebase/<branch>`.
+- **Only branches that are yours alone**: under `agent.branch_prefix`, and every push made by the gh
+  user (`gr_branch_pusher_verdict`), because the run builds the branch's code. Not limited to
+  autopilot PRs. PR text never reaches the prompt.
+- **Stacked PRs are skipped**, both parent and child: rebasing one replays or orphans the commits it
+  shares with the other.
+- **Other users of the branch win.** A live run is found by the branch bash recorded for its item,
+  since a pipeline waiting on CI has no worktree, and checked again before the push. A worktree that
+  has the branch checked out, or local commits not on origin, also skip the PR. The job's own
+  in-flight marker counts toward `max_in_flight`, and it takes no `EA_WORKFLOW_CAPACITY` reservation.
+- **Two attempts per head** (`tries` in `state/jobs/<key>.prs/`), counted before the work starts so a
+  killed run counts. A nonce-bearing `UNRESOLVED` verdict, or a rebase that leaves nothing, uses both.
+  These are not job failures and never pause the job.
+- **`mergeable: UNKNOWN` waits for the next run**: GitHub computes it lazily, and listing the PR
+  starts that.
+- **A rebase drops merge commits**, including the base merges `pr-pipeline.sh` makes for a conflict,
+  so their resolutions are redone; the prompt points at the old head for them.
+
 ## Optional structured readiness
 
 Set EA_WORKFLOW_READINESS=1 for GitHub implement-next. After selection, a trusted

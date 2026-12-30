@@ -389,7 +389,7 @@ first error. With no jobs configured it says that nothing discovers new work.
 Inspect and control scheduled jobs (see [Scheduled Jobs](#scheduled-jobs)). `list` (the default)
 shows each job's interval, state (`idle` / `running` / `paused` / `invalid`), last run and next due
 time, plus its effective run window and its source (`job` or `default`). `run` runs one now, ignoring its interval and hours. `resume` clears a pause, including the
-automatic one after repeated failures. `preview` dry-runs the rules for Jira or GitHub `implement-next` and GitHub `address-feedback`
+automatic one after repeated failures. `preview` dry-runs the rules for Jira or GitHub `implement-next` and GitHub `address-feedback`, and lists what `pr-rebase` would do
 (read-only): it fetches each rule's tickets and shows which one would be picked and why each other
 one was skipped. `workflows` shows GitHub attempts, checked commits and stage failures alongside
 scheduler receipts. See [workflow status](docs/architecture/workflow-store.md#workflow-status)
@@ -886,6 +886,31 @@ queries, each with a timeout. The first run only records the feedback already on
         every: 10m
         stuck_after: 1h
 ```
+
+**Rebasing your conflicting PRs** (`github` / `pr-rebase`, opt-in). Each run takes your oldest open PR
+that GitHub reports as conflicting with its base, in the repo `projects.<slug>.path` is a checkout of,
+whoever or whatever opened it. It rebases the branch in a throwaway worktree, starts a confined model
+run only if the rebase stops on a conflict, runs `exec.validate`, and force-pushes with a lease on the
+head it started from. The model cannot push. You get one ntfy notification with the previous head, which is
+also kept locally as `refs/engineer-agent/before-rebase/<branch>`.
+
+It needs `pr-rebase` in `agent.autonomy.auto_execute` and the project's `exec.allowed_commands`. It
+skips a PR, and tells you once where you can act on it, when the branch is outside
+`agent.branch_prefix`, is stacked with another open PR, was ever pushed to by someone else, is checked
+out in one of your worktrees or has local commits you have not pushed, and while an agent run is using
+it. When the two sides need a decision it leaves the PR alone and sends you the question. A failed
+head is tried twice, then left until the branch moves.
+
+```yaml
+      - id: rebase
+        integration: github
+        action: pr-rebase
+        every: 15m
+        budget_usd: 5.00           # per resolution run; default 5.00
+        guards: { daily_cap: 5 }   # attempts per day; default 5
+```
+
+`/engineer-agent jobs preview <project>.rebase` shows what it would do without changing anything.
 
 Install the dispatcher once; it fires every minute and runs whatever is due:
 
@@ -1599,6 +1624,7 @@ scripts/
   job-jira-implement-next.sh   The implement-next job handler
   lib-gh-assign-rules.sh       GitHub implement-next rules: validation, predicates, selection, trust check
   gh-claim.sh                  Claim / release a GitHub issue (assignee + Projects board status)
+  job-github-pr-rebase.sh      github/pr-rebase job: rebase your conflicting PRs, resolve, force-push with a lease
   job-github-implement-next.sh GitHub implement-next and address-feedback handler
   job_profiles.py              Expand and validate job profiles offline
   readiness.sh                 Assess trusted GitHub issue fields before queueing
