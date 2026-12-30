@@ -65,6 +65,10 @@ REPO="$(git -C "$PROJECT_PATH" config --get remote.origin.url 2>/dev/null \
 grep -qxF -- "$REPO" <<< "$(gr_project_repos "$SLUG")" \
   || { err "origin of ${PROJECT_PATH} (${REPO:-none}) is not in projects.${SLUG}.github.repos"; exit 1; }
 
+# _exec_command drops an unusable command with a log line, which here would skip the check.
+project_validate_command "$SLUG"
+[ -n "$VALIDATE_CMD" ] || { err "projects.${SLUG}.exec.validate is not usable (see state/jobs.log)"; exit 1; }
+
 if [ "$PREVIEW" = 0 ]; then
   cap="$(_jcfg "${P}.daily_cap")"; cap="${cap:-5}"
   n="$(job_picks_today "$JOB")"
@@ -104,9 +108,9 @@ branch_in_use() {
   return 1
 }
 
-# pr_count <flag> <branch> — open PRs in $REPO with <branch> as their --head or --base; rc 1 if unknown.
-pr_count() {
-  with_timeout "$GH_TIMEOUT" gh pr list --repo "$REPO" "$1" "$2" --state open --limit 1 --json number --jq length 2>>"$LOG_FILE"
+# child_prs — how many open PRs have $BR as their base (0 or 1+); rc 1 if unknown.
+child_prs() {
+  with_timeout "$GH_TIMEOUT" gh pr list --repo "$REPO" --base "$BR" --state open --limit 1 --json number --jq length 2>>"$LOG_FILE"
 }
 
 # eligible — rc 0 when $PR may be rebased now. Otherwise sets WHY, and NOTE=<code> when a person has
@@ -121,10 +125,11 @@ eligible() {
   [ "$(tries)" -lt "$MAX_TRIES" ] || { WHY="already tried on this head"; return 1; }
   case "$BR" in "${PREFIX}/"?*) ;; *) WHY="${BR} is not under ${PREFIX}/" NOTE=prefix; return 1 ;; esac
   if v="$(branch_in_use)"; then WHY="${v} is still running on ${BR}"; return 1; fi
-  # Rebasing one PR of a stack replays or orphans the commits it shares with the others.
-  v="$(pr_count --head "$BASE")" || { WHY="could not check for stacked PRs"; return 1; }
-  [ "$v" = 0 ] || { WHY="it is stacked on another open PR (${BASE})" NOTE=stack; return 1; }
-  v="$(pr_count --base "$BR")" || { WHY="could not check for stacked PRs"; return 1; }
+  # The rebase pulls the base's code into a run that builds it, and only the default branch is taken
+  # to be reviewed. This also skips a PR stacked on another one.
+  [ "$BASE" = "$DEFAULT" ] || { WHY="its base ${BASE} is not the default branch (${DEFAULT})" NOTE=base; return 1; }
+  # Rebasing the parent of a stack orphans the commits its children share with it.
+  v="$(child_prs)" || { WHY="could not check for stacked PRs"; return 1; }
   [ "$v" = 0 ] || { WHY="another open PR is stacked on it" NOTE=stack; return 1; }
   # The run builds the branch's code, so every push to it must be yours.
   v="$(gr_branch_pusher_verdict "$REPO" "$BR")"
@@ -153,6 +158,10 @@ rows="$(with_timeout "$GH_TIMEOUT" gh pr list --repo "$REPO" --author @me --stat
   --jq 'sort_by(.number)[] | select(.mergeable == "CONFLICTING")
         | "\(.number)\t\(.headRefName)\t\(.headRefOid)\t\(.baseRefName)\t\(.isCrossRepository)"' 2>>"$LOG_FILE")" \
   || { err "could not list open PRs in ${REPO}"; exit 3; }
+
+DEFAULT="$(with_timeout 60 git -C "$PROJECT_PATH" ls-remote --symref origin HEAD 2>>"$LOG_FILE" \
+  | awk '$1=="ref:" { sub(/^refs\/heads\//,"",$2); print $2; exit }')"
+[ -n "$DEFAULT" ] || { err "could not read the default branch of ${REPO}"; exit 3; }
 
 PR=""
 while IFS="	" read -r n BR OLD BASE FORK; do
@@ -225,7 +234,6 @@ log "${LABEL}: rebasing ${BR} (${OLD:0:7}) onto ${BASE} (${BASE_SHA:0:7})"
 ( cd "$WT" && GIT_EDITOR=true with_timeout 300 git -c core.hooksPath=/dev/null -c rebase.updateRefs=false \
     -c rebase.autoSquash=false -c rebase.rebaseMerges=false rebase "$BASE_SHA" ) </dev/null >>"$LOG_FILE" 2>&1
 rc=$?
-project_validate_command "$SLUG"
 FILES=""
 if rebasing; then
   FILES="$(wgit diff --name-only --diff-filter=U | head -5 | paste -sd, - | sed 's/,/, /g')"
@@ -274,13 +282,21 @@ while IFS= read -r f; do
 done < <(pgit -c core.quotePath=false diff --name-only --diff-filter=A "$BASE_SHA" "$NEW")
 [ -z "$stray" ] || failed "the resolution added local leftovers ($(printf '%s' "$stray" | _neutral | cut -c1-120))"
 
-if [ -n "$VALIDATE_CMD" ]; then
-  log "${LABEL}: running exec.validate on ${NEW:0:7}"
-  # One simple command (_exec_command), so splitting on spaces runs it without a shell.
-  read -ra vcmd <<< "$VALIDATE_CMD"
-  ( cd "$WT" && with_timeout "$VALIDATE_TIMEOUT" "${vcmd[@]}" ) </dev/null > "$RD/validate.log" 2>&1 \
-    || failed "exec.validate fails on the rebased branch (log: ${RD}/validate.log)"
-fi
+# CI runs with the repo's secrets, so its config must come out of the rebase with the PR's own edits.
+ci_edits() {
+  pgit diff -U0 --no-renames "$1" "$2" -- .github .gitlab-ci.yml .circleci .buildkite .travis.yml \
+    azure-pipelines.yml Jenkinsfile | grep '^[+-]'
+}
+[ "$(ci_edits "$BASE_SHA" "$NEW")" = "$(ci_edits "$old_base" "$OLD")" ] \
+  || give_up "the rebased branch changes CI configuration differently from the PR"
+EXTRA="$(LC_ALL=C comm -13 <(pgit -c core.quotePath=false diff --name-only --no-renames "$old_base" "$OLD" | LC_ALL=C sort) \
+  <(pgit -c core.quotePath=false diff --name-only --no-renames "$BASE_SHA" "$NEW" | LC_ALL=C sort) | head -5 | paste -sd, - | sed 's/,/, /g')"
+
+log "${LABEL}: running exec.validate on ${NEW:0:7}"
+# One simple command (_exec_command), so splitting on spaces runs it without a shell.
+read -ra vcmd <<< "$VALIDATE_CMD"
+( cd "$WT" && with_timeout "$VALIDATE_TIMEOUT" "${vcmd[@]}" ) </dev/null > "$RD/validate.log" 2>&1 \
+  || failed "exec.validate fails on the rebased branch (log: ${RD}/validate.log)"
 
 # --- 5. push --------------------------------------------------------------------------------------
 if v="$(branch_in_use)"; then log "${LABEL}: ${v} started on ${BR} meanwhile; not pushing"; exit 0; fi
@@ -297,5 +313,5 @@ log "${LABEL}: pushed ${NEW:0:7} (was ${OLD:0:7})"
 if [ -n "$LOCAL" ] && [ -z "$(branch_holder "$PROJECT_PATH" "$BR")" ]; then
   pgit update-ref -m "engineer-agent: rebased onto ${BASE}" "refs/heads/${BR}" "$NEW" "$LOCAL" >>"$LOG_FILE" 2>&1 || true
 fi
-push normal "Rebased ${LABEL} onto ${BASE}${FILES:+; resolved conflicts starting in $(printf '%s' "$FILES" | _neutral | cut -c1-160)}. Previous head: ${OLD:0:12}. ${URL}"
+push normal "Rebased ${LABEL} onto ${BASE}${FILES:+; resolved conflicts starting in $(printf '%s' "$FILES" | _neutral | cut -c1-160)}.${EXTRA:+ Also changed, not in the PR before: $(printf '%s' "$EXTRA" | _neutral | cut -c1-160).} Previous head: ${OLD:0:12}. ${URL}"
 exit 0

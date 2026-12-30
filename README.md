@@ -894,9 +894,9 @@ run only if the rebase stops on a conflict, runs `exec.validate`, and force-push
 head it started from. The model cannot push. You get one ntfy notification with the previous head, which is
 also kept locally as `refs/engineer-agent/before-rebase/<branch>`.
 
-It needs `pr-rebase` in `agent.autonomy.auto_execute` and the project's `exec.allowed_commands`. It
-skips a PR, and tells you once where you can act on it, when the branch is outside
-`agent.branch_prefix`, is stacked with another open PR, was ever pushed to by someone else, is checked
+It needs `pr-rebase` in `agent.autonomy.auto_execute` and the project's `exec.allowed_commands` and
+`exec.validate`. It skips a PR, and tells you once where you can act on it, when the branch is outside
+`agent.branch_prefix`, is not based on the default branch, has another PR stacked on it, was ever pushed to by someone else, is checked
 out in one of your worktrees or has local commits you have not pushed, and while an agent run is using
 it. When the two sides need a decision it leaves the PR alone and sends you the question. A failed
 head is tried twice, then left until the branch moves.

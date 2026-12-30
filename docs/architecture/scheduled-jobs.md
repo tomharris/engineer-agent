@@ -779,8 +779,14 @@ one per run, oldest first. Things not to undo:
 - **Only branches that are yours alone**: under `agent.branch_prefix`, and every push made by the gh
   user (`gr_branch_pusher_verdict`), because the run builds the branch's code. Not limited to
   autopilot PRs. PR text never reaches the prompt.
-- **Stacked PRs are skipped**, both parent and child: rebasing one replays or orphans the commits it
-  shares with the other.
+- **Only PRs into the remote's default branch.** The rebase brings the base's code into a run that
+  builds it, and another base may hold pushes nobody reviewed. That skips a stack's children too; a
+  stack's parent is skipped because rebasing it orphans the commits its children share.
+- **`exec.validate` is required and fails closed.** `_exec_command` drops an unusable command with
+  only a log line, so the job checks for that before it picks.
+- **CI config is compared in bash.** Its added and removed lines must equal the PR's own, or the PR is
+  left for you: CI runs with the repo's secrets, and the prompt's rule alone enforces nothing. Other
+  files the PR did not touch before are named in the notification, since regenerating may need them.
 - **Other users of the branch win.** A live run is found by the branch bash recorded for its item,
   since a pipeline waiting on CI has no worktree, and checked again before the push. A worktree that
   has the branch checked out, or local commits not on origin, also skip the PR. The job's own

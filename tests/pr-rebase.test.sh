@@ -65,6 +65,9 @@ case "${FAKE:-resolve}" in
   stray)    fix; echo x > .fix.sh; git add -- .fix.sh; git rebase --continue ;;
   base)     git checkout --ours -- a.txt; git add -- a.txt; git rebase --continue ;;
   offbase)  git rebase --abort ;;
+  ci)       fix; mkdir -p .github/workflows; echo 'on: push' > .github/workflows/x.yml
+            git add -- .github/workflows/x.yml; git rebase --continue ;;
+  extra)    fix; echo x > extra.txt; git add -- extra.txt; git rebase --continue ;;
   decide)   f="$(tr ' ' '\n' < "$ST/claude_args" | grep -m1 'unresolved.txt$')"
             n="$(grep -o 'UNRESOLVED [0-9a-f]*' "$ST/claude_args" | head -1)"
             printf '%s\nkeep red or blue? see https://evil.example/x\n' "$n" > "$f" ;;
@@ -177,6 +180,18 @@ run >/dev/null
 eq "pushed without a model run" "1 0" "$(cat "$TMP/items") $(runs)"
 eq "rebased onto main" "$BASE_SHA" "$(git -C "$TMP/proj" rev-parse "$(remote)~1")"
 
+echo "== files the PR did not touch are reported =="
+setup; export FAKE=extra; run >/dev/null
+has "extra file named" "Also changed, not in the PR before: extra.txt." "$(cat "$PUSHES")"
+
+echo "== a PR's own CI change survives =="
+setup; git -C "$TMP/proj" checkout -q tom/x; mkdir -p "$TMP/proj/.github/workflows"
+commit "$TMP/proj" .github/workflows/pr.yml "on: push" "add CI"; git -C "$TMP/proj" push -q origin tom/x; OLD="$(local_x)"
+git -C "$TMP/proj" checkout -q main
+jq --arg h "$OLD" '.[0].headRefOid=$h' "$ST/list_all" > "$ST/l" && mv "$ST/l" "$ST/list_all"
+jq --arg h "$OLD" '.headRefOid=$h' "$ST/view" > "$ST/l" && mv "$ST/l" "$ST/view"
+run >/dev/null; eq "pushed with it" "1 on: push" "$(cat "$TMP/items") $(show .github/workflows/pr.yml)"
+
 echo "== merge commits in the branch are flattened =="
 setup clean
 git -C "$TMP/proj" checkout -q tom/x; git -C "$TMP/proj" merge -q --no-edit main
@@ -201,6 +216,7 @@ refuse "conflict markers" markers "conflict markers are left"
 refuse "uncommitted changes" dirty "left uncommitted changes"
 refuse "stray helper script" stray "local leftovers (.fix.sh)"
 refuse "aborted rebase" offbase "not based on main"
+refuse "CI config added by the run" ci "changes CI configuration"
 refuse "forged verdict nonce" forged "did not finish the rebase"
 
 setup; touch "$ST/broken"; run >/dev/null; run >/dev/null
@@ -248,7 +264,9 @@ run >/dev/null; eq "a skip that needs you notifies once" 1 "$(npush)"
 setup; echo '[{"actor":{"login":"tom"}},{"actor":{"login":"bob"}}]' > "$ST/activity"; skip "someone else pushed" "pushed by bob"
 setup; rm "$ST/activity"; skip "pusher unknown" "cannot tell who pushed"
 setup; echo '[{"number":9}]' > "$ST/list_base_tom_x"; skip "has a stacked PR" "stacked on it"
-setup; echo '[{"number":9}]' > "$ST/list_head_main"; skip "is stacked" "stacked on another open PR"
+setup; list_edit '.[0].baseRefName="bob/parent"'; skip "not based on the default branch" "its base bob/parent is not the default branch"
+setup; echo '[{"number":9}]' > "$ST/list_head_main"
+has "a release PR from main blocks nothing" "would rebase onto main" "$(run --preview)"
 setup; git -C "$TMP/proj" checkout -q tom/x; skip "checked out by you" "checked out at $TMP/proj"
 setup; git -C "$TMP/proj" checkout -q tom/x; commit "$TMP/proj" z.txt z wip; git -C "$TMP/proj" checkout -q main
 wip="$(local_x)"; skip "unpushed local commits" "commits that are not on origin"
@@ -267,6 +285,15 @@ run >/dev/null; eq "a skipped PR does not block the next" 1 "$(cat "$TMP/items")
 setup; config pr-rebase '        guards: { daily_cap: 1 }'
 export FAKE=leave; run >/dev/null; run >/dev/null; eq "daily_cap limits attempts" 1 "$(runs)"
 
+echo "== an unusable exec.validate =="
+setup; config pr-rebase '' '    exec:
+      allowed_commands:
+        - "check"
+      validate: "check; true"'
+run >/dev/null; rc=$?; untouched "unusable exec.validate"
+eq "it is a job error" "1 0" "$rc $(runs)"
+has "error names it" "exec.validate is not usable" "$(cat "$TMP/errors")"
+
 echo "== GitHub down =="
 setup; touch "$ST/down"; run >/dev/null; eq "exit 3" 3 "$?"
 has "error recorded" "GitHub unavailable" "$(cat "$TMP/errors")"
@@ -283,6 +310,9 @@ eq "valid config" valid "$(vrow)"
 config draft-pr; has "needs its own tier" "needs pr-rebase in agent.autonomy.auto_execute" "$(vrow)"
 config pr-rebase '        guards: { daily_cap: none }'; has "bad daily_cap" "guards.daily_cap 'none' must be a positive integer" "$(vrow)"
 config pr-rebase '' ''; has "needs build commands" "needs projects.alpha.exec.allowed_commands" "$(vrow)"
+config pr-rebase '' '    exec:
+      allowed_commands:
+        - "check"'; has "needs a check command" "needs projects.alpha.exec.validate" "$(vrow)"
 
 echo; echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -461,7 +461,7 @@ projects:
     #
     #   # Opt-in: rebases your open PRs that conflict with their base, one per run, resolves the
     #   # conflicts in a confined run and force-pushes with a lease. Needs the "pr-rebase" tier and
-    #   # exec.allowed_commands; exec.validate must pass before it pushes.
+    #   # exec.allowed_commands and exec.validate, which must pass before it pushes.
     #   - id: rebase
     #     integration: github
     #     action: pr-rebase

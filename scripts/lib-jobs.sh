@@ -301,6 +301,7 @@ jobs_validate_pr_rebase() {
     [[ "$c" =~ ^[A-Za-z0-9._/-]+$ ]] && ok=1
   done < <(yaml_project_list "$1" exec allowed_commands)
   [ "$ok" = 1 ] || { echo "github:pr-rebase needs projects.$1.exec.allowed_commands (build/test commands for the confined run)"; return 1; }
+  [ -n "$(yaml_project_subscalar "$1" exec validate)" ] || { echo "github:pr-rebase needs projects.$1.exec.validate (the check a rebased branch must pass)"; return 1; }
 }
 
 # crqa_channels <job prefix> — the cr-qa job's channel IDs, one per line: `channel` is one ID or a list.
