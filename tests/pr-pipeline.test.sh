@@ -1562,6 +1562,12 @@ git --git-dir="$ORIGIN" update-ref refs/heads/main "$main0"
 reset; write_config '["pr-ready"]'
 printf 'status-fail\tcihub static_analysis_1/4\thttps://ci.example/p/9/failures/3\t\n' \
   > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+eq "only logless failures stop for a person by default" "1|0" "$(run)|$(fix_runs)"
+eq "the stop names the check and the way back" "stopped	CI failed with no log gh can read: cihub static_analysis_1/4. Check it on the CI site, push a fix or rerun CI, then run jobs rerun-pipeline" "$(cat "$PD/result")"
+
+reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { logless: fix } }'
+printf 'status-fail\tcihub static_analysis_1/4\thttps://ci.example/p/9/failures/3\t\n' \
+  > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
 run >/dev/null
 grep -qxF '=== FAILED CHECK: cihub static_analysis_1/4 (https://ci.example/p/9/failures/3): no log available to gh' "$PD/ci-failure.log" \
   && ok "a commit status with no description is marked logless" || bad "log: $(cat "$PD/ci-failure.log")"
