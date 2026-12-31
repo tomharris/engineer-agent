@@ -72,9 +72,9 @@ done
 exec "$REAL_RM" "\$@"
 EOF
 chmod +x "$R/bin/rm"
-contend() {  # contend <tag> — wait for $R/go, try once, record rc, stay alive a while
+contend() {  # contend <tag> — wait for $R/go, try once, record rc, stay alive until killed
   PATH="$R/bin:$PATH" bash -c 'while [ ! -e "$3/go" ]; do sleep 0.01; done
-    . "$1/scripts/lib-resource-lock.sh"; resource_lock_acquire stack 0 >/dev/null; echo $? > "$3/rc.$2"; sleep 3' \
+    . "$1/scripts/lib-resource-lock.sh"; resource_lock_acquire stack 0 >/dev/null; echo $? > "$3/rc.$2"; exec sleep 300' \
     _ "$REPO_ROOT" "$1" "$R" >/dev/null 2>&1 &
   HOLDERS+=( "$!" )
 }
