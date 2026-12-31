@@ -150,7 +150,8 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
   gives: the ticket was reopened, so its original branch existing on the remote does not mean this
   work is done.
 
-  **Then probe for that branch, in this order, and take the first case that matches:**
+  **Then probe for that branch, in this order, and take the first case that matches.** Run each
+  probe as its own Bash call and read the exit code the tool reports; don't append `echo $?`.
 
   1. **On the remote** (`git ls-remote --exit-code --heads origin {branch}` succeeds) — the work
      is already implemented and pushed. Go straight to **Finish** below. This is the historical

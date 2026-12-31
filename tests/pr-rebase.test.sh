@@ -176,6 +176,7 @@ hasnt "the model gets no git push" "git push" "$args"
 hasnt "the model gets no gh" "Bash(gh" "$args"
 has "rebase --continue is the only rebase form allowed" "Bash(git rebase --continue)" "$(grep 'rebase' <<< "$args" | grep '^Bash')"
 eq "exactly one rebase rule" 1 "$(grep -c '^Bash(git rebase' <<< "$args")"
+has "the resolution run is told the shell shape" "SHELL: each Bash call must be ONE allowlisted command" "$args"
 
 echo "== a rebase without conflicts needs no model =="
 setup clean

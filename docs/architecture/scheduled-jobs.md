@@ -500,7 +500,8 @@ security → CI → browser → QA → ready → transition → announce. Things
 - **The fix run may decline findings, and the PR still goes ready.** User decision (2026-11-16): a
   finding that is a false positive or out of scope for the ticket should not stop the pipeline.
   The fix run lists declines in `security/decline.json` (its only writable path outside the
-  worktree); `security_declined` keeps only entries naming a finding of that round by title and
+  worktree); `security_declined` keeps only entries naming a finding of that round by title
+  (ignoring case, surrounding space and a leading `[tag]`, which runs dropped) and
   records each with that finding's file, so later rounds drop only the same title on the same
   file. Residual risk, accepted: the agent that reads the PR content also waives the findings, so
   planted text could talk it out of a fix. Declines are logged and listed in the QA comment rather

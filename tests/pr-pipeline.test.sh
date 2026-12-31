@@ -741,6 +741,24 @@ run >/dev/null
 eq "diverged local branch is left alone" "$local_only" "$(git -C "$TMP/repo" rev-parse "$BR")"
 git -C "$TMP/repo" branch -q -f "$BR" "$base"
 
+echo "== a partial implementation stays in draft"
+reset; write_config '["pr-ready"]'
+printf '\n## Implementation Result\n\n**Status:** partial (items 3 and 4 not done)\n\n### Remaining Work\nitems 3, 4\n' >> "$Q/completed/$ITEM"
+eq "partial: exits 0" 0 "$(run)"
+eq "partial: PR is left in draft" 0 "$(readied)"
+eq "partial: result says why" "passed	checks passed; the implementation reported partial, left in draft" "$(cat "$PD/result")"
+grep -q 'implementation is partial (see Remaining Work) — PR left in draft' "$NOTIFY_LOG" && ok "partial: push says why" || bad "push: $(cat "$NOTIFY_LOG")"
+reset; write_config '["pr-ready"]'
+printf '\n## Implementation Result\n\n**Status:** partial\n\n## Implementation Result\n\n**Status:** complete\n' >> "$Q/completed/$ITEM"
+eq "a later complete result goes ready" "0|1" "$(run)|$(readied)"
+reset; write_config '["pr-ready"]'
+printf '\n## Implementation Result\n\n**Status:** complete\n\n## QA\n\n**Status:** partial\n' >> "$Q/completed/$ITEM"
+eq "a partial status in another section is ignored" "0|1" "$(run)|$(readied)"
+reset; write_config '["pr-ready"]'
+printf '## Implementation Result\n\n**Status:** partial\n' > "$PD/worker-report.md"
+eq "a partial worker report also holds the PR" "0|0" "$(run)|$(readied)"
+rm -f "$PD/worker-report.md"
+
 echo "== the pr-ready tier"
 reset; write_config '["draft-pr"]'
 eq "exits 0 without the tier" 0 "$(run)"
@@ -873,6 +891,18 @@ echo '[{"title":"x","severity":"low","file":"a.txt"}]' > "$ST/secrev.1.json"
 eq "an unreadable decline file does not count" 1 "$(FIX=none DECLINE='not json' run)"
 
 reset; write_config '["pr-ready", "security-review"]' "$SEC"
+echo '[{"title":"[PR] Flag is Not cleared","severity":"low","file":"a.txt"}]' > "$ST/secrev.1.json"
+eq "a decline that drops the tag and case still counts" "0|ready" \
+  "$(FIX=none DECLINE='[{"title":" flag is not cleared ","reason":"r"}]' run)|$(res)"
+eq "and is recorded under the finding's title" '[{"title":"[PR] Flag is Not cleared","file":"a.txt","reason":"r"}]' "$(jq -c . "$PD/security/declined.json")"
+
+reset; write_config '["pr-ready", "security-review"]' "$SEC"
+echo '[{"title":"x","severity":"low","file":"a.txt"}]' > "$ST/secrev.1.json"
+FIX=none DECLINE='[{"title":"other","reason":"r"}]' run >/dev/null
+grep -q 'security fix 1: the decline file names no finding of this round' "$EA_AGENT_DIR/state/jobs.log" \
+  && ok "an unmatched decline file is logged" || bad "no unmatched-decline log"
+
+reset; write_config '["pr-ready", "security-review"]' "$SEC"
 echo '[{"title":"x","severity":"low","file":"a.txt"},{"title":"y","severity":"low","file":"a.txt"}]' > "$ST/secrev.1.json"
 echo '[{"title":"y","severity":"low","file":"a.txt"}]' > "$ST/secrev.2.json"
 eq "a finding declined alongside a pushed fix is left out of the re-review" "0|ready|1|2" \
@@ -886,6 +916,7 @@ eq "a declined title on another file is fixed again" 2 "$(DECLINE='[{"title":"y"
 sec_args="$(grep 'A security review of pull request' "$CLAUDE_ARGS")"
 printf '%s' "$sec_args" | grep -q 'confined-push.sh' && ok "security fix pushes via confined-push" || bad "no confined-push"
 printf '%s' "$sec_args" | grep -qE 'Bash\(gh |Bash\(git push' && bad "security fix got gh or raw push" || ok "security fix gets no gh or raw push"
+printf '%s' "$sec_args" | grep -qF 'SHELL: each Bash call must be ONE allowlisted command' && ok "fix run is told the shell shape" || bad "no shell rule in the fix prompt"
 
 reset; write_config '["pr-ready", "security-review"]' "{ mark_ready: true, ci: { fix_attempts: 1 }, security: { $SECCMD } }"
 printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
@@ -971,6 +1002,7 @@ qa_jira "$QA_AFTER"; run >/dev/null
 qa_args="$(grep 'Write a QA plan' "$CLAUDE_ARGS")"
 printf '%s' "$qa_args" | grep -qE "Read\(/$EA_AGENT_DIR/worktrees/[^ ]+/\*\*\)" && ok "QA run may read its worktree" || bad "no worktree Read rule"
 printf '%s' "$qa_args" | grep -q 'Bash(git' && bad "QA run got git verbs (--no-index reads any file)" || ok "QA run gets no git verb"
+printf '%s' "$qa_args" | grep -qF 'You have no shell in this run' && ok "QA run is told it has no shell" || bad "no no-shell rule in the QA prompt"
 printf '%s' "$qa_args" | grep -qF "Read(/$PD/qa/change.diff)" && printf '%s' "$qa_args" | grep -qF "$PD/qa/change.diff" \
   && ok "QA run reads the diff bash wrote" || bad "no change.diff rule/prompt"
 grep -q '^+++ b/a.txt' "$PD/qa/change.diff" && ok "the diff is the PR's change" || bad "change.diff: $(head -5 "$PD/qa/change.diff" 2>/dev/null)"
