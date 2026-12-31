@@ -495,7 +495,9 @@ projects:
     #       # script_runners:
     #       #   default: { command: ~/bin/qa-php.sh, description: "unit-test image; no database" }
     #       #   stack:   { command: ~/bin/qa-php-stack.sh, description: "full app on a fresh database",
-    #       #              lock: cloud-agent, lock_timeout: 20m }   # lock_timeout default 20m
+    #       #              lock: cloud-agent, lock_timeout: 20m,    # lock_timeout default 20m
+    #       #              prepare: ~/bin/qa-stack-seed.sh,          # optional setup before each script, under the lock
+    #       #              exports: [APP_HOST, TEST_COMPANY_ID] }    # NAME=value lines from prepare passed to the script
     #     guards: { daily_cap: 10, pause_after_failures: 2 }
     #
     #   # Needs tracker jira and exec.allowed_commands. Dry-run its rules (read-only) with

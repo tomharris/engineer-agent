@@ -389,6 +389,55 @@ has "held lock named with its holder" "ENG-7-qa.sh: could not run — the stack 
 [ -e "$TMP/qw/ran" ] && bad "script ran while its runner's lock was held" || ok "nothing ran while the lock was held"
 eq "another holder's lock is left alone" "$lock_holder" "$(cat "$EA_AGENT_DIR/state/locks/stack")"
 kill "$lock_holder" 2>/dev/null; wait "$lock_holder" 2>/dev/null; rm -f "$EA_AGENT_DIR/state/locks/stack"
+
+echo "== script runners: prepare and exports"
+PREP="$TMP/qa-prep.sh" STACKENV="$TMP/qa-stack-env.sh"
+cat > "$PREP" <<EOF
+#!/bin/bash
+echo "prepare \$(cat "$EA_AGENT_DIR/state/locks/stack" 2>/dev/null)" >> "$TMP/order"
+echo "prepare said this on stderr" >&2
+cat "$TMP/prep.lines"
+[ -z "\$(cat "$TMP/prep.sleep" 2>/dev/null)" ] || sleep "\$(cat "$TMP/prep.sleep")"
+exit "\$(cat "$TMP/prep.rc" 2>/dev/null || echo 0)"
+EOF
+printf '#!/bin/bash\necho run >> %s/order\nenv > %s/runner.env\nexec bash "$1"\n' "$TMP" "$TMP" > "$STACKENV"
+chmod +x "$PREP" "$STACKENV"
+printf 'stack|%s|stack|0|stack|%s|APP_HOST TEST_COMPANY_ID\n' "$STACKENV" "$PREP" > "$TMP/runners3"
+ALLOWED3="$(printf 'bash\n%s\n' "$STACKENV")"
+qa3() { rm -f "$TMP/order" "$TMP/runner.env" "$TMP/pwned"; crqa_qa "$TMP/wt" "$TMP/qw" "$ALLOWED3" "${1:-60}" 1.00 "$TMP/runners3"; }
+cat > "$TMP/prep.lines" <<'EOF'
+APP_HOST=app.test
+TEST_COMPANY_ID=1
+UNLISTED=x
+PATH=/evil
+APP_HOST X=bad
+not an assignment
+TEST_COMPANY_ID=$(touch pwned) 7 8
+EOF
+rm -f "$TMP/prep.rc" "$TMP/prep.sleep"
+qa_setup 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","runner":"stack"}],"nonce":"NONCE"}'; fx verdict "$VERDICT_PASS"
+qa3; eq "prepare then the script: QA passes" 0 "$?"
+eq "prepare runs first, while the runner's lock is held" "prepare held,run" "$(sed 's/^prepare [0-9][0-9]*$/prepare held/' "$TMP/order" 2>/dev/null | paste -sd, -)"
+eq "a listed export reaches the runner" "APP_HOST=app.test" "$(grep '^APP_HOST=' "$TMP/runner.env")"
+eq "an export's last value wins, passed verbatim" 'TEST_COMPANY_ID=$(touch pwned) 7 8' "$(grep '^TEST_COMPANY_ID=' "$TMP/runner.env")"
+[ -e "$TMP/wt/app/pwned" ] || [ -e "$TMP/pwned" ] && bad "an export value was executed" || ok "export values are never executed"
+eq "unlisted and malformed names are dropped" "" "$(grep -E '^(UNLISTED|APP_HOST X)=' "$TMP/runner.env")"
+eq "prepare cannot replace PATH" "PATH=$PATH" "$(grep '^PATH=' "$TMP/runner.env")"
+eq "the names given to the script are recorded, without values" "APP_HOST,TEST_COMPANY_ID" "$(paste -sd, - < "$TMP/qw/out/ENG-7-qa.sh.exports" 2>/dev/null)"
+has "prepare's stderr is in the script's log" "prepare said this on stderr" "$(cat "$TMP/qw/out/ENG-7-qa.sh.log")"
+[ -e "$EA_AGENT_DIR/state/locks/stack" ] && bad "lock outlived prepare and the script" || ok "lock released after prepare and the script"
+
+echo 3 > "$TMP/prep.rc"
+qa_setup 0; qa3; eq "prepare fails: QA could not run (rc 2)" 2 "$?"
+has "the failed setup is named" "ENG-7-qa.sh: could not run — the stack runner's setup failed (exit 3)" "$(cat "$TMP/qw/qa.err")"
+eq "prepare fails: the runner never runs" "prepare held" "$(sed 's/^prepare [0-9][0-9]*$/prepare held/' "$TMP/order" | paste -sd, -)"
+eq "prepare fails: no result recorded" "" "$(cat "$TMP/qw/results.tsv")"
+[ -e "$TMP/wt/app/ENG-7-qa.sh" ] && bad "copied script left behind after a failed prepare" || ok "copied script removed after a failed prepare"
+[ -e "$EA_AGENT_DIR/state/locks/stack" ] && bad "lock kept after a failed prepare" || ok "lock released after a failed prepare"
+rm -f "$TMP/prep.rc"; echo 5 > "$TMP/prep.sleep"
+qa_setup 0; qa3 1; eq "prepare times out: QA could not run (rc 2)" 2 "$?"
+has "the timed-out setup is named" "ENG-7-qa.sh: could not run — the stack runner's setup timed out" "$(cat "$TMP/qw/qa.err")"
+rm -f "$TMP/prep.sleep"
 fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","argv":["bash","ENG-7-qa.sh"]}],"nonce":"NONCE"}'
 
 qa_setup 0; fx runspec '{"runs":[],"nonce":"NONCE"}'
@@ -648,6 +697,15 @@ export CRQA_ALLOWED_EXTRA CRQA_EXTRA
 e2e_reset "$CLEAN" 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app","runner":"stack"}],"nonce":"NONCE"}'
 rm -f "$H/stack-runner.args"; run_job
 eq "configured runners: the planned one runs the script, then approve" "ENG-7-qa.sh|approved" "$(cat "$H/stack-runner.args" 2>/dev/null)|$(outcome)"
+printf '#!/bin/bash\necho "$APP_HOST" > %s/stack-runner.env\nexec bash "$1"\n' "$H" > "$H/bin/stack-runner"
+printf '#!/bin/bash\necho APP_HOST=app.test\nexit "$(cat %s/prep.rc 2>/dev/null || echo 0)"\n' "$H" > "$H/bin/stack-prep"; chmod +x "$H/bin/stack-prep"
+CRQA_EXTRA="        qa: { script_runners: { stack: { command: \"$H/bin/stack-runner\", lock: stack, prepare: \"$H/bin/stack-prep\", exports: [APP_HOST] } } }"
+e2e_reset "$CLEAN" 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app"}],"nonce":"NONCE"}'
+rm -f "$H/stack-runner.env" "$H/prep.rc"; run_job
+eq "configured prepare: its export reaches the runner, then approve" "app.test|approved" "$(cat "$H/stack-runner.env" 2>/dev/null)|$(outcome)"
+e2e_reset "$CLEAN" 0; fx runspec '{"runs":[{"script":"ENG-7-qa.sh","dir":"app"}],"nonce":"NONCE"}'
+echo 1 > "$H/prep.rc"; rm -f "$H/stack-runner.env"; run_job
+eq "configured prepare fails: runner not run, QA could not run" "|qa-not-run" "$(cat "$H/stack-runner.env" 2>/dev/null)|$(outcome)"
 unset CRQA_ALLOWED_EXTRA CRQA_EXTRA
 
 e2e_reset "$CLEAN" 0; e2e_issue acc-eve

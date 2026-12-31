@@ -347,7 +347,8 @@ jobs_validate_cr_qa() {
 }
 
 # _crqa_validate_runners <job>.qa — qa.script_runners: name → {command, description, lock,
-# lock_timeout}. The plan picks among them by description, so several need one each.
+# lock_timeout, prepare, exports}. The plan picks among them by description, so several need one
+# each. exports may not name what bash sets for the script or what changes how programs load.
 _crqa_validate_runners() {
   local q="$1" n v count
   [ -n "$(_ar_children "$q.script_runners")" ] || return 0
@@ -355,7 +356,7 @@ _crqa_validate_runners() {
   count="$(_ar_children "$q.script_runners" | grep -c .)"
   while IFS= read -r n; do
     [[ "$n" =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "cr-qa qa.script_runners name '${n}' must match [a-z][a-z0-9_-]*"; return 1; }
-    _ar_check_keys "$q.script_runners.$n" "command description lock lock_timeout" "qa.script_runners.$n" || return 1
+    _ar_check_keys "$q.script_runners.$n" "command description lock lock_timeout prepare exports" "qa.script_runners.$n" || return 1
     v="$(_jcfg "$q.script_runners.$n.command")"
     case "$v" in /*|"~/"*) ;; *) echo "cr-qa qa.script_runners.${n}.command '${v}' must be an absolute or ~/ path"; return 1 ;; esac
     [ "$count" = 1 ] || [ -n "$(_jcfg "$q.script_runners.$n.description")" ] \
@@ -366,6 +367,16 @@ _crqa_validate_runners() {
     v="$(_jcfg "$q.script_runners.$n.lock_timeout")"
     [ -z "$v" ] || [ -n "$(jobs_duration_seconds "$v")" ] \
       || { echo "cr-qa qa.script_runners.${n}.lock_timeout '${v}' must look like 30s, 5m, 2h or 1d"; return 1; }
+    v="$(_jcfg "$q.script_runners.$n.prepare")"
+    case "$v" in ""|/*|"~/"*) ;; *) echo "cr-qa qa.script_runners.${n}.prepare '${v}' must be an absolute or ~/ path"; return 1 ;; esac
+    ! _ar_is_scalar "$q.script_runners.$n.exports" || { echo "cr-qa qa.script_runners.${n}.exports must be a list"; return 1; }
+    _ar_is_list "$q.script_runners.$n.exports" || continue
+    [ -n "$v" ] || { echo "cr-qa qa.script_runners.${n}.exports needs prepare"; return 1; }
+    while IFS= read -r v; do
+      [[ "$v" =~ ^[A-Z][A-Z0-9_]*$ ]] || { echo "cr-qa qa.script_runners.${n}.exports name '${v}' must match [A-Z][A-Z0-9_]*"; return 1; }
+      case "$v" in HOME|PATH|USER|LANG|TMPDIR|SSL_CERT_FILE|BASH_ENV|ENV|SHELLOPTS|BASHOPTS|IFS|CDPATH|PS4|LD_*|DYLD_*)
+        echo "cr-qa qa.script_runners.${n}.exports may not name ${v}"; return 1 ;; esac
+    done < <(_arcl "$q.script_runners.$n.exports")
   done < <(_ar_children "$q.script_runners")
 }
 

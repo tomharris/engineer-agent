@@ -293,19 +293,22 @@ crqa_review_comment() {
 }
 
 # crqa_runners_file <job prefix> <out> — the job's configured QA script runners as
-# name|command|lock|lock-wait-s|description lines: qa.script_runners, else qa.script_runner as the
-# one runner "default". Empty when neither is set. Config text only: '|' and newlines can't occur in
-# _arc values that matter here (paths, names), and are replaced in descriptions.
+# name|command|lock|lock-wait-s|description|prepare|exports lines (exports space-separated):
+# qa.script_runners, else qa.script_runner as the one runner "default". Empty when neither is set.
+# Config text only: '|' and newlines can't occur in _arc values that matter here (paths, names),
+# and are replaced in descriptions.
 crqa_runners_file() {
-  local p="$1.qa" n cmd wait
+  local p="$1.qa" n cmd wait prep
   : > "$2"
   if [ -n "$(_ar_children "$p.script_runners")" ]; then
     while IFS= read -r n; do
       [ -n "$n" ] || continue
       cmd="$(_arc "$p.script_runners.$n.command")"; cmd="${cmd/#\~/$HOME}"
       wait="$(jobs_duration_seconds "$(_arc "$p.script_runners.$n.lock_timeout")")"
-      printf '%s|%s|%s|%s|%s\n' "$n" "$cmd" "$(_arc "$p.script_runners.$n.lock")" "${wait:-1200}" \
-        "$(_arc "$p.script_runners.$n.description" | tr '|\n' '/ ')" >> "$2"
+      prep="$(_arc "$p.script_runners.$n.prepare")"; [ -z "$prep" ] || prep="${prep/#\~/$HOME}"
+      printf '%s|%s|%s|%s|%s|%s|%s\n' "$n" "$cmd" "$(_arc "$p.script_runners.$n.lock")" "${wait:-1200}" \
+        "$(_arc "$p.script_runners.$n.description" | tr '|\n' '/ ')" "$prep" \
+        "$(_arcl "$p.script_runners.$n.exports" | paste -sd' ' -)" >> "$2"
     done < <(_ar_children "$p.script_runners")
   elif [ -n "$(_arc "$p.script_runner")" ]; then
     cmd="$(_arc "$p.script_runner")"; printf 'default|%s|||\n' "${cmd/#\~/$HOME}" >> "$2"
@@ -316,15 +319,16 @@ crqa_runners_file() {
 # downloaded script (<workdir>/scripts.tsv, files in <workdir>/scripts/) as <workdir>/runspec.json
 # says: {"runs": [{"script", "dir", "runner" | "argv"}]}. Bash, not the model, executes: argv[0] must
 # be an allowed command, dir must stay inside the worktree, and the script gets a minimal env (no
-# credentials). With runners (trusted config, crqa_runners_file: name|command|lock|lock-wait-s|
-# description per line), argv is always [command, script] for the runner the plan named (the only
-# one when there is one), holding its lock while the script runs; the plan picks dir and runner only.
-# Writes <workdir>/results.tsv and out/<script>.log (local only: output can hold secrets). rc 0
-# when every script exited 0.
+# credentials). With runners (trusted config, crqa_runners_file), argv is always [command, script]
+# for the runner the plan named (the only one when there is one), holding its lock while the script
+# runs; the plan picks dir and runner only. A runner's prepare runs first under the same lock; of its
+# NAME=value stdout lines, only names in the runner's exports reach the script's env, and a failed
+# prepare means the script did not run. Writes <workdir>/results.tsv, out/<script>.log (local only:
+# output can hold secrets) and out/<script>.exports (names only). rc 0 when every script exited 0.
 crqa_exec_scripts() {
   local wt="$1" w="$2" allowed="$3" to="$4" runners="${5:-}" _id name dir real root bad="" rc a
-  local rname row rcmd rlock rwait holder
-  local -a argv
+  local rname row rcmd rlock rwait rprep rexp holder prc
+  local -a argv extra
   : > "$w/results.tsv"; : > "$w/qa.err"; mkdir -p "$w/out"
   root="$(cd "$wt" && pwd -P)"
   while IFS="	" read -r _id name; do
@@ -335,14 +339,14 @@ crqa_exec_scripts() {
     case "/$dir/" in */../*|//*) echo "${name}: run directory '${dir}' is outside the worktree" >> "$w/qa.err"; bad=1; continue ;; esac
     real="$(cd "$wt/$dir" 2>/dev/null && pwd -P)"
     case "$real/" in "$root"/*) ;; *) echo "${name}: run directory '${dir}' is outside the worktree" >> "$w/qa.err"; bad=1; continue ;; esac
-    argv=(); rlock=""
+    argv=(); extra=(); rlock=""; rprep=""; rexp=""
     if [ -s "$runners" ]; then
       rname="$(jq -r --arg s "$name" '.runs[] | select(.script == $s) | .runner // "" | tostring' "$w/runspec.json")"
       [ -n "$rname" ] || [ "$(grep -c . "$runners")" != 1 ] || rname="$(head -1 "$runners" | cut -d'|' -f1)"
       [ -n "$rname" ] || { echo "${name}: the plan picked no runner" >> "$w/qa.err"; bad=1; continue; }
       row="$(awk -F'|' -v n="$rname" '$1 == n { print; exit }' "$runners")"
       [ -n "$row" ] || { echo "${name}: runner '${rname}' is not configured" >> "$w/qa.err"; bad=1; continue; }
-      IFS='|' read -r _ rcmd rlock rwait _ <<< "$row"
+      IFS='|' read -r _ rcmd rlock rwait _ rprep rexp <<< "$row"
       argv=("$rcmd" "$name")
     else
       while IFS= read -r a; do argv+=("$a"); done < <(jq -r --arg s "$name" \
@@ -364,8 +368,29 @@ crqa_exec_scripts() {
       echo "${name}: could not run — the ${rlock} lock is held by process ${holder}" >> "$w/qa.err"; bad=1; continue
     fi
     cp "$w/scripts/$name" "$real/$name"
-    ( cd "$real" && with_timeout "$to" env -i HOME="$HOME" PATH="$PATH" USER="${USER:-}" LANG="${LANG:-C}" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} \
-        TMPDIR="${TMPDIR:-/tmp}" "${argv[@]}" ) </dev/null > "$w/out/$name.log" 2>&1; rc=$?
+    : > "$w/out/$name.log"
+    if [ -n "$rprep" ]; then
+      ( cd "$real" && with_timeout "$to" env -i HOME="$HOME" PATH="$PATH" USER="${USER:-}" LANG="${LANG:-C}" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} \
+          TMPDIR="${TMPDIR:-/tmp}" "$rprep" ) </dev/null > "$w/prepare.out" 2>> "$w/out/$name.log"; prc=$?
+      if [ "$prc" != 0 ]; then
+        if [ "$prc" = 124 ]; then echo "${name}: could not run — the ${rname} runner's setup timed out" >> "$w/qa.err"
+        else echo "${name}: could not run — the ${rname} runner's setup failed (exit ${prc})" >> "$w/qa.err"; fi
+        rm -f "$real/$name" "$w/prepare.out"; [ -z "$rlock" ] || resource_lock_release "$rlock"; bad=1; continue
+      fi
+      # Last value per listed name, in first-seen order. Values are data: only ever env arguments.
+      while IFS= read -r a; do extra+=("$a"); done < <(awk -v names=" $rexp " '
+        { i = index($0, "="); n = substr($0, 1, i - 1) }
+        i > 1 && n ~ /^[A-Z][A-Z0-9_]*$/ && index(names, " " n " ") {
+          if (!(n in v)) k[++c] = n
+          v[n] = $0
+        }
+        END { for (j = 1; j <= c; j++) print v[k[j]] }' "$w/prepare.out")
+      rm -f "$w/prepare.out"
+      [ "${#extra[@]}" = 0 ] || printf '%s\n' "${extra[@]%%=*}" > "$w/out/$name.exports"
+    fi
+    # Exports come first so the fixed variables after them always win.
+    ( cd "$real" && with_timeout "$to" env -i ${extra[@]+"${extra[@]}"} HOME="$HOME" PATH="$PATH" USER="${USER:-}" LANG="${LANG:-C}" ${SSL_CERT_FILE:+"SSL_CERT_FILE=$SSL_CERT_FILE"} \
+        TMPDIR="${TMPDIR:-/tmp}" "${argv[@]}" ) </dev/null >> "$w/out/$name.log" 2>&1; rc=$?
     rm -f "$real/$name"
     [ -z "$rlock" ] || resource_lock_release "$rlock"
     printf '%s\t%s\n' "$name" "$rc" >> "$w/results.tsv"
