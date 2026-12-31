@@ -766,6 +766,8 @@ def execute(ctx, eng, job, plan, cwd, prompt, lock=None):
         outcome = f.outcome or ("cancelled" if f.code == EXIT_CANCELLED else "failed")
         code, message = f.code, str(f)
     finally:
+        if plan.mode == "task":  # before the state: `wait` prints it as soon as the job settles
+            atomic_write(job.dir / "output.txt", out)
         job.write_state(state=outcome, reason=message.splitlines()[0][:300] if message else "",
                         usage=_sum_usage(prior, totals), runner_pid=None, runner_start=None)
         req = job.request()
@@ -1192,7 +1194,6 @@ def run_task(ctx, eng, job, lock, prompt):
                                      prompt, lock=lock)
     finally:
         seal(job)
-    atomic_write(job.dir / "output.txt", out)  # what `wait` prints
     st = job.state()
     if st.get("state") != "blocked":
         notify(ctx, job, "codex task %s" % st.get("state"),
