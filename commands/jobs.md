@@ -32,7 +32,9 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh preview <project>.<id>
   session if it finds anything. A `jira` / `implement-next` run may queue a ticket and, with both
   `implement` and `jira-claim` autonomy, claim it in Jira and run a full implementation session.
   A `github-issues` / `implement-next` run does the same for a GitHub issue, with `github-claim`.
-- `preview`: `implement-next` jobs only (`jira` or `github-issues`). Read-only: fetches each rule's tickets and prints
+- `preview` on a `github` / `pr-rebase` job lists your conflicting PRs and whether each would be
+  rebased or why not. A `run` of that job may force-push one of your PR branches.
+- `preview`: otherwise `implement-next` jobs only (`jira` or `github-issues`). Read-only: fetches each rule's tickets and prints
   every verdict (`PICK`, `eligible`, or `skip` with the first failed predicate), then the ticket that
   would be picked. It ignores the job's guards (in-flight, daily cap).
 - `pause` / `resume`: `resume` also clears the failure streak. A job pauses itself after

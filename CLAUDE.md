@@ -66,7 +66,9 @@ docs/architecture/          detailed design rationale (read before changing that
   joins the queue, a job, the listener or `lib-poll-allowlist.sh`.
 - **Sandbox shape is decided in bash before `claude` starts** (worktree, allowlist, budget, env).
   Never `Bash(*)`, `Bash(git *)`, `Bash(gh *)`, or `bypassPermissions` in confined runs. Pushes go
-  only through `scripts/confined-push.sh`, which also refuses stray local files the branch adds;
+  only through `scripts/confined-push.sh`, which also refuses stray local files the branch adds and
+  never forces. The one forced push is bash's own, in `job-github-pr-rebase.sh`: leased to the head
+  it started from, after bash's checks, and never reachable by the model;
   commits stage by explicit path (`STAGING_RULE`), never `git add -A`/`.`/`commit -a`.
 - **At most one queue item per `(type, source_id)`**; `{ticket, ticket-investigation}` is one
   family. Terminal state (`completed/`, `rejected/`) is absorbing for pollers. See

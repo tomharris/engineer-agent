@@ -213,6 +213,7 @@ agent:
   #   jira-claim       let a jira implement-next job assign/transition its ticket
   #   github-claim     let a github-issues implement-next job assign the issue / set its board status
   #   pr-ready         after_pr: mark the PR ready for review
+  #   pr-rebase        pr-rebase job: force-push (with a lease) your own conflicting PR branches
   #   security-review  run a security.command adapter (after_pr, cr-qa)
   #   qa-publish       after_pr: publish the QA plan (Slite note, PR and Jira comments)
   #   jira-transition  after_pr / cr-qa: move the Jira ticket
@@ -457,6 +458,16 @@ projects:
     #     every: 10m
     #     stuck_after: 1h                # default 1h
     #     ignore_authors: [ci-bot-user]  # optional; human-typed accounts to treat as bots
+    #
+    #   # Opt-in: rebases your open PRs that conflict with their base, one per run, resolves the
+    #   # conflicts in a confined run and force-pushes with a lease. Needs the "pr-rebase" tier and
+    #   # exec.allowed_commands and exec.validate, which must pass before it pushes.
+    #   - id: rebase
+    #     integration: github
+    #     action: pr-rebase
+    #     every: 15m
+    #     budget_usd: 5.00               # default 5.00
+    #     guards: { daily_cap: 5 }       # attempts per day, default 5
     #
     #   # Reviews and QAs PRs requested in a channel ("CR/QA <PR url> <Jira url>"). Needs tiers
     #   # slack-react, slack-post, pr-comment, jira-comment, jira-transition, security-review.

@@ -180,6 +180,8 @@ jobs_validate() {
       jobs_validate_cr_qa "$slug" "$idx" || return 1 ;;
     github:pr-watch)
       jobs_validate_pr_watch "$slug" "$idx" || return 1 ;;
+    github:pr-rebase)
+      jobs_validate_pr_rebase "$slug" "$idx" || return 1 ;;
     github:watch|github-issues:watch|jira:watch|slite:watch)
       jobs_validate_watch_source "$slug" "$integ" || return 1 ;;
   esac
@@ -284,6 +286,22 @@ jobs_validate_pr_watch() {
   while IFS= read -r v; do
     [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || { echo "ignore_authors entry '${v}' is not a GitHub login"; return 1; }
   done < <(_arcl "$p.ignore_authors")
+}
+
+# jobs_validate_pr_rebase <slug> <idx> — the github/pr-rebase job (scripts/job-github-pr-rebase.sh).
+# The tier is required here, not checked at the push: without it a run could do nothing useful.
+jobs_validate_pr_rebase() {
+  local v c ok=0
+  jobs_cfg_load
+  jobs_autonomy_allows pr-rebase || { echo "github:pr-rebase force-pushes your PR branches, so it needs pr-rebase in agent.autonomy.auto_execute"; return 1; }
+  [ -n "$(gr_project_repos "$1")" ] || { echo "github:pr-rebase needs projects.$1.github.owner and github.repos"; return 1; }
+  v="$(_jcfg "projects.$1.job.$2.daily_cap")"
+  [ -z "$v" ] || [[ "$v" =~ ^[1-9][0-9]*$ ]] || { echo "guards.daily_cap '${v}' must be a positive integer"; return 1; }
+  while IFS= read -r c; do
+    [[ "$c" =~ ^[A-Za-z0-9._/-]+$ ]] && ok=1
+  done < <(yaml_project_list "$1" exec allowed_commands)
+  [ "$ok" = 1 ] || { echo "github:pr-rebase needs projects.$1.exec.allowed_commands (build/test commands for the confined run)"; return 1; }
+  [ -n "$(yaml_project_subscalar "$1" exec validate)" ] || { echo "github:pr-rebase needs projects.$1.exec.validate (the check a rebased branch must pass)"; return 1; }
 }
 
 # crqa_channels <job prefix> — the cr-qa job's channel IDs, one per line: `channel` is one ID or a list.
