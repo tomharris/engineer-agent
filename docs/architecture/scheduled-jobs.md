@@ -150,7 +150,8 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
 - **Every uncertain predicate fails closed**: no story-point estimate, an unparseable timestamp, an
   unreachable dev panel (`no_linked_pr`), a blocker link without a status category.
 - **A failed search aborts selection rather than falling through** to the next rule, since rules
-  are priority-ordered. A ticket with any queue item in its `(ticket, source_id)` family, terminal
+  are priority-ordered. The search is a read sent as POST, so like a GET it is retried after
+  000, 429 or a gateway error (`EA_JIRA_ATTEMPTS`); a 4xx is not. A ticket with any queue item in its `(ticket, source_id)` family, terminal
   included, is never picked.
 
 `lib-jira-api.sh` holds the curl helpers `poll-jira.sh` used inline (credential on stdin), so
@@ -250,7 +251,9 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   it unassigns only if it assigned and the ticket is still mine; transitions back only if the
   status is still the one it moved to. A failed release pushes an urgent ntfy itself.
 - **Transitions resolve by name** (target status first, then transition name); a missing one is a
-  warning, since workflows differ. The key must match the item's `source_id`.
+  warning, since workflows differ. The key must match the item's `source_id`. A failed transition
+  logs Jira's `errorMessages`/`errors` (often a required field on the transition screen); a 4xx
+  clears `claimed_transition`, since nothing moved, so release doesn't report a status change.
 
 **GitHub `implement-next` (`job-github-implement-next.sh`, `lib-gh-assign-rules.sh`,
 `gh-claim.sh`)** mirrors the Jira path; the differences a reader will otherwise "fix" back:

@@ -53,6 +53,7 @@ case "$method $path" in
     else printf '%s' "$body" | jq -r '.accountId // ""' > "$ST/assignee"; fi ;;
   "GET /issue/"*"/transitions") cat "$ST/transitions.json" > "$out" ;;
   "POST /issue/"*"/transitions")
+    if [ -f "$ST/trp.code" ]; then cat "$ST/trp.body" > "$out"; printf '%s' "$(cat "$ST/trp.code")"; exit 0; fi
     code=204; echo '' > "$out"
     id="$(printf '%s' "$body" | jq -r '.transition.id')"
     jq -r --arg id "$id" '.transitions[] | select(.id == $id) | .to.name' "$ST/transitions.json" > "$ST/status" ;;
@@ -101,7 +102,7 @@ YAML
 ITEM="$EA_AGENT_DIR/queue/drafts/20251110-000000-ticket-BILL-7.md"
 reset() {  # reset <assignee> <status>
   printf '%s' "$1" > "$ST/assignee"; printf '%s' "$2" > "$ST/status"
-  rm -f "$ST/put.code" "$ST/race_on_put"
+  rm -f "$ST/put.code" "$ST/race_on_put" "$ST/trp.code" "$ST/trp.body"
   echo '{"transitions":[{"id":"21","name":"Start work","to":{"name":"In Progress"}},{"id":"11","name":"Stop","to":{"name":"To Do"}}]}' > "$ST/transitions.json"
   printf -- '---\ntype: ticket\nsource_id: "BILL-7"\nproject: bill\n---\n## Context\n' > "$ITEM"
   : > "$REQ_LOG"; : > "$NOTIFY_LOG"
@@ -151,6 +152,18 @@ run claim bugs run-1; eq "missing transition is not a failure" "0" "$?"
 eq "missing transition: assigned, status unchanged" "acc-me|To Do" "$(state)"
 grep -q "no transition to 'In Progress'" "$TMP/err" && ok "missing transition warns" || bad "missing transition warns"
 eq "no transition recorded when none was made" "" "$(fmv claimed_transition)"
+
+reset "" "To Do"
+echo 400 > "$ST/trp.code"
+printf '%s' '{"errorMessages":[],"errors":{"customfield_1":"Resource Allocation is required."}}' > "$ST/trp.body"
+run claim bugs run-1; eq "a refused transition fails the claim" "1" "$?"
+grep -qF "transition BILL-7 to 'In Progress' failed (HTTP 400): customfield_1: Resource Allocation is required." "$TMP/err" \
+  && ok "the failure names Jira's reason" || bad "the failure names Jira's reason: $(cat "$TMP/err")"
+eq "a refused transition is not recorded as claimed" "" "$(fmv claimed_transition)"
+rm -f "$ST/trp.code"; : > "$TMP/err"
+run release bugs run-1
+grep -q "status or assignee changed since the claim" "$TMP/err" && bad "release misreports a transition that never happened" \
+  || ok "release does not misreport a transition that never happened"
 
 reset "" "To Do"
 run claim byname run-1
