@@ -1327,11 +1327,14 @@ START_HEAD="$sha" STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 workflow_event "$ITEM" pipeline_started "$sha"
 rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by" "$D/blocked_since"
 HOLD=""   # review stages skipped for a missing tier: the PR must not reach reviewers
-# The run's own report can only hold the PR back, never promote it: the last Implementation Result wins.
-IMPL_STATUS="$(awk '/^## Implementation Result/ { s = 1; st = ""; next } /^## / { s = 0 }
-  s && /^\*\*Status:\*\*/ { sub(/^\*\*Status:\*\*[ \t]*/, ""); st = tolower($0); s = 0 } END { print st }' \
-  "${AGENT_DIR}/queue/completed/${ITEM}" 2>/dev/null)"
-case "$IMPL_STATUS" in partial*) PARTIAL=1 ;; *) PARTIAL="" ;; esac
+# The run's own report can only hold the PR back, never promote it: in each report the last
+# Implementation Result wins, and either report saying partial holds. GitHub moves it to worker-report.md.
+PARTIAL=""
+for f in "${AGENT_DIR}/queue/completed/${ITEM}" "$D/worker-report.md"; do
+  case "$(awk '/^## Implementation Result/ { s = 1; st = ""; next } /^## / { s = 0 }
+    s && /^\*\*Status:\*\*/ { sub(/^\*\*Status:\*\*[ \t]*/, ""); st = tolower($0); s = 0 } END { print st }' \
+    "$f" 2>/dev/null)" in partial*) PARTIAL=1 ;; esac
+done
 SEC=0 REVIEWED_SHA=""
 if [ -n "$(_ar_children "$P.security")" ]; then
   if jobs_autonomy_allows security-review; then SEC=1

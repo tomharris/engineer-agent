@@ -754,6 +754,10 @@ eq "a later complete result goes ready" "0|1" "$(run)|$(readied)"
 reset; write_config '["pr-ready"]'
 printf '\n## Implementation Result\n\n**Status:** complete\n\n## QA\n\n**Status:** partial\n' >> "$Q/completed/$ITEM"
 eq "a partial status in another section is ignored" "0|1" "$(run)|$(readied)"
+reset; write_config '["pr-ready"]'
+printf '## Implementation Result\n\n**Status:** partial\n' > "$PD/worker-report.md"
+eq "a partial worker report also holds the PR" "0|0" "$(run)|$(readied)"
+rm -f "$PD/worker-report.md"
 
 echo "== the pr-ready tier"
 reset; write_config '["draft-pr"]'
