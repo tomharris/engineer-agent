@@ -196,6 +196,15 @@ jobs_validate() {
       *) echo "base_branch applies only to implement-next and address-feedback jobs"; return 1 ;;
     esac
   fi
+  case "$(_jcfg "projects.${slug}.job.${idx}.adversary")" in
+    "") ;;
+    agent|codex)
+      case "${integ}:${action}" in
+        jira:implement-next|github-issues:implement-next|github-issues:address-feedback) ;;
+        *) echo "adversary applies only to implement-next and address-feedback jobs"; return 1 ;;
+      esac ;;
+    *) echo "adversary '$(_jcfg "projects.${slug}.job.${idx}.adversary")' must be agent or codex"; return 1 ;;
+  esac
   local win wpre=""; win="$(_jcfg "projects.${slug}.job.${idx}.window")"
   case "$win" in
     "") ;;

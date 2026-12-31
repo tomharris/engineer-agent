@@ -138,8 +138,10 @@ docs/architecture/          detailed design rationale (read before changing that
   allowlisted env (`ENV_PASS`) and argv that passes `check_argv` (no `-c`, sandbox or bypass
   flags). Success comes from `turn.completed` plus a schema-checked result, never the exit code.
   `ask`/`review` are read-only and post nothing, so they stay out of the queue and
-  `lib-poll-allowlist.sh`. A `task` turn is probed each time for a workspace-write sandbox
-  whose only writable root is its worktree, with network off. The agent only edits files.
+  `lib-poll-allowlist.sh`. A confined run reaches `review` only through `codex-adversary.sh`
+  (job `adversary: codex`), which pins worktree, base and charge from bash. A `task` turn is
+  probed each time for a workspace-write sandbox whose only writable root is its worktree, with
+  network off. The agent only edits files.
   `delegate-task.sh` owns git, through the registered gitdir with hooks off. It refuses
   `.codex/` changes, stages before checks run, runs checks in `codex sandbox` and commits
   locally. `delegate.py` seals the worktree after every run (fd-relative, fail closed): `.git`

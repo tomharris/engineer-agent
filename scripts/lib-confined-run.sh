@@ -432,6 +432,14 @@ run_ticket_implementation() {
     "Agent(engineer-agent:adversarial-reviewer)"
     "Bash(mv *)" "Bash(${PLUGIN_ROOT}/scripts/notify.sh *)"
   )
+  # adversary: codex — the run passes only a material file; codex-adversary.sh fixes the worktree,
+  # base and charge from this env. The agent rule stays as the fallback.
+  local adversary_prompt="" adversary_env=()
+  if [ "${RUN_ADVERSARY:-}" = codex ]; then
+    allowed_tools+=( "Bash(bash ${PLUGIN_ROOT}/scripts/codex-adversary.sh *)" )
+    adversary_env=( "EA_WORKTREE=${wt}" "EA_SCRATCH=${scratch}" "BASH_MAX_TIMEOUT_MS=1800000" )
+    adversary_prompt="ADVERSARIAL PASS: this job delegates it to codex instead of the adversarial-reviewer agent. Write the material the reference says to hand the agent (the ticket and its acceptance criteria as the stated goal, your candidate findings without your reasoning) to ${scratch}/adversary.md, then run exactly \`bash ${PLUGIN_ROOT}/scripts/codex-adversary.sh ${scratch}/adversary.md\` with the Bash tool's timeout set to 1800000; it reviews this worktree's HEAD against origin/${base} itself, so do not save or pass a diff. Resolve its challenges as the reference says and record \`Adversary: codex, …\`. If it exits non-zero or prints nothing, fall back to the agent once as the reference's 'If the agent can't run' says, and name the codex failure in the record."
+  fi
   # Dispatch goes through execute-item, exactly like every other item type. This function's job
   # is the SANDBOX (worktree, build allowlist, budget, turn-notify env, QA follow-on, teardown,
   # reconcile) — all of it decided above in plain bash, before claude starts. What approving a
@@ -449,7 +457,7 @@ run_ticket_implementation() {
   fi
   local prompt="Execute the approved engineer-agent queue item '${item}' (decision: approve). \
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
-The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs, and open the PR against it with gh pr create --base '${base}'). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. \
+The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs, and open the PR against it with gh pr create --base '${base}'). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. ${adversary_prompt} \
 $(validation_prompt) \
 ${STAGING_RULE} SCRATCHPAD: ${scratch} is this run's scratchpad. Write the PR body there as ${scratch}/pr-body.md and pass it with gh pr create --body-file ${scratch}/pr-body.md. Put any other scratch file (notes, helper scripts, logs) there too, never in the worktree: an untracked file left in the worktree blocks completion. PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
 Read config from ${EA_CONFIG_FILE}. \
@@ -483,7 +491,9 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
   if [ -n "${EA_WORKFLOW_BUDGET:-}" ] && [ -n "${IMPL_GH_KEY:-}" ]; then
     model=(python3 "$PLUGIN_ROOT/scripts/workflow_spend.py" "$AGENT_DIR/state" "$IMPL_GH_KEY" "$project" implementation "$CLAUDE_BIN")
   fi
+  # adversary_env may be empty: expand with the ${a[@]+…} guard for bash 3.2 under set -u.
   ( cd "$wt" && env "EA_TURN_NOTIFY=${turn_notify}" "EA_TURN_NOTIFY_LABEL=${item%.md}" "EA_PUSH_BASE=${base}" \
+      ${adversary_env[@]+"${adversary_env[@]}"} \
       "${model[@]}" -p \
       --plugin-dir "$PLUGIN_ROOT" \
       --model sonnet \
@@ -559,7 +569,7 @@ ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
 # its base_branch is unknown, and falling back to the default branch would target the wrong base.
 run_base_branch() {
   local job slug idx EA_JOBS_CFG=""   # fresh config: the listener is long-lived
-  RUN_BASE_BRANCH=""
+  RUN_BASE_BRANCH="" RUN_ADVERSARY=""
   job="$(autopilot_pipeline_job "$1")" || return 0
   command -v jobs_enumerate >/dev/null 2>&1 || . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"
   jobs_cfg_load
@@ -569,6 +579,9 @@ run_base_branch() {
     return 1
   fi
   RUN_BASE_BRANCH="$(_jcfg "projects.${slug}.job.${idx}.base_branch")"
+  case "$(_jcfg "projects.${slug}.job.${idx}.adversary")" in
+    codex) RUN_ADVERSARY=codex ;;
+  esac
   if [ -n "$RUN_BASE_BRANCH" ] && ! base_branch_valid "$RUN_BASE_BRANCH"; then
     log "ERROR: job ${job} has an invalid base_branch '${RUN_BASE_BRANCH}'; refusing to implement $1"
     RUN_BASE_BRANCH=""

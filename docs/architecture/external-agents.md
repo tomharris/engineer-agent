@@ -398,6 +398,9 @@ push names the job only; no model text leaves.
 - Review a task's branch before `publish`: codex can read anything the user can, so it could
   write such content into the change.
 - Not added to `lib-poll-allowlist.sh`; watch collection and drafting are unchanged.
+- One confined caller: an implement-next job with `adversary: codex` runs `review` through
+  `scripts/codex-adversary.sh`, which pins the worktree, base and charge from bash
+  (`docs/architecture/scheduled-jobs.md`).
 
 ## Config
 

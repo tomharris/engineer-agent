@@ -497,6 +497,9 @@ projects:
     #     base_branch: "prototype/steps-events-catalog"   # optional; branch from and open PRs against
     #                                    #   this remote branch instead of the default branch. A
     #                                    #   branch origin lacks fails the run; never falls back.
+    #     adversary: codex               # optional (agent | codex, default agent): run the
+    #                                    #   implementation's adversarial pass through codex
+    #                                    #   (agent.delegate must be set up); falls back to the agent
     #     trusted_authors: []            # Jira accountIds; required for unattended runs (see autonomy)
     #     guards:
     #       max_in_flight: 1             # implementations running on this project (any entry point)
