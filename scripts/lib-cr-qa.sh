@@ -98,11 +98,12 @@ crqa_ledger_verdict() {
 # Local only: script output can hold secrets.
 crqa_keep_artifacts() {
   local w="$1" d="$2" keep="${3:-20}" f
-  mkdir -p "$d" || return 0
+  ( umask 077; mkdir -p "$d" ) || return 0
   for f in runspec.json results.tsv verdict.json qa.err review.err ticket.md; do
     [ -f "$w/$f" ] && cp "$w/$f" "$d/"
   done
   [ -d "$w/out" ] && cp -R "$w/out" "$d/"
+  chmod -R go-rwx "$(dirname "$d")" 2>/dev/null
   ls -1t "$(dirname "$d")" 2>/dev/null | tail -n +"$((keep + 1))" | while IFS= read -r f; do
     rm -rf "$(dirname "$d")/${f:?}"
   done
@@ -423,12 +424,12 @@ Write ${w}/verdict.json (the only file you may write): {\"acs\": [{\"ac\": <crit
       | "\(.script): could not run — \(.reason // "" | tostring | gsub("[\t\n]"; " "))"' "$w/verdict.json" > "$w/notrun" 2>/dev/null
   if [ -s "$w/notrun" ]; then mv "$w/notrun" "$w/qa.err"; return 2; fi
   rm -f "$w/notrun"
-  # Unverifiable (process) criteria neither pass nor fail QA, but QA that checked none could not run.
-  if ! jq -e 'any(.acs[]; .result != "unverifiable")' "$w/verdict.json" >/dev/null 2>&1; then
-    echo "no acceptance criterion could be checked here (all were unverifiable)" > "$w/qa.err"; return 2
-  fi
   jq -r '.acs[] | select(.result != "pass" and .result != "unverifiable") | "AC not met: \(.ac // "?") — \(.evidence // "")"' "$w/verdict.json" >> "$w/qa.err"
-  [ "$failed" = 0 ] && [ ! -s "$w/qa.err" ]
+  [ "$failed" = 0 ] && [ ! -s "$w/qa.err" ] || return 1
+  # An unverifiable (process) criterion is not a failure, but the label is model output, so it
+  # never approves: QA could not run, and a human checks the criteria it names.
+  jq -r '.acs[] | select(.result == "unverifiable") | "AC could not be checked here: \(.ac // "?") — \(.evidence // "")"' "$w/verdict.json" > "$w/qa.err"
+  [ ! -s "$w/qa.err" ] || return 2
 }
 
 # crqa_qa_comment <workdir> <pass|fail|notrun> <pr url> <out.md> — the ticket comment; model text inert.

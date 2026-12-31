@@ -89,6 +89,8 @@ touch -t 202601010000 "$TMP/kept/a"; touch -t 202601020000 "$TMP/kept/b"; touch 
 crqa_keep_artifacts "$TMP/kw" "$TMP/kept/d" 2
 eq "kept: logs and reasons copied" "log|why" "$(cat "$TMP/kept/d/out/s.sh.log")|$(cat "$TMP/kept/d/qa.err")"
 eq "kept: pruned to the newest 2" "c d" "$(ls "$TMP/kept" | sort | paste -sd' ' -)"
+eq "kept: owner-only modes (script output can hold secrets)" "700|700|600|600" \
+  "$(stat -f %Lp "$TMP/kept/d")|$(stat -f %Lp "$TMP/kept/d/out")|$(stat -f %Lp "$TMP/kept/d/qa.err")|$(stat -f %Lp "$TMP/kept/d/out/s.sh.log")"
 
 echo "== crqa_qa_inputs"
 jq -n '{fields: {summary: "Hourly schedule", description: "AC1: schedule is registered.",
@@ -449,7 +451,8 @@ case "$1 $2" in
              sha="$PR_SHA"; [ -n "${HEAD_MOVED:-}" ] && [ "$n" -ge 1 ] && sha=0000000000000000000000000000000000000000
              jq -nc --arg s "$sha" --arg t "${PR_TITLE:-ENG-7: Hourly schedule}" --arg b "${PR_BRANCH:-tom/ENG-7}" \
                '{baseRefName:"main", headRefOid:$s, title:$t, headRefName:$b}' ;;
-  "pr comment") if [ -n "${GH_COMMENT_FAILS:-}" ]; then n=$(cat "$E2E/comment-fails" 2>/dev/null || echo 0)
+  "pr comment") [ -n "${GH_KILL_ON_COMMENT:-}" ] && kill -TERM "$PPID"
+               if [ -n "${GH_COMMENT_FAILS:-}" ]; then n=$(cat "$E2E/comment-fails" 2>/dev/null || echo 0)
                  [ "$n" -ge "$GH_COMMENT_FAILS" ] || { echo $((n+1)) > "$E2E/comment-fails"; echo "GraphQL: Something went wrong" >&2; exit 1; }
                fi
                while [ $# -gt 0 ]; do [ "$1" = --body-file ] && { cat "$2" >> "$E2E/pr-comments"; echo "--8<--" >> "$E2E/pr-comments"; }; shift; done ;;
@@ -856,12 +859,20 @@ run_job; eq "QA pass: nothing kept" "approved|0" "$(outcome)|$(ls "$EA_AGENT_DIR
 
 e2e_reset "$CLEAN" 0
 fx verdict '{"acs":[{"ac":"AC1","result":"pass","evidence":"e"},{"ac":"Team approved the PR","result":"unverifiable","evidence":"process"}],"summary":"s","nonce":"NONCE"}'
-run_job; eq "an unverifiable process criterion does not fail QA" approved "$(outcome)"
-has "the unverifiable criterion is listed" "AC: Team approved the PR — unverifiable" "$(cat "$H/jira-comments" 2>/dev/null)"
+run_job; eq "an unverifiable criterion is not a QA failure, and never approves" "qa-not-run||" "$(outcome)|$(cat "$H/transitions" 2>/dev/null)|$(grep -c approve "$H/reactions" | grep -v '^0$')"
+has "the unverifiable criterion is named for a human to check" "could not be checked here: Team approved the PR" "$(cat "$H/jira-comments" 2>/dev/null)"
+e2e_reset "$CLEAN" 0
+fx verdict '{"acs":[{"ac":"AC1","result":"fail","evidence":"e"},{"ac":"Team approved the PR","result":"unverifiable","evidence":"process"}],"summary":"s","nonce":"NONCE"}'
+run_job; eq "a failed criterion still fails QA alongside an unverifiable one" qa-stopped "$(outcome)"
+
+e2e_reset '[{"title":"Race in scheduler","severity":"medium","file":"app/a.py","detail":"lock it"},{"nonce":"NONCE"}]' 0; export GH_KILL_ON_COMMENT=1
+run_job
+eq "killed while posting a verdict: the verdict is kept, not retried" review-stopped "$(outcome)"
+unset GH_KILL_ON_COMMENT
 e2e_reset "$CLEAN" 0
 fx verdict '{"acs":[{"ac":"Team approved the PR","result":"unverifiable","evidence":"process"}],"summary":"s","nonce":"NONCE"}'
 run_job; eq "QA that checked no criterion could not run" qa-not-run "$(outcome)"
-has "all unverifiable: reason given" "no acceptance criterion could be checked here" "$(cat "$H/jira-comments" 2>/dev/null)"
+has "all unverifiable: reason given" "AC could not be checked here: Team approved the PR" "$(cat "$H/jira-comments" 2>/dev/null)"
 
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -675,8 +675,10 @@ Things a reader will otherwise "fix" back:
   is due again after `EA_CRQA_RETRY_AFTER` seconds (1800), a `claimed` row at once (the job lock
   means its run died); a due request is picked even though it carries the job's own claim, but any
   other reaction still skips it. After `EA_CRQA_ATTEMPTS` runs (3) the reason is posted and the
-  row becomes `error`, which is final. Failures after the approve reaction stay `error`: a rerun
-  would repeat posts.
+  row becomes `error`, which is final. Once an outcome is decided (`decide`), it is written to the
+  ledger before anything is posted and a TERM keeps it, so a run interrupted mid-post is never
+  retried into a second verdict; after the Jira QA summary the decided outcome is `error` until
+  approved.
 - **One verdict per PR head.** Requests are keyed by ts, so the same PR posted in two channels ran
   twice and could get two different verdicts (AIA-818). A request whose PR (URL compared
   case-insensitively) already has a verdict at the same head from another request is `duplicate`.
@@ -742,10 +744,10 @@ Things a reader will otherwise "fix" back:
   a flag denylist misses bundled forms like `-cCODE`), `dir` resolves inside the worktree and the target path doesn't already exist (a PR
   symlink there would redirect the copy), then runs it under `qa.timeout` with a minimal env and
   records the exit code. A verify run then follows the written steps and judges each AC. Pass =
-  every attached script exited 0 by bash's record **and** every AC `pass` or `unverifiable`.
-  `unverifiable` is for process criteria the run cannot see ("Token Titans approved the pull request",
-  AIA-1316, failed QA before it existed); it is listed in every QA comment, and QA in which no AC was
-  checkable could not run.
+  every attached script exited 0 by bash's record **and** every AC `pass`. An AC the verify run
+  marks `unverifiable` (a process criterion it cannot see, such as "Token Titans approved the pull
+  request": AIA-1316 failed QA on it) is not a failure but never approves either, since the label is
+  model output: with no failed AC, QA could not run and names the criteria for a human to check.
 - **Script runners are config; the plan only picks one.** `qa.script_runners` maps names to trusted
   commands with a `description`; the plan run names one per script (`runner`), bash looks it up and
   runs `<command> <script>`, so model output never becomes a command. Scripts are written by ticket
@@ -768,7 +770,7 @@ Things a reader will otherwise "fix" back:
   GitHub and Slack credentials out of the run and of anything it executes.
 - **Script output stays local**: it can hold secrets, so the Jira comment carries names and exit
   codes only. When QA does not pass, the plan, results, script logs, verdict and reasons are copied
-  to `state/cr-qa/<key>/<ticket>-<time>/` (newest 20 kept), since the run's temp dir is deleted and
+  to `state/cr-qa/<key>/<ticket>-<time>/` (owner-only modes, newest 20 kept), since the run's temp dir is deleted and
   the logs are what tells an environment problem from a defect.
 
 ## `github` / `pr-watch` (`job-github-pr-watch.sh`)

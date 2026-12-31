@@ -206,7 +206,11 @@ job_record_pick "$JOB" "$TS"
 echo 1 > "$ITEMS"
 # The job watchdog (jobs-tick.sh) TERMs a run that overstays: record it, so the request is not
 # left `claimed` with nobody working on it.
-trap 'err "interrupted while handling ${PR_URL}"; crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "$([ "$ATTEMPTS" -lt "$MAX_ATTEMPTS" ] && echo retry || echo error)" "$ATTEMPTS" "$SHA"; jobs_kill_tree_children; exit 1' TERM INT
+# Once an outcome is decided (decide), it is in the ledger before anything is posted, and an
+# interruption keeps it: a retry would post a second, possibly different verdict.
+DECIDED=""
+trap 'err "interrupted while handling ${PR_URL}"; crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "${DECIDED:-$([ "$ATTEMPTS" -lt "$MAX_ATTEMPTS" ] && echo retry || echo error)}" "$ATTEMPTS" "$SHA"; jobs_kill_tree_children; exit 1' TERM INT
+decide() { DECIDED="$1"; crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "$1" "$ATTEMPTS" "$SHA"; }
 
 finish() {  # finish <outcome> <rc>
   crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "$1" "$ATTEMPTS" "$SHA"; log "${KEY}: $1"; exit "$2"
@@ -263,6 +267,7 @@ jq -e 'any(.[]; .source == "security" or ((.severity // "") | tostring | ascii_d
 crqa_ac_guard "$W" "${EA_AC_GUARD_BUDGET_USD:-0.50}"
 # --- QA (runs even with blocking findings, so the author gets both in one pass) -------------------
 if [ "$NO_QA" = 1 ]; then
+  decide review-stopped
   crqa_review_comment "$W/blocking.json" "$TMPD/c.md"; printf '\nQA: not run\n' >> "$TMPD/c.md"
   post_verdict "$TMPD/c.md"
   finish review-stopped 0
@@ -273,6 +278,7 @@ QA_RC=0; crqa_qa "$WT" "$W" "$ALLOWED" "$QA_TO" "$BUDGET" "$W/runners" || QA_RC=
 case "$QA_RC" in 0) QA_MODE=pass ;; 2) QA_MODE=notrun ;; *) QA_MODE=fail ;; esac
 [ "$QA_MODE" = pass ] || keep_qa
 if [ "$(jq length "$W/blocking.json")" -gt 0 ]; then
+  decide review-stopped
   crqa_qa_comment "$W" "$QA_MODE" "$PR_URL" "$TMPD/q.md"
   jira_comment "$TMPD/q.md"
   crqa_review_comment "$W/blocking.json" "$TMPD/c.md"; { echo; cat "$TMPD/q.md"; } >> "$TMPD/c.md"
@@ -280,11 +286,13 @@ if [ "$(jq length "$W/blocking.json")" -gt 0 ]; then
   finish review-stopped 0
 fi
 if [ "$QA_MODE" = notrun ]; then
+  decide qa-not-run
   crqa_qa_comment "$W" notrun "$PR_URL" "$TMPD/c.md"; jira_comment "$TMPD/c.md"
   verdict "CR/QA: QA could not run" "$TMPD/c.md" "$TMPD/v.md"; post_verdict "$TMPD/v.md"
   finish qa-not-run 0
 fi
 if [ "$QA_MODE" = fail ]; then
+  decide qa-stopped
   crqa_qa_comment "$W" fail "$PR_URL" "$TMPD/c.md"; jira_comment "$TMPD/c.md"
   verdict "CR/QA: QA failed" "$TMPD/c.md" "$TMPD/v.md"; post_verdict "$TMPD/v.md"
   finish qa-stopped 0
@@ -296,6 +304,7 @@ now="$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json headRef
 crqa_qa_comment "$W" pass "$PR_URL" "$TMPD/c.md"
 printf '\nReviewed commit: %s\n' "$SHA" >> "$TMPD/c.md"
 jira_add_comment "$KEY" "$TMPD/c.md" || retry "Jira QA summary on ${KEY} failed (HTTP ${JIRA_HTTP})"
+decide error   # until approved: a rerun would repeat the posted QA summary
 with_timeout "$GH_TIMEOUT" "$SLACK_BIN" react "$CHANNEL" "$TS" "$APPROVE" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >/dev/null 2>>"$LOG_FILE" \
   || { err "could not add :${APPROVE}: to ${TS}"; finish error 1; }
 jira_transition_by_name "$KEY" "$TRANSITION"; rc=$?
