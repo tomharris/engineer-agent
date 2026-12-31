@@ -26,6 +26,9 @@ Run:
 ${CLAUDE_PLUGIN_ROOT}/scripts/queue-status.sh
 ```
 
+Its `Versions` section compares this session's plugin with the checkout the scheduler's
+LaunchAgent runs. Relay each `WARNING` under it as is: scheduled jobs then run different code.
+
 The script counts the queue directories and
 reports both stranding shapes — items in `incoming/` **without** a draft (invisible until drafted;
 the owning watch job re-emits them) and items in `incoming/` **with a finished draft** (done, but
