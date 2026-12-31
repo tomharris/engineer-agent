@@ -2071,6 +2071,12 @@ out="$(rerun "$ITEM")"; rc=$?
 case "$rc|$out" in "2|jobs-ctl: cannot tell who pushed ${BR} yet"*) ok "an unlisted push is refused for now" ;; *) bad "unlisted: $rc|$out" ;; esac
 eq "and nothing runs" "stopped|$n" "$(res)|$(pipeline_runs)"
 
+stopped_on_ci; n="$(pipeline_runs)"; rm -f "$PD/trusted_from"
+tip="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+out="$(rerun "$ITEM")"; rc=$?
+eq "no trusted head: refused, not checked from stopped_head" "2|jobs-ctl: no trusted head recorded for ${ITEM}; review the pushes to ${BR}, then rerun with --trust-head ${tip}" "$rc|$out"
+eq "and nothing runs" "stopped|$n" "$(res)|$(pipeline_runs)"
+
 stopped_on_ci; n="$(pipeline_runs)"
 git --git-dir="$ORIGIN" update-ref -d "refs/heads/$BR"
 sweep

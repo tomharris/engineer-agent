@@ -172,8 +172,8 @@ case "${1:-}" in
     if [ -n "$trust" ]; then
       [ "$trust" = "$tip" ] || die "${br} is at ${tip}, not ${trust}"
     else
+      # Not stopped_head: it is the tip when the run stopped, which may already hold another's push.
       from="$(head -1 "$d/trusted_from" 2>/dev/null)"
-      [ -n "$from" ] || from="$(head -1 "$d/stopped_head" 2>/dev/null)"
       [[ "$from" =~ ^[0-9a-f]{40}$ ]] || die "no trusted head recorded for ${item}; review the pushes to ${br}, then rerun with --trust-head ${tip}"
       verdict="$(resume_push_verdict "$repo" "$br" "$from" "$tip")"
       case "$verdict" in

@@ -453,7 +453,7 @@ reader will otherwise "fix" back:
 - **`jobs-ctl.sh rerun-pipeline <item | ticket key> [--trust-head <sha>]` is the manual command.**
   It launches the pipeline for an item in `completed/` (the newest one for a key) through
   `pr_pipeline_launch`, pinned to the branch tip with `--expect-head`. It runs the same
-  `resume_push_verdict` from `trusted_from` (else `stopped_head`) and refuses another pusher, an
+  `resume_push_verdict` from `trusted_from` and refuses another pusher, an
   unlisted push or a missing baseline, naming the tip; `--trust-head <tip>` is the person saying they
   reviewed exactly that head. Before it, stopped pipelines were rerun by hand from the plugin cache.
 - **The relaunch runs only the checked tip.** The sweep passes `--expect-head <tip>`. If the PR
