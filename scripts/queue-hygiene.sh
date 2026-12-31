@@ -28,6 +28,8 @@ PLUGIN_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "${PLUGIN_ROOT}/scripts/lib-paths.sh"
 # shellcheck source=lib-drafting-lock.sh
 . "${PLUGIN_ROOT}/scripts/lib-drafting-lock.sh"
+# shellcheck source=lib-queue.sh
+. "${PLUGIN_ROOT}/scripts/lib-queue.sh"
 
 LOCK_HELD=0; STAMP=""; LOG_FILE="${EA_AGENT_DIR}/state/jobs.log"
 while [ $# -gt 0 ]; do
@@ -74,6 +76,27 @@ case "$DUP_RC" in
     # --keys is the post-heal list: exactly what a human still has to decide. It exits 1 whenever
     # it has something to report.
     DUP_KEYS="$(bash "${PLUGIN_ROOT}/scripts/queue-dedup-check.sh" --keys 2>/dev/null || true)"
+    # A live implementation writes completed/ before it clears its draft; that brief pair is not a
+    # duplicate. Its keys are left out of the push and the ledger, so one still there later pushes.
+    BUSY=""
+    for f in "${EA_AGENT_DIR}/state/implement-inflight"/*; do
+      [ -f "$f" ] || continue
+      case "$f" in *.pipeline) continue ;; esac
+      IFS="	" read -r pid _ < "$f" || continue
+      kill -0 "$pid" 2>/dev/null || continue
+      for q in incoming drafts completed rejected; do
+        [ -f "${EA_AGENT_DIR}/queue/$q/${f##*/}" ] || continue
+        sid="$(fm "${EA_AGENT_DIR}/queue/$q/${f##*/}" source_id)"
+        [ -z "$sid" ] || BUSY="${BUSY}${sid}
+"
+        break
+      done
+    done
+    if [ -n "$BUSY" ]; then
+      DUP_KEYS="$(printf '%s\n' "$DUP_KEYS" | awk -F'\t' 'NR == FNR { if ($0 != "") b[$0] = 1; next } !($2 in b)' \
+        <(printf '%s' "$BUSY") -)"
+      [ -n "$DUP_KEYS" ] || echo "INFO: duplicate(s) belong to an implementation in flight; not notifying." >> "$LOG_FILE"
+    fi
     NEW_KEYS=""
     while IFS= read -r dkey; do
       [ -n "$dkey" ] || continue
