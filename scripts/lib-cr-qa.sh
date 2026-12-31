@@ -413,7 +413,10 @@ Follow the ticket's written QA steps you can carry out with your tools, then jud
 A criterion about process outside the code, such as a pull request approval, a deployment or a sign-off, is \"unverifiable\"; never use that for behaviour the code should have. You have no GitHub, tracker or network access, so do not try to check such criteria. \
 For each script with a non-zero exit, read its log: if it stopped before testing anything because this environment cannot run it (a missing database, service or config; a crash while loading the app, before any check ran), list it in not_run; a script that ran its checks and some failed is not not_run. \
 Write ${w}/verdict.json (the only file you may write): {\"acs\": [{\"ac\": <criterion>, \"result\": \"pass\", \"fail\" or \"unverifiable\", \"evidence\": <one sentence>}], \"not_run\": [{\"script\": <file name>, \"reason\": <one sentence>}], \"summary\": <2 to 4 sentences>, \"nonce\": <the value after NONCE: ${nonce}>}. ${NO_MEMORY_RULE:-} Be concise." </dev/null ) >> "${LOG_FILE:-/dev/null}" 2>&1
-  if ! jq -e --arg n "$nonce" '.nonce == $n and (.acs | type == "array" and length > 0)' "$w/verdict.json" >/dev/null 2>&1; then
+  # Every AC must be an object with a known result, or one malformed entry would make the jq
+  # extractions below error out and leave qa.err empty, which reads as a pass.
+  if ! jq -e --arg n "$nonce" '.nonce == $n and (.acs | type == "array" and length > 0
+      and all(.[]; type == "object" and (.result | IN("pass", "fail", "unverifiable"))))' "$w/verdict.json" >/dev/null 2>&1; then
     echo "QA run produced no valid verdict" >> "$w/qa.err"; return 1
   fi
   # not_run counts only for a script bash saw exit non-zero.
@@ -430,6 +433,8 @@ Write ${w}/verdict.json (the only file you may write): {\"acs\": [{\"ac\": <crit
   # never approves: QA could not run, and a human checks the criteria it names.
   jq -r '.acs[] | select(.result == "unverifiable") | "AC could not be checked here: \(.ac // "?") — \(.evidence // "")"' "$w/verdict.json" > "$w/qa.err"
   [ ! -s "$w/qa.err" ] || return 2
+  # A pass is asserted, never inferred from the absence of failure lines.
+  jq -e 'all(.acs[]; .result == "pass")' "$w/verdict.json" >/dev/null 2>&1 || { echo "QA verdict could not be confirmed" > "$w/qa.err"; return 1; }
 }
 
 # crqa_qa_comment <workdir> <pass|fail|notrun> <pr url> <out.md> — the ticket comment; model text inert.

@@ -864,6 +864,10 @@ has "the unverifiable criterion is named for a human to check" "could not be che
 e2e_reset "$CLEAN" 0
 fx verdict '{"acs":[{"ac":"AC1","result":"fail","evidence":"e"},{"ac":"Team approved the PR","result":"unverifiable","evidence":"process"}],"summary":"s","nonce":"NONCE"}'
 run_job; eq "a failed criterion still fails QA alongside an unverifiable one" qa-stopped "$(outcome)"
+for bad in '["AC1 looks fine"]' '[{"ac":"AC1","result":"pass"},"AC2"]' '[{"ac":"AC1","result":"probably"}]' '[{"ac":"AC1"}]'; do
+  e2e_reset "$CLEAN" 0; fx verdict "{\"acs\":${bad},\"summary\":\"s\",\"nonce\":\"NONCE\"}"
+  run_job; eq "malformed verdict ${bad}: never approved" "qa-stopped|" "$(outcome)|$(cat "$H/transitions" 2>/dev/null)"
+done
 
 e2e_reset '[{"title":"Race in scheduler","severity":"medium","file":"app/a.py","detail":"lock it"},{"nonce":"NONCE"}]' 0; export GH_KILL_ON_COMMENT=1
 run_job
