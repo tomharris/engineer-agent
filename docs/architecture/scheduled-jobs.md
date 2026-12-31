@@ -644,7 +644,8 @@ Reviews and QAs other people's PRs on request. Spec:
 every listed channel is read, the oldest eligible request across them is taken, and every reaction
 and reply goes to that request's channel; an unreadable channel is reported and skipped, and the run
 fails only when none could be read) is a request when
-it starts with `trigger_prefix` (default `CR/QA`), has no reaction at all,
+it starts with `trigger_prefix` (default `CR/QA`), has no reaction at all (or only the job's own
+claim, when the ledger says it is due again; see self-healing below),
 was posted by a `trusted_slack_users` id, holds exactly one PR URL and at most one Jira browse URL, the
 PR is in one of the project's `github.repos`, and its ts is not in the job's ledger. One request per
 run, oldest first. With no Jira URL the ticket is the one key named across the PR title and head
@@ -653,7 +654,8 @@ branch; none or several ⇒ ledger `no-ticket` and a reply in the request's thre
 Sequence: tiers (`slack-react`, `slack-post`, `pr-comment`, `jira-comment`, `jira-transition`,
 `security-review`; any missing ⇒ error before anything is claimed) → ticket fetch → status in
 `require.statuses` (if set) → `jira_untrusted_reason` (untrusted ⇒ ledger `untrusted`, one ticket comment, no reaction, no model
-run) → ledger `claimed`, claim reaction → worktree of the PR head (`refs/pull/<n>/head`, checked
+run) → head SHA (`gh pr view`; the same PR and head already judged from another request ⇒ ledger
+`duplicate` and a thread reply pointing at that verdict, no claim) → ledger `claimed`, claim reaction → worktree of the PR head (`refs/pull/<n>/head`, checked
 against `headRefOid`) → review → QA → approve. Every verdict (changes requested, review could not
 complete, QA failed, QA could not run, approved) is posted as a PR comment and as a reply in the request's Slack
 thread; a failed thread reply is an error but does not change the outcome.
@@ -663,7 +665,29 @@ Things a reader will otherwise "fix" back:
 - **The ledger (`state/jobs/<key>.requests.tsv`), not the reaction, is the dedup key.** The
   connector's add-reaction succeeds when the emoji is already there and reactions don't say who
   added them. A 👀 already present still means "someone else has it". On a stop the claim stays and
-  nothing else is added; a human re-requests with a new message.
+  nothing else is added; a human re-requests with a new message, or runs
+  `jobs-ctl.sh requeue <key> <pr url | ts>` (the connector cannot remove the claim reaction).
+- **Self-healing: transient failures retry, verdicts don't.** Ledger rows are
+  `ts, url, ticket, outcome, attempts, head sha, updated` (older rows have the first four). A failure
+  before any verdict is posted (fetch, worktree, attachment download, a review that could not
+  complete, the head moving during the run, the Jira QA summary, the claim reaction, a watchdog
+  TERM) records `retry` and exits 0, so the failure streak never pauses the job for it. A `retry` row
+  is due again after `EA_CRQA_RETRY_AFTER` seconds (1800), a `claimed` row at once (the job lock
+  means its run died); a due request is picked even though it carries the job's own claim, but any
+  other reaction still skips it. After `EA_CRQA_ATTEMPTS` runs (3) the reason is posted and the
+  row becomes `error`, which is final. Once an outcome is decided (`decide`), it is written to the
+  ledger before anything is posted and a TERM keeps it, so a run interrupted mid-post is never
+  retried into a second verdict; after the Jira QA summary the decided outcome is `error` until
+  approved.
+- **One verdict per PR head.** Requests are keyed by ts, so the same PR posted in two channels ran
+  twice and could get two different verdicts (AIA-818). A request whose PR (URL compared
+  case-insensitively) already has a verdict at the same head from another request is `duplicate`.
+  New commits make it a new head, so a re-request after a push is judged again.
+- **Writes retry where repeating is safe.** `pr_comment` tries 3 times (GitHub's "Something went
+  wrong" leaves nothing posted). `slack-mcp.sh` retries transport failures before the request
+  reached the proxy (DNS, connect, TLS handshake: curl's own `--retry` skips exit 35) for every verb,
+  and later failures or an unparseable reply only for replayable verbs (not `send`, which may have
+  posted). `lib-jira-api.sh` retries a GET on no response, 429 and gateway errors; never a write.
 - **The poster is re-verified by ts.** The connector's channel read is a text blob, and a message
   body can imitate another message's `=== Message from … (U…)` header, so it only nominates a ts.
   That message is read alone (its real header comes first) and the job acts on what that read
@@ -688,7 +712,7 @@ Things a reader will otherwise "fix" back:
   Anything `medium`+ ⇒ the changes-requested verdict, ledger `review-stopped`, after the AC guard below.
   QA still runs first: its result goes on the ticket and into that verdict, never to an approve.
   Not when a finding is from the security adapter or `critical`: QA scripts can execute PR code. A review
-  that cannot complete is an error, never a pass.
+  that cannot complete is retried, then an error; never a pass.
 - **Adversarial pass (`crqa_adversary`).** A second read-only run, fresh context, with the charge from
   `agents/adversarial-reviewer.md`, challenges design, assumptions, simplicity and implementation. A
   separate bash-started run rather than a subagent, so a skipped pass cannot look like a clean one,
@@ -720,7 +744,10 @@ Things a reader will otherwise "fix" back:
   a flag denylist misses bundled forms like `-cCODE`), `dir` resolves inside the worktree and the target path doesn't already exist (a PR
   symlink there would redirect the copy), then runs it under `qa.timeout` with a minimal env and
   records the exit code. A verify run then follows the written steps and judges each AC. Pass =
-  every attached script exited 0 by bash's record **and** every AC `pass`.
+  every attached script exited 0 by bash's record **and** every AC `pass`. An AC the verify run
+  marks `unverifiable` (a process criterion it cannot see, such as "Token Titans approved the pull
+  request": AIA-1316 failed QA on it) is not a failure but never approves either, since the label is
+  model output: with no failed AC, QA could not run and names the criteria for a human to check.
 - **Script runners are config; the plan only picks one.** `qa.script_runners` maps names to trusted
   commands with a `description`; the plan run names one per script (`runner`), bash looks it up and
   runs `<command> <script>`, so model output never becomes a command. Scripts are written by ticket
@@ -741,8 +768,10 @@ Things a reader will otherwise "fix" back:
 - **Model runs start in an untrusted checkout.** `--setting-sources user --strict-mcp-config` keep
   the PR's `.claude/` hooks/settings and `.mcp.json` from loading, and `env -i` keeps tracker,
   GitHub and Slack credentials out of the run and of anything it executes.
-- **Script output stays local** (`out/<script>.log` in the run's temp dir, logged path in
-  `state/jobs.log`): it can hold secrets, so the Jira comment carries names and exit codes only.
+- **Script output stays local**: it can hold secrets, so the Jira comment carries names and exit
+  codes only. When QA does not pass, the plan, results, script logs, verdict and reasons are copied
+  to `state/cr-qa/<key>/<ticket>-<time>/` (owner-only modes, newest 20 kept), since the run's temp dir is deleted and
+  the logs are what tells an environment problem from a defect.
 
 ## `github` / `pr-watch` (`job-github-pr-watch.sh`)
 

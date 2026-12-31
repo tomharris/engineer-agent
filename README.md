@@ -1031,6 +1031,16 @@ of those statuses. It claims the request with 👀, then:
 
 Each verdict is posted as a PR comment and as a reply in the request's Slack thread.
 
+It heals itself where it safely can. A transient failure before any verdict (Slack, GitHub or
+Jira unavailable, a fetch, a review that could not complete, new commits pushed mid-run) leaves the
+request to be retried 30 minutes later, up to 3 runs, without counting toward the job's
+auto-pause; only then is the reason posted. The same PR requested again at the same commit (say,
+in a second channel) gets a pointer to the verdict it already has instead of a second review. An
+acceptance criterion about process, such as "the team approved the PR", is reported as one a
+human must check ("QA could not run") rather than as a QA failure. When QA does not pass, its script logs are kept in
+`state/cr-qa/<job>/`. To run a finished request again after fixing its cause, use
+`/engineer-agent jobs requeue <project>.<id> <pr-url>`.
+
 It needs the tiers `slack-react`, `slack-post`, `pr-comment`, `jira-comment`, `jira-transition` and
 `security-review`. A ticket written or edited by anyone outside `trusted_authors` is skipped with a
 comment before any model sees it.

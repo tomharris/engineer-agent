@@ -58,7 +58,23 @@ printf '%s\n' "$data" >> "$CURL_LOG"
 [ -n "$url" ] && printf '%s\n' "$url" >> "${URL_LOG:-/dev/null}"
 method="$(printf '%s' "$data" | jq -r '.method // empty' 2>/dev/null)"
 tool="$(printf '%s' "$data" | jq -r '.params.name // empty' 2>/dev/null)"
-sse() { printf 'event: message\ndata: %s\n\n' "$1"; }   # one SSE message frame
+sse() {   # one SSE message frame; SSE_SPLIT=1 spreads its JSON over several data: lines
+  if [ "${SSE_SPLIT:-0}" = 1 ]; then
+    printf 'event: message\r\n'; printf '%s' "$1" | jq . | sed 's/^/data: /; s/$/\r/'; printf '\r\n'
+  else
+    printf 'event: message\ndata: %s\n\n' "$1"
+  fi
+}
+# bump <file> <limit> — rc 0 while the counter in <file> is below <limit>, counting this call.
+bump() { local n; n="$(cat "$1" 2>/dev/null || echo 0)"; [ "$n" -lt "$2" ] || return 1; echo $((n + 1)) > "$1"; }
+# CURL_FAIL_METHOD/RC/TIMES: that method's first TIMES requests fail at the transport with RC.
+if [ "$method" = "${CURL_FAIL_METHOD:-}" ] && bump "$CURL_STATE.fail" "${CURL_FAIL_TIMES:-1}"; then
+  echo "curl: (${CURL_FAIL_RC}) simulated failure" >&2; exit "$CURL_FAIL_RC"
+fi
+# CURL_TRUNC_TIMES: the first TIMES tools/call responses are cut off mid-frame.
+if [ "$method" = tools/call ] && [ -n "${CURL_TRUNC_TIMES:-}" ] && bump "$CURL_STATE.trunc" "$CURL_TRUNC_TIMES"; then
+  printf 'event: message\ndata: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"te\n\n'; exit 0
+fi
 if [ "${CURL_GARBAGE:-0}" = "1" ]; then
   # Simulate an auth/connectivity failure that returns an HTML error page, not JSON.
   [ -n "$hdrfile" ] && printf 'HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\n\r\n' > "$hdrfile"
@@ -223,6 +239,46 @@ err="$("$SHIM" auth --json 2>&1 >/dev/null)"; rc=$?
 if [ "$rc" -ne 0 ] && [ "$rc" -ne 75 ]; then ok "non-JSON: fails (not the skip code)"; else bad "non-JSON: expected a hard error, got rc=$rc"; fi
 case "$err" in *non-JSON*) ok "non-JSON: actionable error message" ;; *) bad "non-JSON: message was '$err'" ;; esac
 unset CURL_GARBAGE
+
+# 12b. transport and framing failures. CURL_STATE holds the fault counters.
+export CURL_STATE="$TMP/curlstate" EA_SLACK_MCP_RETRY_DELAY=0
+faults() { rm -f "$CURL_STATE".*; : > "$CURL_LOG"; }
+calls() { jq -r --arg m "$1" 'select(.method == $m) | .method' "$CURL_LOG" | grep -c .; }
+
+faults; export CURL_FAIL_METHOD=initialize CURL_FAIL_RC=35 CURL_FAIL_TIMES=1
+out="$("$SHIM" read C123 5 --json 2>/dev/null)"; rc=$?
+eq "TLS failure on initialize: read retries and succeeds" "0|2" "$rc|$(printf '%s' "$out" | jq length)"
+
+faults; export CURL_FAIL_METHOD=tools/call CURL_FAIL_RC=56 CURL_FAIL_TIMES=1
+out="$("$SHIM" read C123 5 --json 2>/dev/null)"; rc=$?
+eq "receive failure on a read: retried" "0|2|2" "$rc|$(printf '%s' "$out" | jq length)|$(calls tools/call)"
+
+faults; export CURL_FAIL_METHOD=tools/call CURL_FAIL_RC=56 CURL_FAIL_TIMES=1
+"$SHIM" send C123 "hi" --thread 1.0 >/dev/null 2>&1; rc=$?
+eq "receive failure on a send: not replayed (it may have posted)" "1|1" "$( [ "$rc" -ne 0 ] && echo 1 || echo 0)|$(calls tools/call)"
+
+faults; export CURL_FAIL_METHOD=tools/call CURL_FAIL_RC=7 CURL_FAIL_TIMES=1
+"$SHIM" send C123 "hi" --thread 1.0 >/dev/null 2>&1; rc=$?
+eq "connection refused on a send: retried (nothing was sent)" "0|2" "$rc|$(calls tools/call)"
+
+faults; export CURL_FAIL_METHOD=initialize CURL_FAIL_RC=35 CURL_FAIL_TIMES=99
+err="$("$SHIM" read C123 5 --json 2>&1 >/dev/null)"; rc=$?
+eq "persistent TLS failure: gives up after 3 attempts, not the skip code" "1|3" "$rc|$(calls initialize)"
+case "$err" in *"curl exit 35"*) ok "persistent failure: names the curl exit" ;; *) bad "persistent failure: message was '$err'" ;; esac
+unset CURL_FAIL_METHOD CURL_FAIL_RC CURL_FAIL_TIMES
+
+faults; export CURL_TRUNC_TIMES=1
+out="$("$SHIM" read C123 5 --json 2>/dev/null)"; rc=$?
+eq "cut-off SSE frame on a read: retried" "0|2|2" "$rc|$(printf '%s' "$out" | jq length)|$(calls tools/call)"
+faults
+"$SHIM" send C123 "hi" >/dev/null 2>&1; rc=$?
+eq "cut-off SSE frame on a send: not replayed" "1|1" "$( [ "$rc" -ne 0 ] && echo 1 || echo 0)|$(calls tools/call)"
+unset CURL_TRUNC_TIMES
+
+faults; export SSE_SPLIT=1
+out="$("$SHIM" read C123 5 --json 2>/dev/null)"; rc=$?
+eq "multi-line SSE data with CRLF: one event" "0|1700000000.000100" "$rc|$(printf '%s' "$out" | jq -r '.[0].ts')"
+unset SSE_SPLIT CURL_STATE EA_SLACK_MCP_RETRY_DELAY
 
 # 13. _parse seam (no network): parser edge cases fed directly on stdin.
 # 13a. Message with NO metadata (no Reactions/Thread/Files) => reply_count 0, clean text.

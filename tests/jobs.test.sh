@@ -514,6 +514,14 @@ eq "valid cr-qa job runs its handler" 1 "$(calls web.crqa)"
 [ -e "$STATE/web.crqa.invalid" ] && bad "valid job marked invalid: $(cat "$STATE/web.crqa.invalid")" || ok "no invalid file"
 list_out="$(bash "$CTL" list 2>&1)"
 printf '%s' "$list_out" | grep -qE 'invalid|unbound' && bad "jobs-ctl list misreports a valid cr-qa job: $list_out" || ok "jobs-ctl list shows the cr-qa job as valid"
+LG="$STATE/web.crqa.requests.tsv"
+printf '1.0\thttps://github.com/acme/web/pull/7\tENG-7\terror\t3\tabc\t5\n2.0\thttps://github.com/Acme/Web/pull/7\tENG-7\tqa-not-run\t1\tabc\t5\n3.0\thttps://github.com/acme/web/pull/8\tENG-8\tapproved\t1\tdef\t5\n' > "$LG"
+out="$(bash "$CTL" requeue web.crqa 1.0 2>&1)"
+eq "requeue by request ts: reports every request for that PR" "requeued 2 request(s) for https://github.com/acme/web/pull/7 in web.crqa" "$out"
+eq "requeue: the PR's rows become retries due now, other PRs untouched" \
+  "1.0|retry|0||0;2.0|retry|0||0;3.0|approved|1|def|5" "$(awk -F'\t' '{ printf "%s%s|%s|%s|%s|%s", (NR > 1 ? ";" : ""), $1, $4, $5, $6, $7 }' "$LG")"
+bash "$CTL" requeue web.crqa https://github.com/acme/web/pull/9 >/dev/null 2>&1
+eq "requeue of an unknown request fails" 2 "$?"
 inv() { reset_state; crqa_config "$1" "${2:-}"; tick; cat "$STATE/web.crqa.invalid" 2>/dev/null; }
 eq "needs channel" "cr-qa needs channel" "$(inv '^        channel:')"
 eq "needs trusted_slack_users" "cr-qa needs trusted_slack_users" "$(inv 'trusted_slack_users')"

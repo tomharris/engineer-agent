@@ -14,6 +14,10 @@
 #                                  implement-next / address-feedback only: fetch each rule's tickets and show which
 #                                  one would be picked and why each other one was skipped (read-only;
 #                                  ignores the job's guards)
+#   jobs-ctl.sh requeue <key> <pr url | request ts>
+#                                  cr-qa only: let the job pick that PR's requests up again on its
+#                                  next run, even with its own claim reaction on them (any other
+#                                  reaction, e.g. approve, still skips a request)
 # <key> is <project>.<id>.
 set -uo pipefail
 
@@ -113,6 +117,21 @@ case "${1:-}" in
     rm -f "$(job_path "$2" paused)" "$(job_path "$2" failures)"
     echo "resumed $2"
     ;;
-  ""|-h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+  requeue)
+    [ -n "${3:-}" ] || die "usage: jobs-ctl.sh requeue <project>.<id> <pr url | request ts>"
+    known_key "$2" || die "no such job: $2"
+    [ "$(jobs_enumerate | awk -F'|' -v k="$2" '($1 "." $3) == k { print $5; exit }')" = cr-qa ] || die "$2 is not a cr-qa job"
+    ledger="$(job_path "$2" requests.tsv)"
+    # Every row for the PR (named directly, or through one of its requests) becomes a retry due
+    # now with fresh attempts; its other verdicts go too, or the request would be a duplicate.
+    url="$(awk -F'\t' -v a="$3" '$1 == a { print $2; exit }' "$ledger" 2>/dev/null)"; url="${url:-$3}"
+    n="$(awk -F'\t' -v u="$(printf '%s' "$url" | tr '[:upper:]' '[:lower:]')" 'tolower($2) == u' "$ledger" 2>/dev/null | grep -c .)"
+    [ "$n" -gt 0 ] || die "no request for '$3' in $2's ledger"
+    tmp="$ledger.tmp.$$"
+    awk -F'\t' -v u="$(printf '%s' "$url" | tr '[:upper:]' '[:lower:]')" 'BEGIN { OFS = "\t" }
+      tolower($2) == u { print $1, $2, $3, "retry", 0, "", 0; next } { print }' "$ledger" > "$tmp" && mv "$tmp" "$ledger"
+    echo "requeued ${n} request(s) for ${url} in $2"
+    ;;
+  ""|-h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'" ;;
 esac
