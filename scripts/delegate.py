@@ -512,6 +512,8 @@ def parse_result(text):
         obj = json.loads(text)
     except ValueError:
         return None, "final message is not JSON"
+    # A lone surrogate (JSON "\ud800") cannot be written to a file or stdout.
+    obj = json.loads(json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace"))
     err = validate_result(obj)
     return (None, err) if err else (obj, None)
 
@@ -766,18 +768,22 @@ def execute(ctx, eng, job, plan, cwd, prompt, lock=None):
         outcome = f.outcome or ("cancelled" if f.code == EXIT_CANCELLED else "failed")
         code, message = f.code, str(f)
     finally:
-        job.write_state(state=outcome, reason=message.splitlines()[0][:300] if message else "",
-                        usage=_sum_usage(prior, totals), runner_pid=None, runner_start=None)
-        req = job.request()
-        ledger_append(ctx.root, {"ts": now_iso(), "id": job.id, "engine": "codex",
-                                 "model": req.get("model"), "mode": req.get("mode"),
-                                 "project": req.get("project") or "-",
-                                 "input": totals["input"], "cached": totals["cached"],
-                                 "output": totals["output"], "reasoning": totals["reasoning"],
-                                 "seconds": int(time.monotonic() - started), "outcome": outcome,
-                                 "estimated": totals["estimated"]})
-        flock_release(slot)
-        flock_release(lock)
+        try:
+            if plan.mode == "task":  # before the state: `wait` prints it as soon as the job settles
+                atomic_write(job.dir / "output.txt", out)
+        finally:
+            job.write_state(state=outcome, reason=message.splitlines()[0][:300] if message else "",
+                            usage=_sum_usage(prior, totals), runner_pid=None, runner_start=None)
+            req = job.request()
+            ledger_append(ctx.root, {"ts": now_iso(), "id": job.id, "engine": "codex",
+                                     "model": req.get("model"), "mode": req.get("mode"),
+                                     "project": req.get("project") or "-",
+                                     "input": totals["input"], "cached": totals["cached"],
+                                     "output": totals["output"], "reasoning": totals["reasoning"],
+                                     "seconds": int(time.monotonic() - started), "outcome": outcome,
+                                     "estimated": totals["estimated"]})
+            flock_release(slot)
+            flock_release(lock)
     return code, out, message
 
 
@@ -1192,7 +1198,6 @@ def run_task(ctx, eng, job, lock, prompt):
                                      prompt, lock=lock)
     finally:
         seal(job)
-    atomic_write(job.dir / "output.txt", out)  # what `wait` prints
     st = job.state()
     if st.get("state") != "blocked":
         notify(ctx, job, "codex task %s" % st.get("state"),

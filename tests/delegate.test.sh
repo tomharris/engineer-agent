@@ -644,6 +644,10 @@ wait_state() {  # wait_state <job> <state...> — up to 15s
   done
   return 1
 }
+wait_push() {  # wait_push <text> — up to 15s; the runner pushes after the job settles
+  for _ in $(seq 1 150); do grep -q "$1" "$F/notify.log" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
 tgit() { git -C "$TPROJ" "$@"; }
 spec() { printf '# Add the feature file\n\nCreate feature.txt saying ok.\n' > "$TMP/spec.md"; }
 spec
@@ -750,6 +754,7 @@ run_d wait --timeout 20 "$dj"
 eq "wait: exit 0" 0 "$RC"
 has "wait: prints the summary" "the answer" "$OUT"
 has "wait: prints the branch" "branch: engineer-agent/$dj" "$OUT"
+wait_push "codex task succeeded"
 eq "detached success: one push" 1 "$(grep -c "codex task succeeded" "$F/notify.log")"
 reset; MAX_ATTEMPTS=1 write_config; echo 'w:bad' > "$F/scenario"
 run_d task --project tasker --spec "$TMP/spec.md" --accept 'grep -q ok feature.txt' --detach
@@ -758,7 +763,45 @@ eq "wait on a failed task: exit 5" 5 "$RC"
 has "wait on a failed task: prints the digest" "This check exited 1" "$OUT"
 lacks "wait on a failed task: not the agent's claim" "the answer" "$OUT"
 has "wait on a failed task: reason on stderr" "verification failed" "$ERR"
+wait_push "codex task failed"
 lacks "push carries no model text" "the answer" "$(cat "$F/notify.log")"
+
+echo "== task: a summary that is not valid Unicode still settles"
+reset; echo 'w:ok' > "$F/scenario"
+printf '%s\n' '{"status":"done","summary":"Bad \ud800 char.","files_changed":[],"checks_run":[],"questions":[]}' > "$F/result.json"
+run_d task --project tasker --spec "$TMP/spec.md"
+eq "lone surrogate: exit 0" 0 "$RC"
+eq "lone surrogate: job succeeded" succeeded "$(jstate "$JOB" state)"
+has "lone surrogate: replaced on stdout" "Bad ? char." "$OUT"
+eq "lone surrogate: usage in the ledger" "$JOB" "$(tail -1 "$EA_AGENT_DIR/delegate/ledger.tsv" | cut -f2)"
+
+echo "== task: a failed output write still settles and charges the job"
+reset; echo 'w:ok' > "$F/scenario"
+printf '%s\n' '{"status":"blocked","summary":"Need input.","files_changed":[],"checks_run":[],"questions":["Which?"]}' \
+  '{"status":"done","summary":"Done.","files_changed":[],"checks_run":[],"questions":[]}' > "$F/results"
+run_d task --project tasker --spec "$TMP/spec.md"
+oj="$JOB"; out_file="$EA_AGENT_DIR/delegate/jobs/$oj/output.txt"
+rm -f "$out_file"; mkdir "$out_file"
+rows="$(grep -c "$oj" "$EA_AGENT_DIR/delegate/ledger.tsv")"
+run_d reply "$oj" "This one."
+eq "output write failed: job succeeded" succeeded "$(jstate "$oj" state)"
+eq "output write failed: turn in the ledger" "$((rows + 1))" "$(grep -c "$oj" "$EA_AGENT_DIR/delegate/ledger.tsv")"
+
+echo "== task: wait returns while the runner is still finishing"
+# Holding the ledger lock stops the runner just after it records the final state.
+reset; MAX_ATTEMPTS=1 write_config; echo 'w:bad' > "$F/scenario"
+python3 -c 'import fcntl, sys, time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(60)' \
+  "$EA_AGENT_DIR/delegate/ledger.tsv" "$TMP/ledger-held" &
+holder=$!; BG+=("$holder")
+for _ in $(seq 1 100); do [ -e "$TMP/ledger-held" ] && break; sleep 0.1; done
+run_d task --project tasker --spec "$TMP/spec.md" --accept 'grep -q ok feature.txt' --detach
+run_d wait --timeout 20 "$JOB"
+eq "wait on a settling task: exit 5" 5 "$RC"
+has "wait on a settling task: prints the digest" "This check exited 1" "$OUT"
+eq "wait on a settling task: runner had not finished" "" "$(cat "$F/notify.log" 2>/dev/null)"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+wait_push "codex task failed"
 
 echo "== task: cancel a running detached task"
 reset; TASK_STALL=60 write_config; echo stall > "$F/scenario"
