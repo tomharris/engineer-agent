@@ -67,6 +67,10 @@ text can influence code *inside* the sandbox but never the *shape* of it:
    before anything is published. **Deny-by-default:** a project with no (valid) list has remote
    ticket approval *refused* — the item stays in `drafts/`, a `⚠️ Failed` push tells the user to
    set the list, and no unconfined session ever runs. It is never `Bash(*)` / `bypassPermissions`.
+   **Shell shape:** the allowlist matches one simple command, so `SHELL_RULE` (in every prompt
+   with Bash rules) asks for one command per call: no `cd`, chaining, pipes, variables or
+   redirects, and Read/Grep/Edit for file work. Without it about 15% of implementation-run calls
+   were denied compound commands. The `after_pr` QA plan run has no Bash, and its prompt says so.
 3. **Draft-PR review gate** (downstream, unchanged): the output is a draft PR the human reviews.
 
 **Which base, and what the worktree is missing.** The base is the *remote's* default branch

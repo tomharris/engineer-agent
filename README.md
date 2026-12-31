@@ -1324,7 +1324,8 @@ it rechecks the PR identity and starts on the verified commit.
    stops promotion. Inspect `state/pr-pipeline/<item>/evidence/<full-head>/report.json`.
 6. With `mark_ready: true` and `pr-ready` in `agent.autonomy.auto_execute`, marks the PR ready for
    review (which requests reviews). Without the tier it pushes that the PR passed and leaves it draft.
-   A `security` or `qa` block whose tier is missing also leaves it draft, with a push.
+   A `security` or `qa` block whose tier is missing also leaves it draft, with a push. So does an
+   implementation whose last `## Implementation Result` reports `**Status:** partial`.
 7. After ready: `transition` (Jira jobs, `jira-transition` tier) moves the ticket by status or
    transition name, and `announce.channel` (one of the project's `slack.channels`, `slack-post` tier)
    posts `CR+QA: <PR urls> <ticket url>`: this PR first, then any other open, non-fork PR in

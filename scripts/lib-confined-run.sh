@@ -29,6 +29,9 @@
 NO_MEMORY_RULE="MEMORY: do NOT create or update memory files, and do NOT treat any pre-existing memory as evidence about this run — a wrong conclusion recorded once would otherwise be re-read and re-confirmed by every later run instead of being retested. If a tool or command appears unavailable, establish that fresh THIS run."
 # Staging rule for every confined run that commits. confined-push.sh refuses the obvious leftovers;
 # this keeps the rest (an untracked scratch file with an ordinary name) out of the commit.
+# SHELL_RULE — the Bash allowlist matches one simple command, so every compound form is denied
+# and costs a turn.
+SHELL_RULE="SHELL: each Bash call must be ONE allowlisted command, run from the current directory; anything else is denied. No cd (give paths instead), and no ;, &&, ||, pipes, \$VAR, \$?, \$(...), backticks, braces, redirects or heredocs. The tool reports each command's exit code: run a probe on its own and read that. Use Read for files (not cat, head, tail or sed -n), Grep and Glob to search (not grep, rg, find or ls -R), and Edit or Write to change files (not sed -i, tee or echo >)."
 STAGING_RULE="STAGING: stage files by explicit path only (git add -- <path>...). Never git add -A, git add ., git add --all, git add -u or git commit -a. Before each commit run git status --porcelain and stage only the files this change needs; leave other untracked files (helper scripts, scratch notes, logs) unstaged and uncommitted."
 
 # git/gh verbs for confined runs, enumerated rather than `Bash(git *)` / `Bash(gh *)`. The broad
@@ -459,7 +462,7 @@ run_ticket_implementation() {
 Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item}' and decision='approve'. Its ticket case probes for the ticket branch and, when the branch does not exist yet, implements the ticket by following ${PLUGIN_ROOT}/skills/implement-ticket/SKILL.md before opening a DRAFT pull request. \
 The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs, and open the PR against it with gh pr create --base '${base}'). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. ${adversary_prompt} \
 $(validation_prompt) \
-${STAGING_RULE} SCRATCHPAD: ${scratch} is this run's scratchpad. Write the PR body there as ${scratch}/pr-body.md and pass it with gh pr create --body-file ${scratch}/pr-body.md. Put any other scratch file (notes, helper scripts, logs) there too, never in the worktree: an untracked file left in the worktree blocks completion. PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
+${SHELL_RULE} ${STAGING_RULE} SCRATCHPAD: ${scratch} is this run's scratchpad. Write the PR body there as ${scratch}/pr-body.md and pass it with gh pr create --body-file ${scratch}/pr-body.md. Put any other scratch file (notes, helper scripts, logs) there too, never in the worktree: an untracked file left in the worktree blocks completion. PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
 Read config from ${EA_CONFIG_FILE}. \
 ${finalize} \
 ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
@@ -729,7 +732,7 @@ Read config from ${EA_CONFIG_FILE}. Follow skills/generate-qa/SKILL.md via the e
 project '${project}', base branch '${base}', deriving the ticket from the current branch / the queue item — gather the ticket AC, any PR, and the branch diff, create a qa-test-plan queue item, and draft it. \
 Leave the drafted item in ${AGENT_DIR}/queue/drafts/ (write it there directly); you do NOT need to delete the incoming/ original — the listener reconciles that afterward; do not spend effort trying to remove it. \
 Do NOT modify the already-completed ticket record at ${AGENT_DIR}/queue/completed/${item}. Operate only inside this working directory and the engineer-agent queue. \
-${NO_MEMORY_RULE} Be concise."
+${SHELL_RULE} ${NO_MEMORY_RULE} Be concise."
 
   # Success marker, stamped immediately before the run. The side-effect check below asks "did
   # THIS run touch a QA draft", not "does the queue contain one" — drafts/ accumulates
