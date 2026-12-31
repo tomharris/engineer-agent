@@ -41,7 +41,8 @@ case "$url" in
   *"/search/jql")
     m="$(printf '%s' "$body" | jq -r '.jql' | sed -nE 's/.*text ~ "([a-z0-9]+)".*/\1/p')"
     if [ -f "$FX/search-$m.json" ]; then cat "$FX/search-$m.json" > "$out"; else echo '{}' > "$out"; fi
-    [ -f "$FX/search-$m.code" ] && code="$(cat "$FX/search-$m.code")" ;;
+    [ -f "$FX/search-$m.code" ] && code="$(cat "$FX/search-$m.code")"
+    if [ -f "$FX/search-$m.once" ]; then code="$(cat "$FX/search-$m.once")"; rm -f "$FX/search-$m.once"; fi ;;
   *"/myself") echo '{"accountId":"acc-me"}' > "$out" ;;
   *"/rest/dev-status/"*)
     id="${url##*issueId=}"
@@ -323,11 +324,19 @@ printf -- '---\ntype: ticket-investigation\nsource_id: "BILL-2"\n---\n' > "$EA_A
 eq "a ticket already in the queue (even terminal) is never re-picked" "second	OPS-1	3" "$(ar_select bill 0)"
 rm "$EA_AGENT_DIR/queue/completed/"*.md
 
-echo 400 > "$FX/search-ra.code"
-out="$(ar_select bill 0)"; rc=$?
+echo 400 > "$FX/search-ra.code"; : > "$CURL_LOG"
+out="$(EA_JIRA_RETRY_DELAY=0 ar_select bill 0)"; rc=$?
 eq "a failed search aborts instead of falling through" "2" "$rc"
 eq "the abort names the rule" "rule first: search failed (HTTP 400)" "$out"
+eq "a 4xx search is not retried" 1 "$(grep -c '/search/jql' "$CURL_LOG")"
 rm "$FX/search-ra.code"
+
+search_fx ra "$TMP/a1.json"
+for c in 503 000 429; do
+  echo "$c" > "$FX/search-ra.once"; : > "$CURL_LOG"
+  eq "a search that fails with ${c} once is retried" "second	OPS-1	3" "$(EA_JIRA_RETRY_DELAY=0 ar_select bill 0)"
+  eq "  and sent twice, then the next rule once" 3 "$(grep -c '/search/jql' "$CURL_LOG")"
+done
 
 : > "$CURL_LOG"; : > "$CURL_STDIN"; rm -f "$EA_AGENT_DIR/state/jira-account-id"
 search_fx rc "$TMP/a2.json" "$TMP/c1.json"
