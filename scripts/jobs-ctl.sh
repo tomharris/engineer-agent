@@ -18,6 +18,9 @@
 #                                  cr-qa only: let the job pick that PR's requests up again on its
 #                                  next run, even with its own claim reaction on them (any other
 #                                  reaction, e.g. approve, still skips a request)
+#   jobs-ctl.sh rerun-pipeline <item | ticket key>
+#                                  start the after_pr pipeline again for an autopilot item (the
+#                                  newest one for a ticket key), detached; it rechecks the live PR head
 # <key> is <project>.<id>.
 set -uo pipefail
 
@@ -132,6 +135,26 @@ case "${1:-}" in
       tolower($2) == u { print $1, $2, $3, "retry", 0, "", 0; next } { print }' "$ledger" > "$tmp" && mv "$tmp" "$ledger"
     echo "requeued ${n} request(s) for ${url} in $2"
     ;;
-  ""|-h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+  rerun-pipeline)
+    [ -n "${2:-}" ] || die "usage: jobs-ctl.sh rerun-pipeline <item | ticket key>"
+    ledger="${EA_AGENT_DIR}/state/autopilot-items.tsv"
+    [ -f "$ledger" ] || die "no autopilot items yet"
+    if [[ "$2" =~ ^[A-Za-z0-9._-]+\.md$ ]]; then
+      item="$(awk -F'\t' -v i="$2" '$1 == i { print $1; exit }' "$ledger")"
+    else
+      item="$(awk -F'\t' -v k="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" 'tolower($4) == k { print $1 }' "$ledger" | sort | tail -1)"
+    fi
+    [ -n "$item" ] || die "no autopilot item for '$2'"
+    [ -f "${EA_AGENT_DIR}/queue/completed/${item}" ] || die "${item} is not in completed/; its implementation has not finished"
+    log="${EA_AGENT_DIR}/state/jobs.log"
+    pipe="${EA_PR_PIPELINE_BIN:-${PLUGIN_ROOT}/scripts/pr-pipeline.sh}"
+    if [ "${EA_PR_PIPELINE_FOREGROUND:-0}" = 1 ]; then
+      bash "$pipe" --item "$item" </dev/null >>"$log" 2>&1
+    else
+      nohup bash "$pipe" --item "$item" </dev/null >>"$log" 2>&1 &
+    fi
+    echo "started the PR pipeline for ${item}; progress in ${log}, outcome in ${EA_AGENT_DIR}/state/pr-pipeline/${item%.md}/result"
+    ;;
+  ""|-h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'" ;;
 esac

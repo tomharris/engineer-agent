@@ -450,6 +450,10 @@ reader will otherwise "fix" back:
   authors, which anyone can forge. Any other pusher ends the watch with one urgent push and the
   manual command, even when your push sits on top of theirs. If the activity API fails, or the push
   isn't listed yet, the item waits a tick.
+- **`jobs-ctl.sh rerun-pipeline <item | ticket key>` is the manual command.** It launches the
+  pipeline for an item in `completed/` (the newest one for a key), detached, with no head pin and no
+  pusher check: the human running it has decided. The pipeline still rereads the live head and
+  gates readiness on it. Before it, stopped pipelines were rerun by hand from the plugin cache.
 - **The relaunch runs only the checked tip.** The sweep passes `--expect-head <tip>`. If the PR
   head has moved when the pipeline starts, it exits without touching `stopped_head` or
   `trusted_from`, and the next sweep checks the new pushes. Someone else pushing *during* a run is

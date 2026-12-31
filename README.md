@@ -384,7 +384,7 @@ valid, unpaused `watch` job, so nothing discovers new work there); and sums job 
 `partial` / `error` / `paused` / `invalid` / `never run`), listing each job that is not ok with its
 first error. With no jobs configured it says that nothing discovers new work.
 
-### `/engineer-agent jobs [list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]`
+### `/engineer-agent jobs [list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | rerun-pipeline <item|ticket-key>]`
 
 Inspect and control scheduled jobs (see [Scheduled Jobs](#scheduled-jobs)). `list` (the default)
 shows each job's interval, state (`idle` / `running` / `paused` / `invalid`), last run and next due
@@ -393,13 +393,15 @@ automatic one after repeated failures. `preview` dry-runs the rules for Jira or 
 (read-only): it fetches each rule's tickets and shows which one would be picked and why each other
 one was skipped. `workflows` shows GitHub attempts, checked commits and stage failures alongside
 scheduler receipts. See [workflow status](docs/architecture/workflow-store.md#workflow-status)
-for the Python requirement and how to interpret missing evidence.
+for the Python requirement and how to interpret missing evidence. `rerun-pipeline` starts an
+autopilot item's `after_pr` pipeline again, detached, after you fix what stopped it.
 
 ```
 /engineer-agent jobs
 /engineer-agent jobs workflows
 /engineer-agent jobs run billing-api.slack-watch
 /engineer-agent jobs preview billing-api.jira-autopilot
+/engineer-agent jobs rerun-pipeline ENG-123
 ```
 
 ### `/engineer-agent refine-spec <slite-url-or-id|path> [--project <slug>]`
