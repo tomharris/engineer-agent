@@ -73,6 +73,23 @@ crqa_ledger_set "$L2" 2.2 https://github.com/acme/web/pull/8 ENG-8 claimed
 crqa_ledger_set "$L2" 1.1 https://github.com/acme/web/pull/7 ENG-7 approved
 eq "one row per ts, latest outcome" "1.1 approved|2.2 claimed" "$(awk -F'\t' '{print $1" "$4}' "$L2" | sort | paste -sd'|' -)"
 
+echo "== crqa_ledger_verdict / crqa_due / crqa_keep_artifacts"
+L2="$TMP/ledger2.tsv"; S1=1111111111111111111111111111111111111111; S2=2222222222222222222222222222222222222222
+printf '1.0\thttps://github.com/Acme/Web/pull/7\tENG-7\tqa-stopped\t1\t%s\t5\n2.0\thttps://github.com/acme/web/pull/7\tENG-7\tretry\t1\t%s\t5\n' "$S1" "$S2" > "$L2"
+eq "verdict: same PR and head from another request, URL case ignored" qa-stopped "$(crqa_ledger_verdict "$L2" https://github.com/acme/web/pull/7 "$S1" 3.0)"
+crqa_ledger_verdict "$L2" https://github.com/acme/web/pull/7 "$S1" 1.0 >/dev/null; eq "verdict: a request is not its own duplicate" 1 "$?"
+crqa_ledger_verdict "$L2" https://github.com/acme/web/pull/7 "$S2" 3.0 >/dev/null; eq "verdict: a retry is no verdict" 1 "$?"
+crqa_ledger_verdict "$L2" https://github.com/acme/web/pull/7 "" 3.0 >/dev/null; eq "verdict: an unknown head matches nothing" 1 "$?"
+printf '1.0\turl\tK\tclaimed\n2.0\turl\tK\tretry\t1\t\t%s\n3.0\turl\tK\tretry\t1\t\t5\n4.0\turl\tK\terror\t3\t\t5\n' "$(date +%s)" > "$L2"
+due() { crqa_due "$L2" "$1" 1800 && echo due || echo no; }
+eq "due: claimed (its run died), fresh retry, old retry, error" "due,no,due,no" "$(due 1.0),$(due 2.0),$(due 3.0),$(due 4.0)"
+mkdir -p "$TMP/kw/out" "$TMP/kept"; echo log > "$TMP/kw/out/s.sh.log"; echo why > "$TMP/kw/qa.err"
+mkdir -p "$TMP/kept/a" "$TMP/kept/b" "$TMP/kept/c"
+touch -t 202601010000 "$TMP/kept/a"; touch -t 202601020000 "$TMP/kept/b"; touch -t 202601030000 "$TMP/kept/c"
+crqa_keep_artifacts "$TMP/kw" "$TMP/kept/d" 2
+eq "kept: logs and reasons copied" "log|why" "$(cat "$TMP/kept/d/out/s.sh.log")|$(cat "$TMP/kept/d/qa.err")"
+eq "kept: pruned to the newest 2" "c d" "$(ls "$TMP/kept" | sort | paste -sd' ' -)"
+
 echo "== crqa_qa_inputs"
 jq -n '{fields: {summary: "Hourly schedule", description: "AC1: schedule is registered.",
   comment: {comments: [
@@ -432,7 +449,10 @@ case "$1 $2" in
              sha="$PR_SHA"; [ -n "${HEAD_MOVED:-}" ] && [ "$n" -ge 1 ] && sha=0000000000000000000000000000000000000000
              jq -nc --arg s "$sha" --arg t "${PR_TITLE:-ENG-7: Hourly schedule}" --arg b "${PR_BRANCH:-tom/ENG-7}" \
                '{baseRefName:"main", headRefOid:$s, title:$t, headRefName:$b}' ;;
-  "pr comment") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && { cat "$2" >> "$E2E/pr-comments"; echo "--8<--" >> "$E2E/pr-comments"; }; shift; done ;;
+  "pr comment") if [ -n "${GH_COMMENT_FAILS:-}" ]; then n=$(cat "$E2E/comment-fails" 2>/dev/null || echo 0)
+                 [ "$n" -ge "$GH_COMMENT_FAILS" ] || { echo $((n+1)) > "$E2E/comment-fails"; echo "GraphQL: Something went wrong" >&2; exit 1; }
+               fi
+               while [ $# -gt 0 ]; do [ "$1" = --body-file ] && { cat "$2" >> "$E2E/pr-comments"; echo "--8<--" >> "$E2E/pr-comments"; }; shift; done ;;
 esac
 SH
 cat > "$H/bin/curl" <<'SH'
@@ -441,6 +461,9 @@ cat >/dev/null
 out=""; method=GET; data=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -X) method="$2"; shift 2 ;; --data-binary) data="$2"; shift 2 ;; -w|-H|--max-time|--max-filesize|--config) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
 path="${url#https://acme.atlassian.net/rest/api/2}"
+if [ "$method" = GET ] && [ -n "${JIRA_GET_FAILS:-}" ]; then n=$(cat "$E2E/jira-fails" 2>/dev/null || echo 0)
+  [ "$n" -ge "$JIRA_GET_FAILS" ] || { echo $((n+1)) > "$E2E/jira-fails"; : > "$out"; printf 503; exit 0; }
+fi
 case "$method $path" in
   "GET /issue/ENG-7?"*) cp "$E2E/issue.json" "$out"; printf 200 ;;
   "GET /issue/ENG-8?"*) cp "$E2E/issue8.json" "$out"; printf 200 ;;
@@ -452,7 +475,7 @@ case "$method $path" in
 esac
 SH
 chmod +x "$H/bin/"*
-export E2E="$H" PR_SHA JIRA_TOKEN_TEST=tok
+export E2E="$H" PR_SHA JIRA_TOKEN_TEST=tok EA_CRQA_WRITE_RETRY_DELAY=0 EA_JIRA_RETRY_DELAY=0
 TIERS='[slack-react, slack-post, pr-comment, jira-comment, jira-transition, security-review]'
 e2e_config() {
   cat > "$EA_AGENT_DIR/engineer.yaml" <<YAML
@@ -500,9 +523,9 @@ e2e_issue() {  # e2e_issue <description editor> [status] [out]
     changelog: {total: 1, histories: [{author: {accountId: $e}, items: [{fieldId: "description"}]}]}}' > "${3:-$H/issue.json}"
 }
 e2e_reset() {  # e2e_reset <code findings json> <script exit> [verdict result]
-  rm -f "$H"/msgs.*.json "$H"/reads "$H"/react-channels "$H"/thread.json "$H"/views "$H"/reactions "$H"/gh.calls "$H"/pr-comments "$H"/jira-comments "$H"/transitions "$H"/errs "$H"/items "$H"/slack-replies
+  rm -f "$H"/comment-fails "$H"/jira-fails "$H"/msgs.*.json "$H"/reads "$H"/react-channels "$H"/thread.json "$H"/views "$H"/reactions "$H"/gh.calls "$H"/pr-comments "$H"/jira-comments "$H"/transitions "$H"/errs "$H"/items "$H"/slack-replies
   : > "$CLAUDE_CALLS"; unset EA_JOBS_CFG SLACK_REACT_RC SLACK_SEND_RC
-  rm -rf "$EA_AGENT_DIR/state/jobs"; rm -f "$TMP"/fx.adversary* "$TMP/adv.count"
+  rm -rf "$EA_AGENT_DIR/state/jobs" "$EA_AGENT_DIR/state/cr-qa"; rm -f "$TMP"/fx.adversary* "$TMP/adv.count"
   msg 1700000001.000000 U0TRUSTED "CR/QA request for: <https://github.com/acme/web/pull/7|pr> - <https://acme.atlassian.net/browse/ENG-7|ENG-7>" '[]' | jq -s . > "$H/msgs.json"
   e2e_issue acc-tom; e2e_config
   printf 'exit %s\n' "$2" > "$H/attach.sh"
@@ -663,14 +686,21 @@ run_job
 eq "prefix on a later line is not a request" "|0" "$(cat "$H/reactions" 2>/dev/null)|$(grep -c . "$CLAUDE_CALLS")"
 
 e2e_reset "$CLEAN" 0; export HEAD_MOVED=1
-run_job; eq "head moved: exits 1" 1 "$?"
-eq "head moved: no approve, no transition, no QA summary" "eyes||" "$(paste -sd, - < "$H/reactions")|$(cat "$H/transitions" 2>/dev/null)|$(cat "$H/jira-comments" 2>/dev/null)"
-eq "head moved: ledger error" error "$(outcome)"
+run_job; eq "head moved: exits 0, to retry" 0 "$?"
+eq "head moved: no approve, no transition, no QA summary, no verdict" "eyes|||" "$(paste -sd, - < "$H/reactions")|$(cat "$H/transitions" 2>/dev/null)|$(cat "$H/jira-comments" 2>/dev/null)|$(cat "$H/pr-comments" 2>/dev/null)"
+eq "head moved: ledger retry, attempt 1" "retry|1" "$(outcome)|$(cut -f5 "$LEDGER_E")"
+has "head moved: the retry is reported" "not approving; will retry (attempt 1 of 3)" "$(cat "$H/errs")"
 unset HEAD_MOVED
+
+e2e_reset "$CLEAN" 0; export HEAD_MOVED=1 EA_CRQA_ATTEMPTS=1
+run_job; eq "head moved on the last attempt: exits 1" 1 "$?"
+eq "last attempt: ledger error" error "$(outcome)"
+has "last attempt: the reason is posted" "CR/QA: could not complete after 1 attempts" "$(cat "$H/pr-comments" 2>/dev/null)"
+unset HEAD_MOVED EA_CRQA_ATTEMPTS
 
 e2e_reset "$CLEAN" 0; export ADAPTER_KILL_PARENT=1
 run_job
-eq "killed mid-run: ledger error, not claimed" error "$(outcome)"
+eq "killed mid-run: ledger retry, not claimed" retry "$(outcome)"
 eq "killed mid-run: worktree removed" "$WT0" "$(wts)"
 unset ADAPTER_KILL_PARENT
 
@@ -702,7 +732,7 @@ unset PR_TITLE PR_BRANCH
 
 e2e_reset "$CLEAN" 0; export SLACK_REACT_RC=1
 run_job; eq "claim failure exits 1" 1 "$?"
-eq "claim failure: ledger error, no model run" "error|0" "$(outcome)|$(grep -c . "$CLAUDE_CALLS")"
+eq "claim failure: ledger retry, no model run" "retry|0" "$(outcome)|$(grep -c . "$CLAUDE_CALLS")"
 unset SLACK_REACT_RC
 
 echo "== cr-qa: several channels"
@@ -765,6 +795,73 @@ e2e_reset "$CLEAN" 0
 msg 1700000001.000000 U0TRUSTED "CR/QA request for: <https://github.com/acme/web/pull/7|pr> - <https://acme.atlassian.net/browse/ENG-7|ENG-7>" '["eyes"]' | jq -s . > "$H/thread.json"
 run_job
 eq "a reaction seen on the re-read also skips" "|0|" "$(cat "$H/reactions" 2>/dev/null)|$(grep -c . "$CLAUDE_CALLS")|$(outcome)"
+
+echo "== cr-qa: self-healing"
+REQ='CR/QA request for: <https://github.com/acme/web/pull/7|pr> - <https://acme.atlassian.net/browse/ENG-7|ENG-7>'
+PRU=https://github.com/acme/web/pull/7
+row() { cut -f"$2" "$LEDGER_E" 2>/dev/null | sed -n "$(awk -F'\t' -v t="$1" '$1 == t { print NR; exit }' "$LEDGER_E")p"; }
+seed_ledger() { mkdir -p "$EA_AGENT_DIR/state/jobs"; printf '%b' "$1" > "$LEDGER_E"; }
+reacted() { msg 1700000001.000000 U0TRUSTED "$REQ" "$1" | jq -s . > "$H/msgs.json"; }
+
+e2e_reset "$CLEAN" 0; reacted '["eyes"]'; seed_ledger "1700000001.000000\t$PRU\tENG-7\tretry\t1\t\t5\n"
+run_job; eq "a due retry is picked despite its own claim, and approved" "approved|2" "$(row 1700000001.000000 4)|$(row 1700000001.000000 5)"
+
+e2e_reset "$CLEAN" 0; reacted '["eyes"]'; seed_ledger "1700000001.000000\t$PRU\tENG-7\tretry\t1\t\t$(date +%s)\n"
+run_job; eq "a retry is not picked before it is due" "0|retry" "$(grep -c . "$CLAUDE_CALLS")|$(row 1700000001.000000 4)"
+
+e2e_reset "$CLEAN" 0; reacted '["eyes","thumbsup"]'; seed_ledger "1700000001.000000\t$PRU\tENG-7\tretry\t1\t\t5\n"
+run_job; eq "a due retry someone else reacted to is left alone" "0|retry" "$(grep -c . "$CLAUDE_CALLS")|$(row 1700000001.000000 4)"
+
+e2e_reset "$CLEAN" 0; reacted '["eyes"]'; seed_ledger "1700000001.000000\t$PRU\tENG-7\tclaimed\n"
+run_job; eq "a request left claimed by a dead run is picked up again" approved "$(row 1700000001.000000 4)"
+
+e2e_reset "$CLEAN" 0; reacted '["eyes"]'; seed_ledger "1700000001.000000\t$PRU\tENG-7\tretry\t2\t\t5\n"; export HEAD_MOVED=1
+run_job; eq "the last attempt's failure is final" "1|error|3" "$?|$(row 1700000001.000000 4)|$(row 1700000001.000000 5)"
+unset HEAD_MOVED
+e2e_reset "$CLEAN" 0; reacted '["eyes"]'; seed_ledger "1700000001.000000\t$PRU\tENG-7\terror\t3\t\t5\n"
+run_job; eq "an error is never picked again" "0|error" "$(grep -c . "$CLAUDE_CALLS")|$(row 1700000001.000000 4)"
+
+e2e_reset "$CLEAN" 0; seed_ledger "1700000000.500000\thttps://github.com/Acme/Web/pull/7\tENG-7\tqa-stopped\t1\t$PR_SHA\t5\n"
+run_job; eq "same PR and head already judged: duplicate, no claim, no model run" "duplicate||0" \
+  "$(row 1700000001.000000 4)|$(cat "$H/reactions" 2>/dev/null)|$(grep -c . "$CLAUDE_CALLS")"
+has "duplicate: the thread is told where the verdict is" "already has a verdict (qa-stopped) for commit ${PR_SHA:0:7}" "$(cat "$H/slack-replies" 2>/dev/null)"
+eq "duplicate: no PR comment" "" "$(cat "$H/pr-comments" 2>/dev/null)"
+
+e2e_reset "$CLEAN" 0; seed_ledger "1700000000.500000\t$PRU\tENG-7\tqa-stopped\t1\t1111111111111111111111111111111111111111\t5\n"
+run_job; eq "same PR at a new head is judged again" approved "$(row 1700000001.000000 4)"
+
+e2e_reset "$CLEAN" 0; CRQA_CHANNEL='[C0AAA, C0BBB]' e2e_config; two_channels 1700000002.000000 1700000003.000000
+run_job; unset EA_JOBS_CFG; : > "$CLAUDE_CALLS"; run_job
+eq "one PR posted in two channels: one verdict, then a duplicate" "approved|duplicate|0" \
+  "$(row 1700000002.000000 4)|$(row 1700000003.000000 4)|$(grep -c . "$CLAUDE_CALLS")"
+
+e2e_reset "$CLEAN" 0; export GH_COMMENT_FAILS=2
+run_job; eq "PR comment failing twice: posted on the third try" "CR/QA: approved|" \
+  "$(head -1 "$H/pr-comments" 2>/dev/null)|$(grep -c 'PR comment' "$H/errs" 2>/dev/null | grep -v '^0$')"
+e2e_reset "$CLEAN" 0; export GH_COMMENT_FAILS=3
+run_job; has "PR comment failing three times is reported" "PR comment on https://github.com/acme/web/pull/7 failed" "$(cat "$H/errs" 2>/dev/null)"
+unset GH_COMMENT_FAILS
+
+e2e_reset "$CLEAN" 0; export JIRA_GET_FAILS=2
+run_job; eq "Jira read failing twice with 503: retried, approved" "0|approved" "$?|$(outcome)"
+e2e_reset "$CLEAN" 0; export JIRA_GET_FAILS=3
+run_job; eq "Jira read failing three times: unavailable, nothing claimed" "3|" "$?|$(cat "$H/reactions" 2>/dev/null)"
+unset JIRA_GET_FAILS
+
+e2e_reset "$CLEAN" 1
+run_job; eq "QA failure: script log kept for diagnosis" "qa-stopped|exit 1" \
+  "$(outcome)|$(cat "$EA_AGENT_DIR"/state/cr-qa/web.crqa/ENG-7-*/out/ENG-7-qa.sh.log 2>/dev/null; cut -f2 "$EA_AGENT_DIR"/state/cr-qa/web.crqa/ENG-7-*/results.tsv 2>/dev/null | sed 's/^/exit /')"
+e2e_reset "$CLEAN" 0
+run_job; eq "QA pass: nothing kept" "approved|0" "$(outcome)|$(ls "$EA_AGENT_DIR/state/cr-qa/web.crqa" 2>/dev/null | grep -c .)"
+
+e2e_reset "$CLEAN" 0
+fx verdict '{"acs":[{"ac":"AC1","result":"pass","evidence":"e"},{"ac":"Team approved the PR","result":"unverifiable","evidence":"process"}],"summary":"s","nonce":"NONCE"}'
+run_job; eq "an unverifiable process criterion does not fail QA" approved "$(outcome)"
+has "the unverifiable criterion is listed" "AC: Team approved the PR — unverifiable" "$(cat "$H/jira-comments" 2>/dev/null)"
+e2e_reset "$CLEAN" 0
+fx verdict '{"acs":[{"ac":"Team approved the PR","result":"unverifiable","evidence":"process"}],"summary":"s","nonce":"NONCE"}'
+run_job; eq "QA that checked no criterion could not run" qa-not-run "$(outcome)"
+has "all unverifiable: reason given" "no acceptance criterion could be checked here" "$(cat "$H/jira-comments" 2>/dev/null)"
 
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]

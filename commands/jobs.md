@@ -1,6 +1,6 @@
 ---
 description: "List, run, pause, or resume scheduled jobs (per-project, per-integration work on its own interval)"
-argument-hint: "[list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]"
+argument-hint: "[list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | requeue <project>.<id> <pr-url|ts>]"
 allowed-tools: ["Read",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh:*)", "Bash(echo:*)"]
 ---
@@ -20,6 +20,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh list
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh workflows
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh run <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh pause <project>.<id>
+${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh requeue <project>.<id> <pr-url|ts>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh resume <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh preview <project>.<id>
 ```
@@ -41,3 +42,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh preview <project>.<id>
   `guards.pause_after_failures` consecutive failed runs (default 3) and pushes one alert. That
   automatic pause expires after `guards.auto_resume_after_hours` (default 24, `0` = never); `list`
   shows when. A manual `pause` never expires.
+- `requeue` (cr-qa jobs only): the job's next run picks that PR's requests up again, with fresh
+  attempts, even though they carry its own claim reaction. Any other reaction (approve, a human's)
+  still skips a request. Transient failures already retry on their own (up to 3 runs); use this
+  after fixing what made a request end `error`, `qa-not-run` or `qa-stopped`.

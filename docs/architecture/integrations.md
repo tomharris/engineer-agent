@@ -10,6 +10,11 @@
   reads with `<slack> read`/`<slack> thread`/`<slack> search`, posts with `<slack> send`
   (`--thread <ts>` for threaded replies), reacts with `<slack> react`/`unreact` (idempotent in
   both). Same binary works in interactive skills and the headless cron/ntfy scripts.
+  The shim retries a request up to `EA_SLACK_MCP_ATTEMPTS` (3) times: always when it never reached
+  the proxy (curl exit 6, 7 or 35; the TLS receive timeouts behind most December cr-qa "Slack read
+  failed" runs are 35, which curl's own `--retry` skips), and after a timeout, reset or unparseable
+  SSE frame only for replayable verbs. `send` and `call` are not replayable: a lost response may
+  hide a message that was posted.
   Because the MCP-proxy shim runs as one Bash invocation, its internal `curl`/`jq`/`security`
   subprocesses need no separate allowlist entry — a single `Bash(<shim> read:*)`-style rule
   covers the whole call. **But that rule must match the shim's path as the model *actually runs*

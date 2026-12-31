@@ -119,19 +119,36 @@ load_token() {
 # (text/event-stream); extract_jsonrpc() handles both.
 SESSION_ID=""
 CLIENT_SESSION_ID=""
+# Attempts per request. A transport failure before the request reached the proxy (DNS, connect,
+# TLS) is always retried; one after it (timeout, reset, cut-off or unparseable reply) only when
+# REPLAYABLE=1, i.e. the verb is safe to repeat (reads, reactions): a send may already have posted.
+RPC_ATTEMPTS="${EA_SLACK_MCP_ATTEMPTS:-3}"
+RETRY_DELAY="${EA_SLACK_MCP_RETRY_DELAY:-3}"
+REPLAYABLE=1
 
-# Pull the JSON-RPC payload out of a proxy response body: SSE frames carry it on `data:`
-# lines, plain JSON responses are the body itself. Prints the last data payload that parses
-# as an object (the response frame), else the raw body.
+# Pull the JSON-RPC payload out of a proxy response body: SSE events carry it on `data:` lines
+# (one event's lines join with LF, per the SSE spec), plain JSON responses are the body itself.
+# Prints the last event payload that parses as an object (the response frame), else the raw body.
 extract_jsonrpc() {
   local body="$1" data
   if printf '%s\n' "$body" | grep -q '^data:'; then
-    # `|| true`: a malformed data line makes jq exit non-zero, which pipefail would propagate
+    # `|| true`: a malformed payload makes jq exit non-zero, which pipefail would propagate
     # and set -e would turn into a bare abort. Tolerate it and fall through to the raw body.
-    data="$(printf '%s\n' "$body" | sed -n 's/^data: \{0,1\}//p' | jq -c 'select(type=="object")' 2>/dev/null | tail -1 || true)"
+    data="$(printf '%s\n' "$body" | tr -d '\r' | awk '
+        /^data:/ { s = $0; sub(/^data: ?/, "", s); buf = n++ ? buf "\n" s : s; next }
+        /^$/ { if (n) print buf; n = 0; buf = "" }
+        END { if (n) print buf }' \
+      | jq -c 'select(type=="object")' 2>/dev/null | tail -1 || true)"
     [ -n "$data" ] && { printf '%s' "$data"; return 0; }
   fi
   printf '%s' "$body"
+}
+
+# _curl_retryable <exit> — rc 0 when a retry is safe: the request never reached the proxy
+# (6 DNS, 7 connect, 35 TLS handshake), or it did but REPLAYABLE=1.
+_curl_retryable() {
+  case "$1" in 6|7|35) return 0 ;; esac
+  [ "$REPLAYABLE" = 1 ]
 }
 
 # require_json <label> <text> — die with an actionable message (not a cryptic set -e abort)
@@ -146,21 +163,28 @@ require_json() {
 # POSTs one JSON-RPC message. When expect_session_header=1, parses Mcp-Session-Id from the
 # response headers into SESSION_ID. Prints the response body (headers stripped).
 post_rpc() {
-  local req="$1" capture_session="${2:-0}" hdrfile body sid
+  local req="$1" capture_session="${2:-0}" hdrfile body sid rc try=1
   hdrfile="$(mktemp)"
   # The Mcp-Session-Id header is sent only once we have one: the ${SESSION_ID:+...} expansion
   # emits the -H flag on later calls and nothing on the initialize call (SESSION_ID still "").
-  # --retry 2: transient blips (recv timeout, connection reset, 5xx/429) self-heal without
-  # failing a whole poll cycle. curl does NOT retry ordinary 4xx (e.g. a 403 auth error), so a
-  # genuine auth failure still surfaces immediately.
-  body="$(curl -sS --max-time 60 --retry 2 --retry-connrefused -X POST "$MCP_URL" \
-    -D "$hdrfile" \
-    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-    -H "Content-Type: application/json" \
-    -H "Accept: application/json, text/event-stream" \
-    -H "X-Mcp-Client-Session-Id: ${CLIENT_SESSION_ID}" \
-    ${SESSION_ID:+-H "Mcp-Session-Id: ${SESSION_ID}"} \
-    -d "$req")" || { rm -f "$hdrfile"; die "request to proxy failed"; }
+  # --retry 2: transient HTTP blips (5xx/429) self-heal without failing a whole poll cycle. curl
+  # does NOT retry ordinary 4xx (e.g. a 403 auth error), so a genuine auth failure still surfaces
+  # immediately. curl's --retry skips TLS handshake failures (exit 35), the commonest outage
+  # here, so the loop retries transport failures itself (_curl_retryable).
+  while :; do
+    body="$(curl -sS --connect-timeout 15 --max-time 60 --retry 2 --retry-connrefused -X POST "$MCP_URL" \
+      -D "$hdrfile" \
+      -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+      -H "Content-Type: application/json" \
+      -H "Accept: application/json, text/event-stream" \
+      -H "X-Mcp-Client-Session-Id: ${CLIENT_SESSION_ID}" \
+      ${SESSION_ID:+-H "Mcp-Session-Id: ${SESSION_ID}"} \
+      -d "$req")" && break || rc=$?
+    if [ "$try" -ge "$RPC_ATTEMPTS" ] || ! _curl_retryable "$rc"; then
+      rm -f "$hdrfile"; die "request to proxy failed (curl exit ${rc}, attempt ${try} of ${RPC_ATTEMPTS})"
+    fi
+    try=$((try + 1)); sleep "$RETRY_DELAY"
+  done
   if [ "$capture_session" = "1" ]; then
     # Header names are case-insensitive; match either casing, take the value, trim CR/space.
     # `|| true`: grep returns 1 when the header is absent, which set -e would treat as fatal.
@@ -217,10 +241,18 @@ unsupported() {
 # the tool result content blocks (MCP results are content:[{type:"text",text:...}]). Errors are
 # fatal, except a tool-level error whose text matches the regex, which prints nothing.
 mcp_call_text() {
-  local tool="$1" args="$2" tolerate="${3:-}" req resp err msg
+  local tool="$1" args="$2" tolerate="${3:-}" req resp err msg try=1
   req=$(jq -nc --arg n "$tool" --argjson a "$args" \
     '{jsonrpc:"2.0", id:3, method:"tools/call", params:{name:$n, arguments:$a}}')
-  resp="$(extract_jsonrpc "$(post_rpc "$req")")"
+  # post_rpc dies in its subshell, so a failed request reaches here as an empty response.
+  # Without a parseable reply, a replayable call is retried: the proxy sometimes cuts a large
+  # SSE frame short.
+  while :; do
+    resp="$(extract_jsonrpc "$(post_rpc "$req")")"
+    printf '%s' "$resp" | jq -e . >/dev/null 2>&1 && break
+    { [ "$REPLAYABLE" = 1 ] && [ "$try" -lt "$RPC_ATTEMPTS" ]; } || break
+    try=$((try + 1)); sleep "$RETRY_DELAY"
+  done
   require_json "tool '$tool'" "$resp"
   err="$(printf '%s' "$resp" | jq -r '.error.message // empty' 2>/dev/null || true)"
   [ -n "$err" ] && die "tool '$tool' failed: $err"
@@ -492,6 +524,7 @@ main() {
     thread)  [ ${#pos[@]} -ge 2 ] || die "usage: thread <channel> <ts>"
              cmd_thread "${pos[0]}" "${pos[1]}" ;;
     send)    [ ${#pos[@]} -ge 2 ] || die "usage: send <channel> <text> [--thread <ts>]"
+             REPLAYABLE=0
              cmd_send "${pos[0]}" "${pos[1]}" "$thread_ts" ;;
     auth)    cmd_auth ;;
     react|unreact)
@@ -506,7 +539,7 @@ main() {
              cmd_search "$n" "${pos[@]}" ;;
     list-tools) mcp_tools_list ;;
     call)    [ ${#pos[@]} -ge 2 ] || die "usage: call <tool> <json-args>"
-             mcp_connect; mcp_call_text "${pos[0]}" "${pos[1]}" ;;
+             REPLAYABLE=0; mcp_connect; mcp_call_text "${pos[0]}" "${pos[1]}" ;;
     _parse)  parse_messages_text ;;   # test seam: parse a messages-blob from stdin, no network
     _parse_search) parse_search_text ;;
     -h|--help|help) usage 0 ;;

@@ -33,6 +33,11 @@ LOG_FILE="${EA_AGENT_DIR}/state/jobs.log"
 CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude || echo "${HOME}/.local/bin/claude")}"
 BUDGET="${BUDGET:-${EA_CRQA_BUDGET_USD:-3.00}}"
 GH_TIMEOUT="${EA_POLL_CMD_TIMEOUT:-120}"
+# A transient failure before any verdict leaves the request `retry`: picked again after RETRY_AFTER
+# seconds, up to MAX_ATTEMPTS runs, then recorded `error`.
+MAX_ATTEMPTS="${EA_CRQA_ATTEMPTS:-3}"
+RETRY_AFTER="${EA_CRQA_RETRY_AFTER:-1800}"
+WRITE_RETRY_DELAY="${EA_CRQA_WRITE_RETRY_DELAY:-10}"
 log() { printf '%s %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$JOB" "$*" >> "$LOG_FILE"; }
 err() { printf '%s\n' "$*" >> "$ERRORS"; log "ERROR: $*"; }
 echo 0 > "$ITEMS"
@@ -88,7 +93,7 @@ while IFS= read -r ch; do
   jq -e 'type == "array" and all(has("reactions"))' "$TMPD/msgs.json" >/dev/null 2>&1 \
     || { err "the Slack backend returned no reactions; cr-qa needs them to skip claimed requests"; exit 3; }
   read_ok=1
-  crqa_candidates "$TMPD/msgs.json" "$PREFIX" "$(_arcl "$P.trusted_slack_users")" "$(gr_project_repos "$SLUG")" "$LEDGER" \
+  crqa_candidates "$TMPD/msgs.json" "$PREFIX" "$(_arcl "$P.trusted_slack_users")" "$(gr_project_repos "$SLUG")" "$LEDGER" "$CLAIM" "$RETRY_AFTER" \
     | awk -F'\t' -v c="$ch" 'BEGIN { OFS = "\t" } { $1 = $1 OFS c; print }' >> "$TMPD/cands.tsv"
 done <<< "$(crqa_channels "$P")"
 [ "$read_ok" = 1 ] || exit 3
@@ -117,7 +122,9 @@ while IFS="	" read -r -u 3 TS CHANNEL PR_URL REPO PR KEY _; do
     log "request ${TS} did not verify (poster ${poster:-unknown}); skipped"
     exit 0
   fi
-  if [ "$(jq -r --arg t "$TS" '.[0] | select(.ts == $t) | (.reactions // []) | length' "$TMPD/thread.json" 2>/dev/null)" != 0 ]; then
+  # A request due again may carry this job's own claim; any other reaction still skips it.
+  if crqa_due "$LEDGER" "$TS" "$RETRY_AFTER"; then others="[\"${CLAIM}\"]"; else others='[]'; fi
+  if [ "$(jq -r --arg t "$TS" --argjson o "$others" '.[0] | select(.ts == $t) | (.reactions // []) - $o | length' "$TMPD/thread.json" 2>/dev/null)" != 0 ]; then
     log "request ${TS} already has a reaction; skipped"
     continue
   fi
@@ -155,29 +162,64 @@ while IFS="	" read -r -u 3 TS CHANNEL PR_URL REPO PR KEY _; do
     log "untrusted ${KEY}: ${reason}"
     exit 0
   fi
+
+  # One verdict per PR head: the same PR requested again (another channel, a repost) before new
+  # commits gets a pointer to the verdict it already has instead of a second, possibly different one.
+  view="$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json baseRefName,headRefOid 2>>"$LOG_FILE")"
+  BASE="$(printf '%s' "$view" | jq -r '.baseRefName // empty' 2>/dev/null)"
+  SHA="$(printf '%s' "$view" | jq -r '.headRefOid // empty' 2>/dev/null)"
+  [[ "$BASE" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { err "could not read ${PR_URL}"; exit 1; }
+  if prior="$(crqa_ledger_verdict "$LEDGER" "$PR_URL" "$SHA" "$TS")"; then
+    crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" duplicate "" "$SHA"
+    printf 'CR/QA skipped: this PR already has a verdict (%s) for commit %s from another request; see the PR. Post a new request after pushing changes.\n' "$prior" "${SHA:0:7}" > "$TMPD/c.md"
+    with_timeout "$GH_TIMEOUT" "$SLACK_BIN" send "$CHANNEL" "$(cat "$TMPD/c.md")" --thread "$TS" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >>"$LOG_FILE" 2>&1 \
+      || err "Slack reply in thread ${TS} failed"
+    log "request ${TS} duplicates the ${prior} verdict on ${PR_URL} at ${SHA:0:7}; skipped"
+    continue
+  fi
   picked=1; break
 done 3< <(sort -t "	" -k1,1n "$TMPD/cands.tsv")
 [ "$picked" = 1 ] || { log "nothing eligible"; exit 0; }
 log "picked ${PR_URL} (${KEY}) from ${TS} in ${CHANNEL}"
 
 # --- claim ----------------------------------------------------------------------------------------
-crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" claimed
+ATTEMPTS="$(crqa_ledger_field "$LEDGER" "$TS" 5)"
+[[ "$ATTEMPTS" =~ ^[0-9]+$ ]] || ATTEMPTS=0
+ATTEMPTS=$((ATTEMPTS + 1))
+crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" claimed "$ATTEMPTS" "$SHA"
+# retry <reason> — a transient failure before any verdict was posted: leave the request for a
+# later run while attempts remain (exit 0, so the job is not paused for it); otherwise post the
+# reason and record `error`.
+retry() {
+  if [ "$ATTEMPTS" -lt "$MAX_ATTEMPTS" ]; then
+    crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" retry "$ATTEMPTS" "$SHA"
+    err "$1; will retry (attempt ${ATTEMPTS} of ${MAX_ATTEMPTS})"; log "${KEY}: retry"; exit 0
+  fi
+  printf 'CR/QA: could not complete after %s attempts — %s\n' "$ATTEMPTS" "$1" > "$TMPD/c.md"
+  post_verdict "$TMPD/c.md"; err "$1"; finish error 1
+}
 if ! with_timeout "$GH_TIMEOUT" "$SLACK_BIN" react "$CHANNEL" "$TS" "$CLAIM" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >/dev/null 2>>"$LOG_FILE"; then
-  crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" error
+  crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "$([ "$ATTEMPTS" -lt "$MAX_ATTEMPTS" ] && echo retry || echo error)" "$ATTEMPTS" "$SHA"
   err "could not add :${CLAIM}: to ${TS}"; exit 1
 fi
 job_record_pick "$JOB" "$TS"
 echo 1 > "$ITEMS"
 # The job watchdog (jobs-tick.sh) TERMs a run that overstays: record it, so the request is not
 # left `claimed` with nobody working on it.
-trap 'err "interrupted while handling ${PR_URL}"; crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" error; jobs_kill_tree_children; exit 1' TERM INT
+trap 'err "interrupted while handling ${PR_URL}"; crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "$([ "$ATTEMPTS" -lt "$MAX_ATTEMPTS" ] && echo retry || echo error)" "$ATTEMPTS" "$SHA"; jobs_kill_tree_children; exit 1' TERM INT
 
 finish() {  # finish <outcome> <rc>
-  crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "$1"; log "${KEY}: $1"; exit "$2"
+  crqa_ledger_set "$LEDGER" "$TS" "$PR_URL" "$KEY" "$1" "$ATTEMPTS" "$SHA"; log "${KEY}: $1"; exit "$2"
 }
+# pr_comment retries: GitHub's API fails transiently ("Something went wrong"), and a failed
+# comment is not posted.
 pr_comment() {
-  with_timeout "$GH_TIMEOUT" gh pr comment "$PR" --repo "$REPO" --body-file "$1" >>"$LOG_FILE" 2>&1 \
-    || err "PR comment on ${PR_URL} failed"
+  local try
+  for try in 1 2 3; do
+    with_timeout "$GH_TIMEOUT" gh pr comment "$PR" --repo "$REPO" --body-file "$1" >>"$LOG_FILE" 2>&1 && return 0
+    [ "$try" = 3 ] || sleep "$WRITE_RETRY_DELAY"
+  done
+  err "PR comment on ${PR_URL} failed"
 }
 slack_reply() {
   with_timeout "$GH_TIMEOUT" "$SLACK_BIN" send "$CHANNEL" "$(head -n 40 "$1")" --thread "$TS" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >>"$LOG_FILE" 2>&1 \
@@ -188,33 +230,31 @@ verdict() {  # verdict <header> <body.md> <out.md> — a verdict once the review
   { echo "$1"; echo; echo "Review: no blocking findings"; crqa_notes "$W"; echo; cat "$2"; } > "$3"
 }
 jira_comment() { jira_add_comment "$KEY" "$1" || err "Jira comment on ${KEY} failed (HTTP ${JIRA_HTTP})"; }
+# keep_qa — QA evidence outlives the run's temp dir, for diagnosing a failed or skipped QA.
+keep_qa() {
+  crqa_keep_artifacts "$W" "${EA_AGENT_DIR}/state/cr-qa/${JOB}/${KEY}-$(date +%Y%m%dT%H%M%S)"
+  log "${KEY}: QA evidence kept in state/cr-qa/${JOB}/"
+}
 
 # --- checkout of the PR head -----------------------------------------------------------------------
-view="$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json baseRefName,headRefOid 2>>"$LOG_FILE")"
-BASE="$(printf '%s' "$view" | jq -r '.baseRefName // empty' 2>/dev/null)"
-SHA="$(printf '%s' "$view" | jq -r '.headRefOid // empty' 2>/dev/null)"
-[[ "$BASE" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { err "could not read ${PR_URL}"; finish error 1; }
 REF="refs/cr-qa/${PR}"
 with_timeout "$GH_TIMEOUT" git -C "$PROJECT_PATH" fetch --quiet origin "+refs/pull/${PR}/head:${REF}" "+refs/heads/${BASE}:refs/remotes/origin/${BASE}" >>"$LOG_FILE" 2>&1 \
   && [ "$(git -C "$PROJECT_PATH" rev-parse "$REF" 2>/dev/null)" = "$SHA" ] \
-  || { err "could not fetch ${PR_URL} at ${SHA:0:7}"; finish error 1; }
+  || retry "could not fetch ${PR_URL} at ${SHA:0:7}"
 WT="${EA_AGENT_DIR}/worktrees/cr-qa-${SLUG}-${PR}-$(date +%s)"
-git -C "$PROJECT_PATH" worktree add --quiet --detach "$WT" "$SHA" >>"$LOG_FILE" 2>&1 || { WT=""; err "could not create a worktree for ${PR_URL}"; finish error 1; }
+git -C "$PROJECT_PATH" worktree add --quiet --detach "$WT" "$SHA" >>"$LOG_FILE" 2>&1 || { WT=""; retry "could not create a worktree for ${PR_URL}"; }
 
 # --- QA inputs (trusted text and scripts only) ----------------------------------------------------------
 W="$TMPD/work"; mkdir -p "$W/scripts"
 crqa_qa_inputs "$TMPD/issue.json" "$TRUSTED" "$W"
 while IFS="	" read -r id name; do
   [ -n "$name" ] || continue
-  jira_download_attachment "$id" "$W/scripts/$name" || { err "could not download ${name} from ${KEY} (HTTP ${JIRA_HTTP})"; finish error 1; }
+  jira_download_attachment "$id" "$W/scripts/$name" || retry "could not download ${name} from ${KEY} (HTTP ${JIRA_HTTP})"
 done < "$W/scripts.tsv"
 
 # --- review ---------------------------------------------------------------------------------------
-if ! crqa_review "$WT" "$W" "$REPO" "$PR" "$BASE" "$SEC_CMD" "$SEC_TO" "$BUDGET"; then
-  printf 'CR/QA: review could not complete — %s\n' "$(cat "$W/review.err")" > "$TMPD/c.md"
-  post_verdict "$TMPD/c.md"; err "review of ${PR_URL} could not complete: $(cat "$W/review.err")"
-  finish error 1
-fi
+crqa_review "$WT" "$W" "$REPO" "$PR" "$BASE" "$SEC_CMD" "$SEC_TO" "$BUDGET" \
+  || retry "review of ${PR_URL} could not complete: $(cat "$W/review.err")"
 crqa_blocking "$W" > "$W/blocking.json" || { err "unreadable review findings"; finish error 1; }
 # QA scripts can execute PR code, so a security or critical finding keeps QA from running. Decided
 # before the AC guard, which may drop a medium security finding.
@@ -231,6 +271,7 @@ fi
 crqa_runners_file "$P" "$W/runners"
 QA_RC=0; crqa_qa "$WT" "$W" "$ALLOWED" "$QA_TO" "$BUDGET" "$W/runners" || QA_RC=$?
 case "$QA_RC" in 0) QA_MODE=pass ;; 2) QA_MODE=notrun ;; *) QA_MODE=fail ;; esac
+[ "$QA_MODE" = pass ] || keep_qa
 if [ "$(jq length "$W/blocking.json")" -gt 0 ]; then
   crqa_qa_comment "$W" "$QA_MODE" "$PR_URL" "$TMPD/q.md"
   jira_comment "$TMPD/q.md"
@@ -251,10 +292,10 @@ fi
 
 # --- approve --------------------------------------------------------------------------------------
 now="$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json headRefOid 2>>"$LOG_FILE" | jq -r '.headRefOid // empty' 2>/dev/null)"
-[ "$now" = "$SHA" ] || { err "${PR_URL} moved from ${SHA:0:7} during the review; not approving"; finish error 1; }
+[ "$now" = "$SHA" ] || retry "${PR_URL} moved from ${SHA:0:7} during the review; not approving"
 crqa_qa_comment "$W" pass "$PR_URL" "$TMPD/c.md"
 printf '\nReviewed commit: %s\n' "$SHA" >> "$TMPD/c.md"
-jira_add_comment "$KEY" "$TMPD/c.md" || { err "Jira QA summary on ${KEY} failed (HTTP ${JIRA_HTTP})"; finish error 1; }
+jira_add_comment "$KEY" "$TMPD/c.md" || retry "Jira QA summary on ${KEY} failed (HTTP ${JIRA_HTTP})"
 with_timeout "$GH_TIMEOUT" "$SLACK_BIN" react "$CHANNEL" "$TS" "$APPROVE" --json ${SLACK_WS[@]+"${SLACK_WS[@]}"} >/dev/null 2>>"$LOG_FILE" \
   || { err "could not add :${APPROVE}: to ${TS}"; finish error 1; }
 jira_transition_by_name "$KEY" "$TRANSITION"; rc=$?

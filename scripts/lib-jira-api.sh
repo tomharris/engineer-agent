@@ -6,8 +6,21 @@
 # The credential goes to curl on STDIN via `--config -`, never in argv: an argv credential is
 # readable by any other process on the box via `ps`, and this runs unattended.
 
-# _jira_curl <out> <method> <url> [body] — writes the body to <out>, prints the HTTP status.
+# _jira_curl <out> <method> <url> [body] — writes the body to <out>, prints the HTTP status. A GET
+# that gets no response, 429 or a gateway error is retried (EA_JIRA_ATTEMPTS, default 3): it is
+# safe to repeat. Writes are not, since Jira may have applied one whose response was lost.
 _jira_curl() {
+  local code try=1
+  while :; do
+    code="$(_jira_curl_once "$@")"
+    [ "$2" = GET ] && [ "$try" -lt "${EA_JIRA_ATTEMPTS:-3}" ] || break
+    case "$code" in 000|429|502|503|504) ;; *) break ;; esac
+    try=$((try + 1)); sleep "${EA_JIRA_RETRY_DELAY:-2}"
+  done
+  printf '%s' "$code"
+}
+
+_jira_curl_once() {
   local out="$1" method="$2" url="$3" body="${4:-}" code
   if [ -n "$body" ]; then
     code="$(printf 'user = "%s:%s"\n' "$JIRA_EMAIL" "$JIRA_TOKEN" \
