@@ -1731,5 +1731,7 @@ Run `bash tests/run-all.sh` locally. Use `-j N` to limit concurrency across suit
 groups. List groups with `bash tests/pr-pipeline.test.sh --list` and run one with
 `bash tests/pr-pipeline.test.sh browser`. [CI](.github/workflows/ci.yml) runs
 every suite on Ubuntu for pull requests and pushes to `main`. It does not cover macOS.
+Only one `run-all.sh` runs per machine; a second waits for the first (`EA_TEST_LOCK=none` skips
+the lock).
 
 When adding, changing, or removing commands, skills, config options, or integrations, check `CLAUDE.md`, `README.md` and `docs/architecture/` for needed updates. Keep them in sync with each other and with actual plugin behavior.
