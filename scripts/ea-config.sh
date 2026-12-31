@@ -146,6 +146,7 @@ _emit_jobs() {
     printf 'projects.%s.job.%s.thread_ttl=%s\n'    "$slug" "$i" "$(_get "${p}.thread_ttl")"
     printf 'projects.%s.job.%s.stuck_after=%s\n'   "$slug" "$i" "$(_get "${p}.stuck_after")"
     printf 'projects.%s.job.%s.base_branch=%s\n'   "$slug" "$i" "$(_get "${p}.base_branch")"
+    printf 'projects.%s.job.%s.adversary=%s\n'     "$slug" "$i" "$(_get "${p}.adversary")"
     _emit_subtree "$slug" "$i" board
     _emit_subtree "$slug" "$i" after_pr
     printf 'projects.%s.job.%s.channel=%s\n'        "$slug" "$i" "$(_get "${p}.channel")"

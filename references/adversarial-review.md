@@ -40,7 +40,10 @@ concrete consequence. The skill's preference/hypothetical filters still apply.
 
 One line, then one line per rejected challenge:
 
-`Adversary: {agent | inline ({why})}, {N} raised, {N} upheld, {N} rejected.`
+`Adversary: {agent | codex | inline ({why})}, {N} raised, {N} upheld, {N} rejected.`
+
+`codex` applies only when the run's prompt routes the pass through `codex-adversary.sh` (an
+implement-next job with `adversary: codex`); its report is resolved exactly like the agent's.
 
 It goes where the skill says, always approver-only text.
 

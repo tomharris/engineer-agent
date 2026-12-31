@@ -199,6 +199,14 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   The ledger row is not rewritten: the claim and its `on_fail` stay the source rule's.
   `state/pr-pipeline/<item>/handoff_job` names the job whose `after_pr` and project run the
   pipeline (`autopilot_pipeline_job`); the queue item's `project` is rewritten for the re-run.
+- **`adversary: codex` is resolved with `base_branch`** (`run_base_branch` sets `RUN_ADVERSARY`),
+  so an item with no ledger row keeps the agent. Only then does the confined run get
+  `Bash(bash …/codex-adversary.sh *)`, never `delegate.sh` itself. The wrapper takes one argument,
+  a material file directly in the run's scratchpad; the worktree (`EA_WORKTREE`), base
+  (`EA_PUSH_BASE`) and charge (`agents/adversarial-reviewer.md`) come from bash, like
+  `confined-push.sh`'s base. The run's env raises `BASH_MAX_TIMEOUT_MS` to 30 minutes because a
+  review can outlast the Bash tool's 10-minute cap; the wrapper stops it after 25. Codex sees
+  the ticket text and the diff, as the agent does. The agent rule stays as the fallback.
 - **`base_branch` is resolved from the ledger, never the item** (`run_base_branch`, called by
   `run_ticket_implementation`). The job is `autopilot_pipeline_job`: the handoff target's
   (`handoff_job`) if handed off, else the ledger row's. So the unattended run, an Approve tap from
