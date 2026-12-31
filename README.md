@@ -998,6 +998,13 @@ rolled back) rather than falling back to the default branch. An
 Approve tap on the job's pick and a handoff into the job use it too; `confined-push.sh` refuses to
 push it.
 
+`adversary: codex` (optional, same jobs; default `agent`) runs the implementation's adversarial
+pass through codex instead of the `adversarial-reviewer` agent. It needs codex delegation set up
+(`agent.delegate`, see "Delegating to codex"). The run writes the material (ticket, criteria, its
+candidate findings) to its scratchpad and calls `scripts/codex-adversary.sh`, which reviews the
+worktree's HEAD against `origin/<base>` with `delegate.sh review`. If codex fails or times out
+(25 minutes), the run falls back to the agent and records why.
+
 Each rule's `jql` decides what is fetched; its `require` predicates are
 re-checked against every fetched ticket, the first rule with an eligible ticket wins, and a ticket
 already in the queue (including completed or rejected) is never picked. See the commented

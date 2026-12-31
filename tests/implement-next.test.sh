@@ -25,7 +25,7 @@ export PATH="$TMP/bin:$PATH"
 export TZ=America/Denver
 export EA_NOW=1762840740                 # 2025-11-10 22:59 MST
 export EA_TEST_JIRA_TOKEN="s3cr3t"
-export CLAUDE_ARGS="$TMP/claude.args" CLAUDE_PUSH_BASE="$TMP/claude.push-base"
+export CLAUDE_ARGS="$TMP/claude.args" CLAUDE_PUSH_BASE="$TMP/claude.push-base" CLAUDE_ADV_ENV="$TMP/claude.adv-env"
 export ST="$TMP/jira" REQ_LOG="$TMP/req.log" NOTIFY_LOG="$TMP/notify.log" CLAUDE_LOG="$TMP/claude.log"
 export EA_NOTIFY_BIN="$TMP/bin/notify" NOTIFY_BIN="$TMP/bin/notify" CLAUDE_BIN="$TMP/bin/claude"
 mkdir -p "$ST"
@@ -70,6 +70,7 @@ cat > "$TMP/bin/claude" <<'EOF'
 printf '%s\n' "$*" >> "$CLAUDE_ARGS"
 printf '%s' "$*" | grep -q "Generate a QA test plan" && exit 0
 printf '%s\n' "${EA_PUSH_BASE:-}" >> "$CLAUDE_PUSH_BASE"
+printf '%s|%s|%s\n' "${EA_WORKTREE:+wt}" "${EA_SCRATCH:+scratch}" "${BASH_MAX_TIMEOUT_MS:-}" >> "$CLAUDE_ADV_ENV"
 item="$(printf '%s' "$*" | sed -nE "s/.*queue item '([^']+)'.*/\1/p")"
 printf '%s markers=%s\n' "$item" "$(cat "$EA_AGENT_DIR"/state/implement-inflight/* 2>/dev/null | cut -f2 | paste -sd, -)" >> "$CLAUDE_LOG"
 case "${FAKE_IMPL:-ok}" in
@@ -134,8 +135,10 @@ mkissue() {  # mkissue <KEY> <type> [creator] [changelog-json]
 ALLOW='    exec:
       allowed_commands:
         - "make"'
-write_config() {  # write_config <auto_execute flow list> [daily_cap] [allowed_commands block] [trusted_authors] [extra projects yaml] [base_branch]
+write_config() {  # write_config <auto_execute flow list> [daily_cap] [allowed_commands block] [trusted_authors] [extra projects yaml] [base_branch] [adversary]
   local BB_LINE=""; [ -z "${6:-}" ] || BB_LINE="        base_branch: \"$6\""
+  [ -z "${7:-}" ] || BB_LINE="${BB_LINE:+${BB_LINE}
+}        adversary: $7"
   cat > "$EA_CONFIG_FILE" <<YAML
 agent:
   autonomy:
@@ -176,7 +179,7 @@ YAML
 reset() {
   rm -rf "$Q"/*/* "$EA_AGENT_DIR/state" "$ST"/*; mkdir -p "$EA_AGENT_DIR/state" "$TMP/repo" "$TMP/repo2"
   rm -f "$EA_AGENT_DIR/hanging"
-  : > "$REQ_LOG"; : > "$NOTIFY_LOG"; : > "$CLAUDE_LOG"; : > "$CLAUDE_ARGS"; : > "$CLAUDE_PUSH_BASE"; : > "$GIT_LOG"
+  : > "$REQ_LOG"; : > "$NOTIFY_LOG"; : > "$CLAUDE_LOG"; : > "$CLAUDE_ARGS"; : > "$CLAUDE_PUSH_BASE"; : > "$CLAUDE_ADV_ENV"; : > "$GIT_LOG"
   mkissue BILL-1 Bug; mkissue BILL-2 Bug; echo "BILL-1 BILL-2" > "$ST/search"
 }
 run_job() { bash "$HANDLER" --job bill.auto --errors "$TMP/errors" --items "$TMP/items" 2>/dev/null; }
@@ -202,6 +205,11 @@ for b in "-rf" "feat..x" "feat/.hidden" "feat//x" "feat/" "feat.lock" "a b" 'fea
   write_config "[]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "$b"
   eq "base_branch '$b' is refused" "base_branch '$b' is not a valid branch name" "$(valid)"
 done
+
+write_config "[]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "" codex
+eq "adversary: codex is valid on implement-next" "" "$(valid)"
+write_config "[]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "" gpt
+eq "an unknown adversary is refused" "adversary 'gpt' must be agent or codex" "$(valid)"
 
 echo "== gate: implement tier absent"
 reset; write_config "[jira-claim]"
@@ -315,6 +323,26 @@ eq "missing on the remote: claim rolled back, draft deleted" "|To Do|" "$(state 
 grep -qF "ERROR: base_branch 'prototype/gone' does not exist on origin" "$EA_AGENT_DIR/state/jobs.log" \
   && ok "missing on the remote: logged" || bad "missing on the remote: logged"
 grep -q "Autopilot failed on BILL-1" "$NOTIFY_LOG" && ok "missing on the remote: failure push" || bad "missing on the remote: failure push"
+
+echo "== adversary"
+ADV_RULE="Bash(bash $REPO_ROOT/scripts/codex-adversary.sh *)"
+reset; write_config "[implement, jira-claim]"
+run_job
+grep -qF -- "codex-adversary.sh" "$CLAUDE_ARGS" && bad "unset: the run is offered codex" || ok "unset: no codex rule or prompt"
+grep -qF -- "Agent(engineer-agent:adversarial-reviewer)" "$CLAUDE_ARGS" && ok "unset: the agent rule stays" || bad "unset: agent rule"
+eq "unset: no adversary env" "||" "$(cat "$CLAUDE_ADV_ENV")"
+
+reset; write_config "[implement, jira-claim]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "" codex
+run_job; eq "codex: the run exits ok" "0" "$?"
+grep -qF -- "$ADV_RULE" "$CLAUDE_ARGS" && ok "codex: the wrapper rule is granted" || bad "codex: rule ($(head -c 400 "$CLAUDE_ARGS"))"
+grep -qF -- "Agent(engineer-agent:adversarial-reviewer)" "$CLAUDE_ARGS" && ok "codex: the agent rule stays as the fallback" || bad "codex: agent rule"
+grep -qF -- "Bash(bash $REPO_ROOT/scripts/delegate.sh" "$CLAUDE_ARGS" && bad "codex: delegate.sh granted directly" || ok "codex: delegate.sh is not granted directly"
+grep -qF -- "ADVERSARIAL PASS: this job delegates it to codex" "$CLAUDE_ARGS" && ok "codex: the prompt routes the pass to codex" || bad "codex: prompt"
+eq "codex: worktree, scratchpad and Bash timeout reach the run" "wt|scratch|1800000" "$(cat "$CLAUDE_ADV_ENV")"
+
+reset; write_config "[implement, jira-claim]" 5 "$ALLOW" "[acc-lead, acc-me]" "" "" agent
+run_job
+grep -qF -- "codex-adversary.sh" "$CLAUDE_ARGS" && bad "agent: the run is offered codex" || ok "agent: no codex rule or prompt"
 
 echo "== wrong-project handoff"
 PAY_PROJECT() {  # PAY_PROJECT [trusted_authors] [after_pr line] [base_branch]
