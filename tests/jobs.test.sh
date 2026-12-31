@@ -972,27 +972,18 @@ EA_NOW="$T0" tick
   && bad "hygiene left an idle leaked worktree" || ok "hygiene removes an idle leaked worktree"
 reset_state
 
-echo "== 12b. rerun-pipeline restarts an autopilot item's pipeline"
+echo "== 12b. rerun-pipeline refuses what it cannot resolve (launches: pr-pipeline.test.sh resume)"
 reset_state
-printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$TMP/pipe.args" > "$TMP/pipe.sh"
-rerun() { EA_PR_PIPELINE_BIN="$TMP/pipe.sh" EA_PR_PIPELINE_FOREGROUND=1 bash "$CTL" rerun-pipeline "$@" 2>&1; }
-: > "$TMP/pipe.args"
-printf '20261201-100000-ticket-ENG-9.md\talpha.auto\tmine\tENG-9\tjira\n20261203-100000-ticket-ENG-9.md\talpha.auto\tmine\tENG-9\tjira\n20261202-100000-ticket-ENG-4.md\talpha.auto\tmine\tENG-4\tjira\n' \
-  > "$EA_AGENT_DIR/state/autopilot-items.tsv"
-for f in 20261201-100000-ticket-ENG-9.md 20261203-100000-ticket-ENG-9.md; do hitem completed "$f" ENG-9; done
-rerun eng-9 >/dev/null
-eq "a ticket key reruns its newest item" "--item 20261203-100000-ticket-ENG-9.md" "$(cat "$TMP/pipe.args")"
-: > "$TMP/pipe.args"
-rerun 20261201-100000-ticket-ENG-9.md >/dev/null
-eq "an item name reruns that item" "--item 20261201-100000-ticket-ENG-9.md" "$(cat "$TMP/pipe.args")"
-: > "$TMP/pipe.args"
+rerun() { bash "$CTL" rerun-pipeline "$@" 2>&1; }
+printf '20261202-100000-ticket-ENG-4.md\talpha.auto\tmine\tENG-4\tjira\n' > "$EA_AGENT_DIR/state/autopilot-items.tsv"
 out="$(rerun ENG-4)"; rc=$?
 eq "an unfinished item is refused" "2|jobs-ctl: 20261202-100000-ticket-ENG-4.md is not in completed/; its implementation has not finished" "$rc|$out"
 out="$(rerun ENG-77)"; rc=$?
 eq "an unknown key is refused" "2|jobs-ctl: no autopilot item for 'ENG-77'" "$rc|$out"
 out="$(rerun '../x.md')"; rc=$?
 eq "a path is not an item" "2|jobs-ctl: no autopilot item for '../x.md'" "$rc|$out"
-eq "no refused rerun starts the pipeline" "" "$(cat "$TMP/pipe.args")"
+out="$(rerun ENG-4 --trust-head abc)"; rc=$?
+eq "--trust-head needs a full SHA" "2|jobs-ctl: --trust-head needs a full commit SHA" "$rc|$out"
 reset_state
 
 echo "== 13. the tick sweeps delegated codex jobs, at most every EA_DELEGATE_SWEEP_EVERY"

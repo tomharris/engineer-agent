@@ -18,9 +18,11 @@
 #                                  cr-qa only: let the job pick that PR's requests up again on its
 #                                  next run, even with its own claim reaction on them (any other
 #                                  reaction, e.g. approve, still skips a request)
-#   jobs-ctl.sh rerun-pipeline <item | ticket key>
+#   jobs-ctl.sh rerun-pipeline <item | ticket key> [--trust-head <sha>]
 #                                  start the after_pr pipeline again for an autopilot item (the
-#                                  newest one for a ticket key), detached; it rechecks the live PR head
+#                                  newest one for a ticket key), detached, pinned to the branch tip.
+#                                  Refused when someone else pushed since the trusted head, unless
+#                                  --trust-head names the tip you reviewed
 # <key> is <project>.<id>.
 set -uo pipefail
 
@@ -136,7 +138,12 @@ case "${1:-}" in
     echo "requeued ${n} request(s) for ${url} in $2"
     ;;
   rerun-pipeline)
-    [ -n "${2:-}" ] || die "usage: jobs-ctl.sh rerun-pipeline <item | ticket key>"
+    [ -n "${2:-}" ] || die "usage: jobs-ctl.sh rerun-pipeline <item | ticket key> [--trust-head <sha>]"
+    trust=""
+    if [ "${3:-}" = --trust-head ]; then
+      [[ "${4:-}" =~ ^[0-9a-f]{40}$ ]] || die "--trust-head needs a full commit SHA"
+      trust="$4"
+    elif [ -n "${3:-}" ]; then die "unknown argument '$3'"; fi
     ledger="${EA_AGENT_DIR}/state/autopilot-items.tsv"
     [ -f "$ledger" ] || die "no autopilot items yet"
     if [[ "$2" =~ ^[A-Za-z0-9._-]+\.md$ ]]; then
@@ -146,15 +153,41 @@ case "${1:-}" in
     fi
     [ -n "$item" ] || die "no autopilot item for '$2'"
     [ -f "${EA_AGENT_DIR}/queue/completed/${item}" ] || die "${item} is not in completed/; its implementation has not finished"
-    log="${EA_AGENT_DIR}/state/jobs.log"
-    pipe="${EA_PR_PIPELINE_BIN:-${PLUGIN_ROOT}/scripts/pr-pipeline.sh}"
-    if [ "${EA_PR_PIPELINE_FOREGROUND:-0}" = 1 ]; then
-      bash "$pipe" --item "$item" </dev/null >>"$log" 2>&1
+    # shellcheck source=lib-confined-run.sh
+    . "${PLUGIN_ROOT}/scripts/lib-confined-run.sh"
+    jobs_cfg_load   # here, not inside a $(...), or each lookup reloads it
+    d="${PR_PIPELINE_DIR}/${item%.md}"
+    job="$(autopilot_pipeline_job "$item")" || die "${item} has no pipeline job"
+    IFS='|' read -r slug idx _ <<< "$(jobs_enumerate | awk -F'|' -v k="$job" '($1 "." $3) == k { print; exit }')"
+    [ -n "${slug:-}" ] || die "job ${job} is no longer configured"
+    [ -n "$(_ar_children "projects.${slug}.job.${idx}.after_pr")" ] || die "job ${job} has no after_pr pipeline"
+    path="$(yaml_project_scalar "$slug" path)"
+    repo="$(git -C "$path" config --get remote.origin.url 2>/dev/null | sed -E 's#^(git@[^:]+:|https?://[^/]+/|ssh://[^/]+/)##; s#\.git$##' | tr '[:upper:]' '[:lower:]')"
+    br="$(head -1 "$d/branch" 2>/dev/null)"
+    [[ "$br" =~ ^[A-Za-z0-9._/-]+$ ]] || die "no ticket branch recorded for ${item}"
+    tip="$(git -C "$path" ls-remote origin "refs/heads/${br}" 2>/dev/null | cut -f1)"
+    [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || die "cannot read ${br} on the remote"
+    # The run executes branch code (fix-run builds, browser.serve): the same pusher check as the
+    # automatic resume, unless the person names the tip they reviewed.
+    if [ -n "$trust" ]; then
+      [ "$trust" = "$tip" ] || die "${br} is at ${tip}, not ${trust}"
     else
-      nohup bash "$pipe" --item "$item" </dev/null >>"$log" 2>&1 &
+      from="$(head -1 "$d/trusted_from" 2>/dev/null)"
+      [ -n "$from" ] || from="$(head -1 "$d/stopped_head" 2>/dev/null)"
+      [[ "$from" =~ ^[0-9a-f]{40}$ ]] || die "no trusted head recorded for ${item}; review the pushes to ${br}, then rerun with --trust-head ${tip}"
+      verdict="$(resume_push_verdict "$repo" "$br" "$from" "$tip")"
+      case "$verdict" in
+        ok) ;;
+        untrusted\ *) die "${br} was pushed by $(printf '%s' "${verdict#untrusted }" | sed 's/[^][A-Za-z0-9_.-]//g' | cut -c1-60); review it, then rerun with --trust-head ${tip}" ;;
+        *) die "cannot tell who pushed ${br} yet; try again shortly, or review it and rerun with --trust-head ${tip}" ;;
+      esac
     fi
-    echo "started the PR pipeline for ${item}; progress in ${log}, outcome in ${EA_AGENT_DIR}/state/pr-pipeline/${item%.md}/result"
+    LOG_FILE="${EA_AGENT_DIR}/state/jobs.log"
+    declare -F log >/dev/null || log() { printf '%s jobs-ctl: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE"; }
+    # The same launch as the automatic resume: it primes GitHub recovery state for the pinned head.
+    pr_pipeline_launch "$item" "$tip" || die "could not start the pipeline for ${item}"
+    echo "started the PR pipeline for ${item} on ${tip:0:7}; progress in ${LOG_FILE}, outcome in ${d}/result"
     ;;
-  ""|-h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
+  ""|-h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'" ;;
 esac
