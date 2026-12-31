@@ -89,8 +89,10 @@ touch -t 202601010000 "$TMP/kept/a"; touch -t 202601020000 "$TMP/kept/b"; touch 
 crqa_keep_artifacts "$TMP/kw" "$TMP/kept/d" 2
 eq "kept: logs and reasons copied" "log|why" "$(cat "$TMP/kept/d/out/s.sh.log")|$(cat "$TMP/kept/d/qa.err")"
 eq "kept: pruned to the newest 2" "c d" "$(ls "$TMP/kept" | sort | paste -sd' ' -)"
+# GNU first: GNU stat reads -f as "file system" and prints to stdout before failing.
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 eq "kept: owner-only modes (script output can hold secrets)" "700|700|600|600" \
-  "$(stat -f %Lp "$TMP/kept/d")|$(stat -f %Lp "$TMP/kept/d/out")|$(stat -f %Lp "$TMP/kept/d/qa.err")|$(stat -f %Lp "$TMP/kept/d/out/s.sh.log")"
+  "$(mode "$TMP/kept/d")|$(mode "$TMP/kept/d/out")|$(mode "$TMP/kept/d/qa.err")|$(mode "$TMP/kept/d/out/s.sh.log")"
 
 echo "== crqa_qa_inputs"
 jq -n '{fields: {summary: "Hourly schedule", description: "AC1: schedule is registered.",
