@@ -551,6 +551,20 @@ eq "bad runner name refused" "cr-qa qa.script_runners name 'Stack' must match [a
   "$(inv '^\$NONE' '        qa: { script_runners: { Stack: { command: ~/b.sh } } }')"
 has "unknown runner key refused" "qa.script_runners.stack: unknown key 'comand'" \
   "$(inv '^\$NONE' '        qa: { script_runners: { stack: { comand: ~/b.sh } } }')"
+eq "runner prepare and exports are valid" "" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: ~/b.sh, prepare: ~/p.sh, exports: [APP_HOST, TEST_COMPANY_ID] } } }')"
+eq "relative runner prepare refused" "cr-qa qa.script_runners.stack.prepare 'p.sh' must be an absolute or ~/ path" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: ~/b.sh, prepare: p.sh } } }')"
+eq "scalar runner exports refused" "cr-qa qa.script_runners.stack.exports must be a list" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: ~/b.sh, prepare: ~/p.sh, exports: APP_HOST } } }')"
+eq "lowercase export name refused" "cr-qa qa.script_runners.stack.exports name 'app_host' must match [A-Z][A-Z0-9_]*" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: ~/b.sh, prepare: ~/p.sh, exports: [app_host] } } }')"
+for v in PATH HOME BASH_ENV LD_PRELOAD DYLD_INSERT_LIBRARIES; do
+  eq "export of ${v} refused" "cr-qa qa.script_runners.stack.exports may not name ${v}" \
+    "$(inv '^\$NONE' "        qa: { script_runners: { stack: { command: ~/b.sh, prepare: ~/p.sh, exports: [APP_HOST, ${v}] } } }")"
+done
+eq "exports without prepare refused" "cr-qa qa.script_runners.stack.exports needs prepare" \
+  "$(inv '^\$NONE' '        qa: { script_runners: { stack: { command: ~/b.sh, exports: [APP_HOST] } } }')"
 has "unknown reactions key" "reactions" "$(inv '^\$NONE' '        reactions: { claim: eyes, aprove: approve }')"
 eq "require.statuses list is valid" "" "$(inv '^\$NONE' '        require: { statuses: [Code Review, QA] }')"
 eq "scalar require.statuses refused" "cr-qa require.statuses must be a list" "$(inv '^\$NONE' '        require: { statuses: QA }')"

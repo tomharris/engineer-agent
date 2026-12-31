@@ -1089,6 +1089,20 @@ stack. Without a `lock`, pr-pipeline serves under a per-port lock and stops with
 something already listens on the URL's port; the served app's whole process group is stopped
 afterwards.
 
+A runner can set up its environment before each script with `prepare` (absolute or `~/` path), for
+example to seed a test company into the fresh database. Bash runs it under the runner's `lock`,
+from the script's directory, with the script's minimal environment and `qa.timeout`. It prints
+`NAME=value` lines; bash passes a line to the runner command only when `NAME` is listed in the
+runner's `exports`, and ignores the rest. Export only non-secret fixture data such as a company ID
+or host; the runner command forwards the variables to the script (for example `docker compose exec
+-e NAME`). A failed or timed-out `prepare` means the script is not run ("QA could not run").
+
+```yaml
+            stack:   { command: ~/.local/share/engineer-agent/adapters/main/qa-php-stack.sh,
+                       prepare: ~/.local/share/engineer-agent/adapters/main/qa-php-stack-prepare.sh,
+                       exports: [APP_HOST, TEST_COMPANY_ID], lock: cloud-agent }
+```
+
 GitHub `implement-next` (`integration: github-issues`) does the same for GitHub issues. Differences:
 
 - Each rule has a GitHub issue-search `query` instead of `jql` (`is:issue is:open` is appended, plus

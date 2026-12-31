@@ -757,6 +757,16 @@ Things a reader will otherwise "fix" back:
   one machine-wide lease on a shared resource such as the cloud-agent stack, which one machine can
   run once: pr-pipeline's `qa.server`/`browser` take the same lock from setup until the server stops,
   so a cr-qa run cannot re-point the stack under a pipeline's QA or the reverse.
+- **A runner's `prepare` gives scripts the environment their authors had.** Authors write scripts
+  for a stack with data in it, and cannot be asked to change that. So a runner may name a
+  `prepare` command (config, like the runner itself) that bash runs before each script, under the
+  runner's lock and the script's `env -i` environment, for example to seed a company. Its stdout
+  is data, never a command: bash keeps `NAME=value` lines whose
+  name is in the runner's `exports`, last value wins, and passes them as `env` arguments ahead of
+  the fixed variables, so they can never replace `PATH` or `HOME`; validation also refuses names
+  that change how programs load (`LD_*`, `DYLD_*`, `BASH_ENV`). A failed or timed-out `prepare`
+  records no result, so QA could not run. The exported names (not values) are kept in
+  `out/<script>.exports` with the evidence. Design: `docs/specs/2026-12-31-cr-qa-qa-environment-design.md`.
 - **QA that could not run is not a QA failure** (ledger `qa-not-run`, "QA could not run"). Bash
   decides it when there is no valid run plan or it refused to run a script. The verify run reads the
   logs of scripts that exited non-zero and may list one in `not_run` when it stopped before testing

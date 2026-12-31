@@ -145,8 +145,11 @@ The `qa` subsection drives QA test plans: `base_url`, `test_command` (runs gener
 the ticket's status must be one of them, case-insensitive), `security: {command, timeout}`
 (`command` required, absolute or `~/`; `timeout` default `30m`), `qa: {timeout, script_runner |
 script_runners}` (`timeout` per script, default `30m`; `script_runner` is one absolute or `~/`
-runner command, `script_runners` a map of name → `{command, description, lock, lock_timeout}`,
-exclusive with it, `lock_timeout` default `20m`; every runner must be in `exec.allowed_commands`),
+runner command, `script_runners` a map of name → `{command, description, lock, lock_timeout,
+prepare, exports}`, exclusive with it, `lock_timeout` default `20m`; every runner must be in
+`exec.allowed_commands`; `prepare` is an absolute or `~/` setup command, `exports` the list of
+variable names it may hand the script, which needs `prepare` and may not name `HOME`, `PATH`,
+`USER`, `LANG`, `TMPDIR`, `SSL_CERT_FILE`, shell startup variables or `LD_*`/`DYLD_*`),
 plus the usual `every`/`hours`/`days`/`budget_usd` (per review run, default `3.00`)/`guards`
 (`daily_cap`, default 10). The project
 needs `tracker: jira`, `github.repos`, and `exec.allowed_commands` for the QA run.
