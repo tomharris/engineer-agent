@@ -484,6 +484,8 @@ case "$scratch" in
 esac
 grep -qF -- "gh pr create --body-file $scratch/pr-body.md" "$CLAUDE_ARGS" && ok "prompt sends the PR body from the scratchpad" \
   || bad "prompt sends the PR body from the scratchpad"
+grep -qF "SHELL: each Bash call must be ONE allowlisted command" "$CLAUDE_ARGS" && ok "implementation prompt states the shell shape" \
+  || bad "implementation prompt states the shell shape"
 [ -n "$scratch" ] && [ ! -e "$scratch" ] && ok "scratchpad removed after the run" || bad "scratchpad removed after the run"
 for r in "Bash(gh issue view" "Bash(gh pr view" "Bash(gh pr list" "Bash(gh api" "Bash(curl"; do
   grep -qF -- "$r" "$CLAUDE_ARGS" && bad "unattended run grants $r" || ok "unattended run omits $r"

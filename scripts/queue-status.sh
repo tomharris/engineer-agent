@@ -156,3 +156,38 @@ else
   echo "Scheduled jobs"
   printf '%s\n' "$JOB_TABLE" | sed 's/^/  /'
 fi
+
+# --- versions: the scheduler runs whatever checkout its LaunchAgent names, which drifts from the
+# plugin a session loads (a false "invalid job" alarm and runs without a merged fix came from that).
+plugin_version() {
+  local v=""
+  [ -f "$1/.claude-plugin/marketplace.json" ] \
+    && v="$(jq -r '[.plugins[]? | select(.name == "engineer-agent") | .version][0] // empty' "$1/.claude-plugin/marketplace.json" 2>/dev/null)"
+  printf '%s' "${v:-unknown}"
+}
+scheduler_root() {
+  local bin
+  if [ -n "${EA_SCHEDULER_ROOT:-}" ]; then printf '%s' "$EA_SCHEDULER_ROOT"; return 0; fi
+  command -v plutil >/dev/null 2>&1 || return 1
+  bin="$(plutil -extract ProgramArguments.0 raw -o - "$HOME/Library/LaunchAgents/engineer-agent-jobs.plist" 2>/dev/null)" || return 1
+  [ -n "$bin" ] && (cd "$(dirname "$bin")/.." 2>/dev/null && pwd)
+}
+if SROOT="$(scheduler_root)" && [ -d "$SROOT" ]; then
+  HERE="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  echo
+  echo "Versions"
+  printf '  this session: %s (%s)\n' "$(plugin_version "$HERE")" "$HERE"
+  sinfo=""
+  if git -C "$SROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    sbranch="$(git -C "$SROOT" symbolic-ref --quiet --short HEAD 2>/dev/null || echo detached)"
+    sinfo=", ${sbranch} @ $(git -C "$SROOT" rev-parse --short HEAD 2>/dev/null)"
+    behind="$(git -C "$SROOT" rev-list --count HEAD..origin/main 2>/dev/null || echo 0)"
+  fi
+  printf '  scheduler:    %s (%s%s)\n' "$(plugin_version "$SROOT")" "$SROOT" "$sinfo"
+  [ "$SROOT" = "$HERE" ] || [ "$(plugin_version "$SROOT")" = "$(plugin_version "$HERE")" ] \
+    || echo "WARNING: scheduled jobs run a different plugin version than this session."
+  [ -z "$sinfo" ] || [ "$sbranch" = main ] \
+    || echo "WARNING: the scheduler's checkout is on ${sbranch}, not main."
+  [ "${behind:-0}" = 0 ] \
+    || echo "WARNING: the scheduler's checkout is ${behind} commit(s) behind origin/main (as of its last fetch); pull it."
+fi

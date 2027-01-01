@@ -950,6 +950,18 @@ EA_NOW="$((T0 + 1800))" tick
 eq "a changed duplicate set pushes again" 2 "$(dup_pushes)"
 
 reset_state; base_config
+hitem drafts 20260801-090000-ticket-ENG-8.md ENG-8 draft
+hitem completed 20260801-090000-ticket-ENG-8.md ENG-8 draft
+mkdir -p "$EA_AGENT_DIR/state/implement-inflight"
+sleep 30.0422 & LIVE=$!
+printf '%s\talpha\n' "$LIVE" > "$EA_AGENT_DIR/state/implement-inflight/20260801-090000-ticket-ENG-8.md"
+EA_NOW="$T0" tick
+eq "a duplicate whose implementation is in flight does not push" 0 "$(dup_pushes)"
+kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
+EA_NOW="$((T0 + 900))" tick
+eq "the same duplicate pushes once the implementation is gone" 1 "$(dup_pushes)"
+
+reset_state; base_config
 hitem incoming 20260801-090000-ticket-ENG-7.md ENG-7 draft
 sleep 30.0421 & LIVE=$!
 echo "$LIVE" > "$EA_AGENT_DIR/state/drafting.lock"
@@ -970,6 +982,20 @@ touch -t 202601010000 "$TMP/wt-repo/.git/worktrees/leaked-1794000000/gitdir"
 EA_NOW="$T0" tick
 [ -e "$EA_AGENT_DIR/worktrees/leaked-1794000000" ] \
   && bad "hygiene left an idle leaked worktree" || ok "hygiene removes an idle leaked worktree"
+reset_state
+
+echo "== 12b. rerun-pipeline refuses what it cannot resolve (launches: pr-pipeline.test.sh resume)"
+reset_state
+rerun() { bash "$CTL" rerun-pipeline "$@" 2>&1; }
+printf '20261202-100000-ticket-ENG-4.md\talpha.auto\tmine\tENG-4\tjira\n' > "$EA_AGENT_DIR/state/autopilot-items.tsv"
+out="$(rerun ENG-4)"; rc=$?
+eq "an unfinished item is refused" "2|jobs-ctl: 20261202-100000-ticket-ENG-4.md is not in completed/; its implementation has not finished" "$rc|$out"
+out="$(rerun ENG-77)"; rc=$?
+eq "an unknown key is refused" "2|jobs-ctl: no autopilot item for 'ENG-77'" "$rc|$out"
+out="$(rerun '../x.md')"; rc=$?
+eq "a path is not an item" "2|jobs-ctl: no autopilot item for '../x.md'" "$rc|$out"
+out="$(rerun ENG-4 --trust-head abc)"; rc=$?
+eq "--trust-head needs a full SHA" "2|jobs-ctl: --trust-head needs a full commit SHA" "$rc|$out"
 reset_state
 
 echo "== 13. the tick sweeps delegated codex jobs, at most every EA_DELEGATE_SWEEP_EVERY"

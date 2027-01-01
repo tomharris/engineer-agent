@@ -150,7 +150,8 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
 - **Every uncertain predicate fails closed**: no story-point estimate, an unparseable timestamp, an
   unreachable dev panel (`no_linked_pr`), a blocker link without a status category.
 - **A failed search aborts selection rather than falling through** to the next rule, since rules
-  are priority-ordered. A ticket with any queue item in its `(ticket, source_id)` family, terminal
+  are priority-ordered. The search is a read sent as POST, so like a GET it is retried after
+  000, 429 or a gateway error (`EA_JIRA_ATTEMPTS`); a 4xx is not. A ticket with any queue item in its `(ticket, source_id)` family, terminal
   included, is never picked.
 
 `lib-jira-api.sh` holds the curl helpers `poll-jira.sh` used inline (credential on stdin), so
@@ -250,7 +251,9 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   it unassigns only if it assigned and the ticket is still mine; transitions back only if the
   status is still the one it moved to. A failed release pushes an urgent ntfy itself.
 - **Transitions resolve by name** (target status first, then transition name); a missing one is a
-  warning, since workflows differ. The key must match the item's `source_id`.
+  warning, since workflows differ. The key must match the item's `source_id`. A failed transition
+  logs Jira's `errorMessages`/`errors` (often a required field on the transition screen); a 4xx
+  clears `claimed_transition`, since nothing moved, so release doesn't report a status change.
 
 **GitHub `implement-next` (`job-github-implement-next.sh`, `lib-gh-assign-rules.sh`,
 `gh-claim.sh`)** mirrors the Jira path; the differences a reader will otherwise "fix" back:
@@ -450,6 +453,12 @@ reader will otherwise "fix" back:
   authors, which anyone can forge. Any other pusher ends the watch with one urgent push and the
   manual command, even when your push sits on top of theirs. If the activity API fails, or the push
   isn't listed yet, the item waits a tick.
+- **`jobs-ctl.sh rerun-pipeline <item | ticket key> [--trust-head <sha>]` is the manual command.**
+  It launches the pipeline for an item in `completed/` (the newest one for a key) through
+  `pr_pipeline_launch`, pinned to the branch tip with `--expect-head`. It runs the same
+  `resume_push_verdict` from `trusted_from` and refuses another pusher, an
+  unlisted push or a missing baseline, naming the tip; `--trust-head <tip>` is the person saying they
+  reviewed exactly that head. Before it, stopped pipelines were rerun by hand from the plugin cache.
 - **The relaunch runs only the checked tip.** The sweep passes `--expect-head <tip>`. If the PR
   head has moved when the pipeline starts, it exits without touching `stopped_head` or
   `trusted_from`, and the next sweep checks the new pushes. Someone else pushing *during* a run is
@@ -500,7 +509,8 @@ security → CI → browser → QA → ready → transition → announce. Things
 - **The fix run may decline findings, and the PR still goes ready.** User decision (2026-11-16): a
   finding that is a false positive or out of scope for the ticket should not stop the pipeline.
   The fix run lists declines in `security/decline.json` (its only writable path outside the
-  worktree); `security_declined` keeps only entries naming a finding of that round by title and
+  worktree); `security_declined` keeps only entries naming a finding of that round by title
+  (ignoring case, surrounding space and a leading `[tag]`, which runs dropped) and
   records each with that finding's file, so later rounds drop only the same title on the same
   file. Residual risk, accepted: the agent that reads the PR content also waives the findings, so
   planted text could talk it out of a fix. Declines are logged and listed in the QA comment rather

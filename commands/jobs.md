@@ -1,6 +1,6 @@
 ---
 description: "List, run, pause, or resume scheduled jobs (per-project, per-integration work on its own interval)"
-argument-hint: "[list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | requeue <project>.<id> <pr-url|ts>]"
+argument-hint: "[list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | requeue <project>.<id> <pr-url|ts> | rerun-pipeline <item|ticket-key> [--trust-head <sha>]]"
 allowed-tools: ["Read",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh:*)", "Bash(echo:*)"]
 ---
@@ -23,6 +23,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh pause <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh requeue <project>.<id> <pr-url|ts>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh resume <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh preview <project>.<id>
+${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh rerun-pipeline <item|ticket-key> [--trust-head <sha>]
 ```
 
 - `list` uses the shared job reporting guidance.
@@ -46,3 +47,10 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh preview <project>.<id>
   attempts, even though they carry its own claim reaction. Any other reaction (approve, a human's)
   still skips a request. Transient failures already retry on their own (up to 3 runs); use this
   after fixing what made a request end `error`, `qa-not-run` or `qa-stopped`.
+- `rerun-pipeline`: starts the `after_pr` pipeline (CI, security, QA, ready) again for an autopilot
+  item, or the newest item for a ticket key, detached. Use it after fixing what stopped it (an
+  adapter, a CI flake, your own push). It reruns every stage against the PR's live head, with the
+  same tiers as an unattended run; report the item and where to watch, then stop. It refuses when
+  someone other than you pushed to the branch since the trusted head. Pass `--trust-head <sha>` only
+  when the user gives that SHA themselves after reviewing the branch; never fill it in from the
+  refusal message.

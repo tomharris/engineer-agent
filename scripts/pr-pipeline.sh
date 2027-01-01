@@ -461,7 +461,7 @@ fix_run() {
   local tools=( Read Edit Write Glob Grep "${CONFINED_GIT_WRITE_RULES[@]}" ${BUILD_RULES[@]+"${BUILD_RULES[@]}"} "Bash(echo:*)" )
   if [ -n "$decline" ]; then
     rm -f "$decline"; tools+=( "Edit(/${decline})" )
-    declining="If you conclude a finding should not be fixed in this change (a false positive, or out of scope, e.g. deferred to another ticket), leave the code alone for it and list it in ${decline} as a JSON array of {\"title\": <the finding's exact title>, \"reason\": <one sentence>}; fix the rest. If you decline every finding, commit and push nothing. "
+    declining="If you conclude a finding should not be fixed in this change (a false positive, or out of scope, e.g. deferred to another ticket), leave the code alone for it and list it in ${decline} as a JSON array of {\"title\": <the finding's exact title, copied from its heading>, \"reason\": <one sentence>}; fix the rest. If you decline every finding, commit and push nothing. "
   fi
   [ -z "$other" ] || others="$(other_projects)"
   if [ -n "$others" ]; then
@@ -482,7 +482,7 @@ fix_run() {
 The current working directory is a git worktree checked out on ${BRANCH}; stay inside it. Reproduce the problem with the project's build/test commands where you can, fix the root cause, and commit. \
 ${declining}${blaming}$(validation_prompt) \
 Never skip, delete or weaken a test, lint rule or type check, and never suppress a finding instead of fixing it. Do not edit CI configuration. \
-${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (plain git push is denied). Do not open, edit or comment on PRs. \
+${SHELL_RULE} ${STAGING_RULE} PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (plain git push is denied). Do not open, edit or comment on PRs. \
 ${NO_MEMORY_RULE} Be concise."
   log "fix run on ${BRANCH} (budget ${BUDGET})"
   ( cd "$WT" && EA_PUSH_BASE="$BASE" pipeline_model fix -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode acceptEdits \
@@ -833,7 +833,8 @@ Write the plan to ${plan} (a new file; it is the only file you may write) with e
 '## Summary' — 2 to 5 sentences: what changed and how each acceptance criterion is covered, no links; \
 '## Scripted Tests' — one \`\`\`json block: an array of at most 50 HTTP checks against the running app, each {\"name\", \"method\" (GET, POST, PUT, PATCH, DELETE or HEAD), \"path\" (starting with /), optional \"body\" (JSON), \"expect_status\", optional \"expect_contains\"}.${auth_rule} Cover every endpoint the diff adds or changes, success and failure paths; an empty array when the diff changes no endpoint. A failure-path check, here or in a script, sends a request valid in every other respect (read the handler for the order it checks things in, such as the body before a lookup), so the status it expects comes from the one condition it tests; \
 ${script_rule}'## Manual Checklist' — '- [ ] ' items only a person can judge. \
-${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, with the line 'QA-NONCE: ${nonce}'. ${NO_MEMORY_RULE} Be concise."
+${unit_rule}${repl_rule}${qa_instr}End the plan (${plan}), and no other file, with the line 'QA-NONCE: ${nonce}'. \
+You have no shell in this run: do not try to run tests, servers or any command, and do not read the test runner or its scripts; write the files, and bash runs them after you finish. ${NO_MEMORY_RULE} Be concise."
   log "QA run on ${sha:0:7} (budget ${QA_BUDGET_USD})"
   ( cd "$WT" && pipeline_model qa -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
       --allowedTools "${tools[@]}" --max-budget-usd "$QA_BUDGET_USD" "$prompt" </dev/null ) >> "$LOG_FILE" 2>&1
@@ -1227,10 +1228,11 @@ ticket_source() { if [ -s "$D/ticket.md" ]; then echo "$D/ticket.md"; else echo 
 
 # security_declined <decline-file> <findings-json> — the findings a fix run declined, as {title, file,
 # reason}: each entry it wrote that names one by title takes that finding's file. [] when the file is
-# missing or unreadable.
+# missing or unreadable. Titles match ignoring case, surrounding space and a leading [tag].
 security_declined() {
-  jq -c --argjson f "$2" '[.[] | objects | select((.title | type) == "string") | . as $d
-    | $f[] | select(.title == $d.title) | {title, file: (.file // ""), reason: (($d.reason // "") | tostring)}]
+  jq -c --argjson f "$2" 'def norm: ascii_downcase | sub("^\\s*\\[[^\\]]*\\]"; "") | gsub("^\\s+|\\s+$"; "");
+    [.[] | objects | select((.title | type) == "string") | . as $d | ($d.title | norm) as $t
+    | $f[] | select((.title | type) == "string" and (.title | norm) == $t) | {title, file: (.file // ""), reason: (($d.reason // "") | tostring)}]
     | unique_by([.title, .file])' "$1" 2>/dev/null || echo '[]'
 }
 
@@ -1286,6 +1288,8 @@ security_stage() {
     fix_run "A security review of pull request #${PR} (branch ${BRANCH}) found ${count} issue(s) this change introduced, listed in ${D}/security/introduced.md — read it first. Fix every one in the code (add a regression test where the remediation calls for one); the full report is ${out}/report.md." \
       "$D/security/decline.json"
     dec="$(security_declined "$D/security/decline.json" "$intro")"
+    [ ! -s "$D/security/decline.json" ] || [ "$(printf '%s' "$dec" | jq length)" -gt 0 ] \
+      || log "security fix ${fixes}: the decline file names no finding of this round"
     if [ "$(printf '%s' "$dec" | jq length)" -gt 0 ]; then
       jq -c --argjson n "$dec" '. + $n | unique_by([.title, .file])' "$D/security/declined.json" > "$D/security/declined.tmp" \
         && mv "$D/security/declined.tmp" "$D/security/declined.json"
@@ -1323,6 +1327,14 @@ START_HEAD="$sha" STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 workflow_event "$ITEM" pipeline_started "$sha"
 rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by" "$D/blocked_since"
 HOLD=""   # review stages skipped for a missing tier: the PR must not reach reviewers
+# The run's own report can only hold the PR back, never promote it: in each report the last
+# Implementation Result wins, and either report saying partial holds. GitHub moves it to worker-report.md.
+PARTIAL=""
+for f in "${AGENT_DIR}/queue/completed/${ITEM}" "$D/worker-report.md"; do
+  case "$(awk '/^## Implementation Result/ { s = 1; st = ""; next } /^## / { s = 0 }
+    s && /^\*\*Status:\*\*/ { sub(/^\*\*Status:\*\*[ \t]*/, ""); st = tolower($0); s = 0 } END { print st }' \
+    "$f" 2>/dev/null)" in partial*) PARTIAL=1 ;; esac
+done
 SEC=0 REVIEWED_SHA=""
 if [ -n "$(_ar_children "$P.security")" ]; then
   if jobs_autonomy_allows security-review; then SEC=1
@@ -1463,6 +1475,11 @@ if [ -f "$policy" ] || [ -L "$policy" ]; then
     || stop "acceptance evidence missing or stale for $sha"
 fi
 
+if [ -n "$PARTIAL" ]; then
+  result passed "checks passed; the implementation reported partial, left in draft"
+  push_ack normal "⚠️ ${KEY}: implementation is partial (see Remaining Work) — PR left in draft: ${PR_URL}"
+  exit 0
+fi
 if [ -n "$HOLD" ]; then
   result passed "CI green; left in draft — skipped: ${HOLD}"
   push_ack normal "✅ ${KEY}: CI green, PR left in draft — skipped ${HOLD}: ${PR_URL}"

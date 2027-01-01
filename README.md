@@ -384,7 +384,7 @@ valid, unpaused `watch` job, so nothing discovers new work there); and sums job 
 `partial` / `error` / `paused` / `invalid` / `never run`), listing each job that is not ok with its
 first error. With no jobs configured it says that nothing discovers new work.
 
-### `/engineer-agent jobs [list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id>]`
+### `/engineer-agent jobs [list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | rerun-pipeline <item|ticket-key>]`
 
 Inspect and control scheduled jobs (see [Scheduled Jobs](#scheduled-jobs)). `list` (the default)
 shows each job's interval, state (`idle` / `running` / `paused` / `invalid`), last run and next due
@@ -393,13 +393,15 @@ automatic one after repeated failures. `preview` dry-runs the rules for Jira or 
 (read-only): it fetches each rule's tickets and shows which one would be picked and why each other
 one was skipped. `workflows` shows GitHub attempts, checked commits and stage failures alongside
 scheduler receipts. See [workflow status](docs/architecture/workflow-store.md#workflow-status)
-for the Python requirement and how to interpret missing evidence.
+for the Python requirement and how to interpret missing evidence. `rerun-pipeline` starts an
+autopilot item's `after_pr` pipeline again, detached, after you fix what stopped it.
 
 ```
 /engineer-agent jobs
 /engineer-agent jobs workflows
 /engineer-agent jobs run billing-api.slack-watch
 /engineer-agent jobs preview billing-api.jira-autopilot
+/engineer-agent jobs rerun-pipeline ENG-123
 ```
 
 ### `/engineer-agent refine-spec <slite-url-or-id|path> [--project <slug>]`
@@ -1324,7 +1326,8 @@ it rechecks the PR identity and starts on the verified commit.
    stops promotion. Inspect `state/pr-pipeline/<item>/evidence/<full-head>/report.json`.
 6. With `mark_ready: true` and `pr-ready` in `agent.autonomy.auto_execute`, marks the PR ready for
    review (which requests reviews). Without the tier it pushes that the PR passed and leaves it draft.
-   A `security` or `qa` block whose tier is missing also leaves it draft, with a push.
+   A `security` or `qa` block whose tier is missing also leaves it draft, with a push. So does an
+   implementation whose last `## Implementation Result` reports `**Status:** partial`.
 7. After ready: `transition` (Jira jobs, `jira-transition` tier) moves the ticket by status or
    transition name, and `announce.channel` (one of the project's `slack.channels`, `slack-post` tier)
    posts `CR+QA: <PR urls> <ticket url>`: this PR first, then any other open, non-fork PR in
@@ -1730,7 +1733,8 @@ config/
 Run `bash tests/run-all.sh` locally. Use `-j N` to limit concurrency across suites and PR pipeline
 groups. List groups with `bash tests/pr-pipeline.test.sh --list` and run one with
 `bash tests/pr-pipeline.test.sh browser`. [CI](.github/workflows/ci.yml) runs
-every suite on Ubuntu for pull requests and pushes to `main`. It does not cover macOS.
+every suite on Ubuntu for pull requests and pushes to `main`. It does not cover macOS. A pull
+request that only changes the `version` line of `.claude-plugin/marketplace.json` skips the suite.
 Only one `run-all.sh` runs per machine; a second waits for the first (`EA_TEST_LOCK=none` skips
 the lock).
 

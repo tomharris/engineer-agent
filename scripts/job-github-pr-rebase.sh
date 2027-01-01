@@ -253,7 +253,7 @@ For each stop: read both sides of every conflicted file (git diff, git log, git 
 Where the base already does what a commit did, keep the base's version. Regenerate generated files (lockfiles, schema dumps, type stubs) with the project's own commands where you can, instead of merging them by hand. Afterwards check that nothing is defined twice, no conflict marker is left and nothing refers to code a resolution dropped. Do not change anything the conflicts and the checks do not require. \
 If the two sides make incompatible product or design decisions, or you cannot regenerate a file, do not guess: write ${blocked} with the first line exactly 'UNRESOLVED ${nonce}' and then, in at most 5 lines, what a person has to decide, and stop. \
 Once the rebase is finished: $(validation_prompt) Commit any further fix as a new commit. \
-Never skip, delete or weaken a test, lint rule or type check. Do not edit CI configuration. Do not push, and do not touch other branches: the caller checks the result and pushes it. ${STAGING_RULE} ${NO_MEMORY_RULE} Be concise."
+Never skip, delete or weaken a test, lint rule or type check. Do not edit CI configuration. Do not push, and do not touch other branches: the caller checks the result and pushes it. ${SHELL_RULE} ${STAGING_RULE} ${NO_MEMORY_RULE} Be concise."
   log "${LABEL}: conflicts in ${FILES}; starting the resolution run (budget ${BUDGET})"
   ( cd "$WT" && GIT_EDITOR=true rebase_model -p --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode acceptEdits \
       --allowedTools "${tools[@]}" --max-budget-usd "$BUDGET" "$prompt" </dev/null ) >>"$LOG_FILE" 2>&1

@@ -85,7 +85,7 @@ _assign() {
 _transition() {
   local rc
   jira_transition_by_name "$KEY" "$1"; rc=$?
-  [ "$rc" = 1 ] && log "transition ${KEY} to '$1' failed (HTTP ${JIRA_HTTP})"
+  [ "$rc" = 1 ] && log "transition ${KEY} to '$1' failed (HTTP ${JIRA_HTTP})${JIRA_ERR:+: ${JIRA_ERR}}"
   return "$rc"
 }
 
@@ -122,7 +122,9 @@ do_claim() {
       0) ;;
       4) log "warning: no transition to '${tr}' from '${status}' on ${KEY}; claimed without it"
          fm_set "$ITEM" claimed_transition "" ;;
-      *) exit 1 ;;
+      *) # A 4xx was refused, so nothing moved; any other failure may have applied.
+         case "$JIRA_HTTP" in 4??) fm_set "$ITEM" claimed_transition "" ;; esac
+         exit 1 ;;
     esac
   fi
 
