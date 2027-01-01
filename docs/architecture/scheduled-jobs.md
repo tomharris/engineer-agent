@@ -453,6 +453,12 @@ reader will otherwise "fix" back:
   authors, which anyone can forge. Any other pusher ends the watch with one urgent push and the
   manual command, even when your push sits on top of theirs. If the activity API fails, or the push
   isn't listed yet, the item waits a tick.
+- **`jobs-ctl.sh rerun-pipeline <item | ticket key> [--trust-head <sha>]` is the manual command.**
+  It launches the pipeline for an item in `completed/` (the newest one for a key) through
+  `pr_pipeline_launch`, pinned to the branch tip with `--expect-head`. It runs the same
+  `resume_push_verdict` from `trusted_from` and refuses another pusher, an
+  unlisted push or a missing baseline, naming the tip; `--trust-head <tip>` is the person saying they
+  reviewed exactly that head. Before it, stopped pipelines were rerun by hand from the plugin cache.
 - **The relaunch runs only the checked tip.** The sweep passes `--expect-head <tip>`. If the PR
   head has moved when the pipeline starts, it exits without touching `stopped_head` or
   `trusted_from`, and the next sweep checks the new pushes. Someone else pushing *during* a run is

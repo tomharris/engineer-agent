@@ -972,6 +972,20 @@ EA_NOW="$T0" tick
   && bad "hygiene left an idle leaked worktree" || ok "hygiene removes an idle leaked worktree"
 reset_state
 
+echo "== 12b. rerun-pipeline refuses what it cannot resolve (launches: pr-pipeline.test.sh resume)"
+reset_state
+rerun() { bash "$CTL" rerun-pipeline "$@" 2>&1; }
+printf '20261202-100000-ticket-ENG-4.md\talpha.auto\tmine\tENG-4\tjira\n' > "$EA_AGENT_DIR/state/autopilot-items.tsv"
+out="$(rerun ENG-4)"; rc=$?
+eq "an unfinished item is refused" "2|jobs-ctl: 20261202-100000-ticket-ENG-4.md is not in completed/; its implementation has not finished" "$rc|$out"
+out="$(rerun ENG-77)"; rc=$?
+eq "an unknown key is refused" "2|jobs-ctl: no autopilot item for 'ENG-77'" "$rc|$out"
+out="$(rerun '../x.md')"; rc=$?
+eq "a path is not an item" "2|jobs-ctl: no autopilot item for '../x.md'" "$rc|$out"
+out="$(rerun ENG-4 --trust-head abc)"; rc=$?
+eq "--trust-head needs a full SHA" "2|jobs-ctl: --trust-head needs a full commit SHA" "$rc|$out"
+reset_state
+
 echo "== 13. the tick sweeps delegated codex jobs, at most every EA_DELEGATE_SWEEP_EVERY"
 reset_state; base_config
 DLAST="$STATE/_delegate-sweep.last-run"

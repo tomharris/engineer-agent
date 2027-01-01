@@ -2081,6 +2081,34 @@ eq "unreadable blockers do not resume it" "stopped|$n" "$(res)|$(pipeline_runs)"
 stopped_on_ci; n="$(pipeline_runs)"; blockers "CLOSED,$LATER"; sweep
 eq "a CI stop does not resume on blockers" "stopped|$n" "$(res)|$(pipeline_runs)"
 
+echo "== jobs rerun-pipeline"
+rerun() { EA_PR_PIPELINE_FOREGROUND=1 bash "$REPO_ROOT/scripts/jobs-ctl.sh" rerun-pipeline "$@" 2>&1; }
+stopped_on_ci; n="$(pipeline_runs)"; push_commit
+out="$(rerun 'ACME/web#7')"
+eq "a ticket key reruns its item after your own push" "ready|$((n+1))" "$(res)|$(pipeline_runs)"
+case "$out" in "started the PR pipeline for ${ITEM} on "*) ok "it says what it started" ;; *) bad "output: $out" ;; esac
+
+stopped_on_ci; n="$(pipeline_runs)"; PUSHER=mallory push_commit
+tip="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+out="$(rerun "$ITEM")"; rc=$?
+eq "someone else's push is refused" "2|jobs-ctl: ${BR} was pushed by mallory; review it, then rerun with --trust-head ${tip}" "$rc|$out"
+eq "and nothing runs" "stopped|$n" "$(res)|$(pipeline_runs)"
+out="$(rerun "$ITEM" --trust-head 0000000000000000000000000000000000000000)"; rc=$?
+eq "--trust-head must name the tip" "2|jobs-ctl: ${BR} is at ${tip}, not 0000000000000000000000000000000000000000" "$rc|$out"
+rerun "$ITEM" --trust-head "$tip" >/dev/null
+eq "--trust-head with the reviewed tip runs it" "ready|$((n+1))" "$(res)|$(pipeline_runs)"
+
+stopped_on_ci; n="$(pipeline_runs)"; UNLISTED=1 push_commit
+out="$(rerun "$ITEM")"; rc=$?
+case "$rc|$out" in "2|jobs-ctl: cannot tell who pushed ${BR} yet"*) ok "an unlisted push is refused for now" ;; *) bad "unlisted: $rc|$out" ;; esac
+eq "and nothing runs" "stopped|$n" "$(res)|$(pipeline_runs)"
+
+stopped_on_ci; n="$(pipeline_runs)"; rm -f "$PD/trusted_from"
+tip="$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+out="$(rerun "$ITEM")"; rc=$?
+eq "no trusted head: refused, not checked from stopped_head" "2|jobs-ctl: no trusted head recorded for ${ITEM}; review the pushes to ${BR}, then rerun with --trust-head ${tip}" "$rc|$out"
+eq "and nothing runs" "stopped|$n" "$(res)|$(pipeline_runs)"
+
 stopped_on_ci; n="$(pipeline_runs)"
 git --git-dir="$ORIGIN" update-ref -d "refs/heads/$BR"
 sweep
