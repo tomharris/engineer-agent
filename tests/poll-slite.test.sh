@@ -266,9 +266,9 @@ projects:
     slite:
       last_checked: "2026-08-15T00:00:00Z"
 YAML
-run >/dev/null
+run --run-ts "2026-08-16T00:00:00Z" >/dev/null
 if [ -z "$(ls -A "$EA_AGENT_DIR/queue/incoming" 2>/dev/null)" ]; then ok "a doc older than the cutoff is skipped"; else bad "recency filter did not apply"; fi
-if grep -q '2026' "$EA_POLL_STATE_FILE"; then ok "cutoff advances on a zero-doc poll"; else bad "cutoff must advance even when nothing was found"; fi
+eq "cutoff advances on a zero-doc poll" 1 "$(grep -cE 'last_checked: "?2026-08-16T00:00:00Z"?$' "$EA_POLL_STATE_FILE")"
 
 echo "== resume sweep =="
 write_config; reset
