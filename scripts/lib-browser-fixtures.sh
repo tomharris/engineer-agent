@@ -19,18 +19,22 @@ fixture_prepare() {
 }
 
 # Keep only ordinal, outcome and head. Free-form observations may include credentials.
+# Sets DEFERRED to the positions of the criteria that need a deployed environment ("2, 5"). They do
+# not block, but need at least one pass beside them.
 browser_coverage() {
   local dir="$D/coverage/$sha" report verdict=unavailable
   case "$BT" in pass|fail|env) verdict="$BT" ;; esac
   mkdir -p "$dir" && report="$(mktemp "$dir/attempt.XXXXXXXX")" || return 1
   jq -Rn --arg head "$sha" --arg verdict "$verdict" '
     [inputs] as $lines |
-    [$lines[] | capture("^CRITERION: (?<state>pass|fail|missing_fixture|untested)( |$)") | .state] as $criteria |
+    [$lines[] | capture("^CRITERION: (?<state>pass|fail|missing_fixture|untested|deferred)( |$)") | .state] as $criteria |
     (if $verdict=="env" or $verdict=="unavailable" then $verdict
      elif ($criteria | index("fail")) then "fail"
      elif ($criteria | index("missing_fixture") or index("untested"))
        or any($lines[]; test("not exercised: no local data"; "i")) then "missing"
+     elif ($criteria | index("deferred")) and ($criteria | index("pass") | not) then "missing"
      else $verdict end) as $result |
     {head:$head, verdict:$result, criteria:$criteria}' < "$D/browser-report.md" > "$report" || return 1
+  DEFERRED="$(jq -r '[.criteria | to_entries[] | select(.value == "deferred") | .key + 1] | join(", ")' "$report")" || return 1
   case "$BT" in pass|fail) BT="$(jq -er .verdict "$report")" || return 1 ;; esac
 }

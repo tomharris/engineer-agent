@@ -212,7 +212,7 @@ agent:
   #   implement        start an implement-next job's confined implementation without an Approve tap
   #   jira-claim       let a jira implement-next job assign/transition its ticket
   #   github-claim     let a github-issues implement-next job assign the issue / set its board status
-  #   pr-ready         after_pr: mark the PR ready for review
+  #   pr-ready         after_pr: mark the PR ready for review; comment the criteria left for after deploy
   #   pr-rebase        pr-rebase job: force-push (with a lease) your own conflicting PR branches
   #   security-review  run a security.command adapter (after_pr, cr-qa)
   #   qa-publish       after_pr: publish the QA plan (Slite note, PR and Jira comments)

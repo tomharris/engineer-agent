@@ -204,6 +204,17 @@ CRITERION: missing_fixture accounts"
           REPORT="$REPORT
 CRITERION: fail layout"
         fi ;;
+      deferred*)
+        v="VERDICT: pass $nonce"
+        REPORT="CRITERION: pass independent
+CRITERION: deferred QA on edge, token=hunter2"
+        case "$BROWSER" in
+          deferred-only) REPORT="CRITERION: deferred QA on edge" ;;
+          deferred-missing) REPORT="$REPORT
+CRITERION: missing_fixture accounts" ;;
+          deferred-untested) REPORT="$REPORT
+CRITERION: untested skipped" ;;
+        esac ;;
       pass)  v="VERDICT: pass $nonce" ;;
       fail-once) if [ "$bt" = 1 ]; then v="VERDICT: fail $nonce"; else v="VERDICT: pass $nonce"; fi ;;
       fail)  v="VERDICT: fail $nonce" ;;
@@ -484,6 +495,23 @@ eq "missing coverage never invokes a fix" "0|0" "$(browser_fix_runs)|$(readied)"
 reset; write_config '["pr-ready"]' "$SCENARIOS"
 BROWSER=mixed FIX=none run >/dev/null
 eq "observed defect still gets a fix" 1 "$(browser_fix_runs)"
+
+NO_FIXTURES='{ mark_ready: true, browser: { serve: "exec sleep 300", url: "http://localhost:3999" } }'
+reset; write_config '["pr-ready"]' "$NO_FIXTURES"
+eq "a post-deploy criterion does not stop the run" 0 "$(BROWSER=deferred run)"
+eq "a post-deploy criterion leaves the PR ready, with one comment" "1|1" "$(readied)|$(commented)"
+grep -q 'by position in the ticket: 2$' "$ST/pr-comment.md" && ok "the comment gives the criterion's position" || bad "comment: $(cat "$ST/pr-comment.md" 2>&1)"
+grep -q 'hunter2' "$ST/pr-comment.md" && bad "report text published" || ok "the comment holds no report text"
+grep -q 'after deploy: 2' "$NOTIFY_LOG" && ok "the push names the deferred criterion" || bad "push: $(cat "$NOTIFY_LOG")"
+reset; write_config '["pr-ready"]' "$NO_FIXTURES"
+eq "a plain pass posts no deferred comment" "0|1|0" "$(run)|$(readied)|$(commented)"
+for b in deferred-missing deferred-untested deferred-only; do
+  reset; write_config '["pr-ready"]' "$NO_FIXTURES"
+  eq "$b still blocks readiness" "1|0|0" "$(BROWSER=$b run)|$(readied)|$(commented)"
+done
+reset; write_config '["pr-ready"]' "$NO_FIXTURES"
+eq "a failed deferred comment leaves the PR ready" "0|1" "$(GH_COMMENT_RC=1 BROWSER=deferred run)|$(readied)"
+grep -q 'could not comment' "$NOTIFY_LOG" && ok "the failed comment is pushed" || bad "push: $(cat "$NOTIFY_LOG")"
 reset; write_config '["pr-ready"]' "{ mark_ready: true, browser: { serve: 'exec sleep 300', url: 'http://localhost:3999', fixtures: { probe: 'false', setup: 'touch $TMP/partial; exit 1', cleanup: 'mv $TMP/partial $TMP/disposed' } } }"
 eq "failed seed stops" 1 "$(BROWSER=missing run)"
 [ -f "$TMP/disposed" ] && ok "partial fixture removed" || bad "partial fixture leaked"

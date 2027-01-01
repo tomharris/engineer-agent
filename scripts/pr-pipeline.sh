@@ -182,7 +182,7 @@ pipeline_model() {
 BUDGET="$(_arc "$P.budget_usd")"; BUDGET="${BUDGET:-3.00}"
 
 # --- watchdog + cleanup ---------------------------------------------------------------------------
-WT="" SRV="" SRV_LOCK="" BT="" NEW_SHA="" WATCHDOG=""
+WT="" SRV="" SRV_LOCK="" BT="" DEFERRED="" NEW_SHA="" WATCHDOG=""
 QA_AUTH_DIR=""
 . "$PLUGIN_ROOT/scripts/lib-browser-fixtures.sh"
 FIXTURE_ACTIVE=0 FIXTURE_ERROR=0
@@ -654,10 +654,11 @@ browser_test() {
 The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} \
 Exercise every acceptance criterion and the UI the diff touches, and check the console for errors. Do not modify any file. \
 Attempt each criterion end to end before you write the verdict: follow the ticket's reproduction steps and complete the flows a criterion needs (multi-step forms, wizards, retaking a quiz, comparing pages afterwards), however long they are. Do not stop early to save time or budget. The seeded accounts are test data: submitting, changing or overwriting their data is expected. A criterion you skipped is not one you could not test: go back and attempt it. \
-For every criterion, in ticket order, include one line starting CRITERION: followed by pass, fail (observed regression only), missing_fixture or untested, then its description. Complete independent checks even when data is missing. Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. The report may be posted on the ticket: never put a password, one-time code, token or other secret in it. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \
+For every criterion, in ticket order, include one line starting CRITERION: followed by pass, fail (observed regression only), missing_fixture, untested or deferred, then its description. Complete independent checks even when data is missing. Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. The report may be posted on the ticket: never put a password, one-time code, token or other secret in it. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \
 The one exception: when the cause is outside this branch, such as a backing service (API, database) answering with a server error, and you confirmed that (the same error on a request the diff does not change, or a server-side error message the diff cannot produce), end instead with exactly 'VERDICT: env ${nonce}', and name the failing request and its error in the report. The pipeline then restarts the services and tests again; env never counts as a pass. A failure this diff could cause is fail, not env. \
 Some criteria cannot be measured in a browser at all, such as sub-pixel sizes rounded at the current device pixel ratio, exact colour tokens, or timing. For those, confirm that the rendered element carries the classes or styles the diff sets and that nothing visibly contradicts them. Mark the criterion 'verified from markup, not measured' and do not fail on that alone. Fail it only if the markup is wrong or the rendering visibly contradicts it. \
 Some criteria need data the local database does not hold (no record of the kind the criterion describes, after you looked for one beyond the first page you tried) and that you cannot create through the app. For those, exercise the nearest case the data allows, read the code the diff changes for that case and the tests covering it, and mark the criterion 'not exercised: no local data' with what you looked for. Do not fail on that alone. Fail it only if the code or the nearest case shows it is wrong. \
+Use deferred only when the criterion's own text requires something that exists only after this change is deployed, such as QA on a named deployed environment (edge, staging, production) or a check of production data. Say which, and do not fail on that alone. Anything you could check on the served branch is never deferred: missing local data is missing_fixture, and a check you could not finish is untested. \
 ${NO_MEMORY_RULE}"
   log "browser test at ${url} (budget ${BUDGET})"
   ( cd "$WT" && pipeline_model browser -p --chrome --plugin-dir "$PLUGIN_ROOT" --model sonnet --permission-mode default \
@@ -1449,7 +1450,7 @@ while :; do
   decide browser "heal and retest" "browser test blocked by the environment" "${sha:0:7} ${D}/browser-env-1.md" healed
 done
 case "$BT" in
-  pass) log "browser test passed"; decide browser "browser test" "after_pr.browser.serve set" "${sha:0:7} ${D}/browser-report.md" pass; break ;;
+  pass) log "browser test passed"; decide browser "browser test" "after_pr.browser.serve set" "${sha:0:7} ${D}/browser-report.md" "pass${DEFERRED:+, after deploy: ${DEFERRED}}"; break ;;
   fail) ;;
   *)    transient "browser test could not run: ${BT}" ;;
 esac
@@ -1483,6 +1484,7 @@ if [ -f "$policy" ] || [ -L "$policy" ]; then
     || stop "acceptance evidence missing or stale for $sha"
 fi
 
+DEFER_NOTE="${DEFERRED:+ (criteria to check after deploy: ${DEFERRED})}"
 if [ -n "$PARTIAL" ]; then
   result passed "checks passed; the implementation reported partial, left in draft"
   push_ack normal "⚠️ ${KEY}: implementation is partial (see Remaining Work) — PR left in draft: ${PR_URL}"
@@ -1490,17 +1492,17 @@ if [ -n "$PARTIAL" ]; then
 fi
 if [ -n "$HOLD" ]; then
   result passed "CI green; left in draft — skipped: ${HOLD}"
-  push_ack normal "✅ ${KEY}: CI green, PR left in draft — skipped ${HOLD}: ${PR_URL}"
+  push_ack normal "✅ ${KEY}: CI green, PR left in draft — skipped ${HOLD}${DEFER_NOTE}: ${PR_URL}"
   exit 0
 fi
 if [ "$(_arc "$P.mark_ready")" != true ]; then
   result passed "CI green${BT:+, browser ${BT}}; mark_ready is off"
-  push_ack normal "✅ ${KEY}: CI green${BT:+, browser test passed} — PR left in draft: ${PR_URL}"
+  push_ack normal "✅ ${KEY}: CI green${BT:+, browser test passed}${DEFER_NOTE} — PR left in draft: ${PR_URL}"
   exit 0
 fi
 if ! jobs_autonomy_allows pr-ready; then
   result passed "checks passed; pr-ready tier not set, left in draft"
-  push_ack normal "✅ ${KEY}: checks passed — add pr-ready to autonomy.auto_execute, or mark ready yourself: ${PR_URL}"
+  push_ack normal "✅ ${KEY}: checks passed — add pr-ready to autonomy.auto_execute, or mark ready yourself${DEFER_NOTE}: ${PR_URL}"
   exit 0
 fi
 # Everything above vouched for $sha; a push since then has been through none of it.
@@ -1513,10 +1515,21 @@ fi
 [ "$(with_timeout "$GH_TIMEOUT" gh pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null)" = false ] \
   || stop "gh pr ready did not take"
 result ready "PR #${PR} marked ready for review"
-push_ack normal "🚀 ${KEY}: CI green${BT:+, browser test passed} — PR #${PR} is ready for review: ${PR_URL}"
+push_ack normal "🚀 ${KEY}: CI green${BT:+, browser test passed} — PR #${PR} is ready for review${DEFER_NOTE}: ${PR_URL}"
 
-# --- after ready: tracker status, team announce. The PR is already in review, so a failure here is
-# pushed, never a stop. -----------------------------------------------------------------------------
+# --- after ready: deferred criteria, tracker status, team announce. The PR is already in review, so a
+# failure here is pushed, never a stop. --------------------------------------------------------------
+# Positions only: the report is model text that may quote a page, and not every run's reads are scoped.
+if [ -n "$DEFERRED" ] && [ "$(cat "$D/deferred.head" 2>/dev/null)" != "$sha" ]; then
+  printf '%sbrowser test passed at commit %s.\n\nAcceptance criteria of %s still to check after deploy, by position in the ticket: %s\n' \
+    "$EA_OWN_COMMENT_PREFIX" "${sha:0:7}" "$KEY" "$DEFERRED" > "$D/deferred-comment.md"
+  if with_timeout "$GH_TIMEOUT" gh pr comment "$PR" --repo "$REPO" --body-file "$D/deferred-comment.md" >>"$LOG_FILE" 2>&1; then
+    printf '%s\n' "$sha" > "$D/deferred.head"
+    decide after-ready "listed deferred criteria" "they need a deployed environment" "PR #${PR}" "$DEFERRED"
+  else
+    push_ack normal "⚠️ ${KEY}: could not comment the criteria to check after deploy (${DEFERRED}) on the PR: ${PR_URL}"
+  fi
+fi
 tr_name="$(_arc "$P.transition")"
 if [ -n "$tr_name" ] && [ "$TRACKER" = jira ]; then
   if ! jobs_autonomy_allows jira-transition; then
