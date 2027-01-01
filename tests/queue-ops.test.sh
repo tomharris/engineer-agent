@@ -115,6 +115,28 @@ eq "stranded"       "1" "$(jget stranded)"
 SOUT="$("$STATUS")"
 if printf '%s' "$SOUT" | grep -q 'WARNING: 1 item'; then ok "stranded item is surfaced as a warning"; else bad "stranded item must warn"; fi
 
+echo "== queue-status: scheduler version drift =="
+HEREV="$(jq -r '.plugins[0].version' "$REPO_ROOT/.claude-plugin/marketplace.json")"
+SR="$TMP/sched"; SO="$TMP/sched-origin.git"
+git init -q --bare "$SO"
+git init -q -b main "$SR"; mkdir -p "$SR/.claude-plugin"
+printf '{"plugins":[{"name":"engineer-agent","version":"%s"}]}\n' "$HEREV" > "$SR/.claude-plugin/marketplace.json"
+git -C "$SR" add -A; git -C "$SR" -c user.name=t -c user.email=t@t commit -qm one
+git -C "$SR" remote add origin "$SO"; git -C "$SR" push -q origin main; git -C "$SR" fetch -q origin
+vers() { EA_SCHEDULER_ROOT="$SR" "$STATUS" | sed -n '/^Versions$/,$p'; }
+case "$(vers)" in *WARNING*) bad "an up-to-date scheduler on main warns: $(vers)" ;; *"scheduler:    ${HEREV} ($SR, main @ "*) ok "an up-to-date scheduler is listed without a warning" ;; *) bad "versions: $(vers)" ;; esac
+printf '{"plugins":[{"name":"engineer-agent","version":"0.0.1"}]}\n' > "$SR/.claude-plugin/marketplace.json"
+vers | grep -qx 'WARNING: scheduled jobs run a different plugin version than this session.' \
+  && ok "a different scheduler version warns" || bad "versions: $(vers)"
+git -C "$SR" checkout -q -- .
+w="$TMP/sched-w"; git clone -q -b main "$SO" "$w"; git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two; git -C "$w" push -q origin main
+git -C "$SR" fetch -q origin
+vers | grep -qx "WARNING: the scheduler's checkout is 1 commit(s) behind origin/main (as of its last fetch); pull it." \
+  && ok "a scheduler behind origin/main warns" || bad "versions: $(vers)"
+git -C "$SR" checkout -q -b feature
+vers | grep -qx "WARNING: the scheduler's checkout is on feature, not main." && ok "a scheduler on a branch warns" || bad "versions: $(vers)"
+case "$(EA_SCHEDULER_ROOT="$SR" "$STATUS" --json)" in *Versions*) bad "versions leak into --json" ;; *) ok "--json has no versions section" ;; esac
+
 echo "== queue-status: no jobs, and a left-over global-poll receipt is ignored =="
 cat > "$EA_AGENT_DIR/state/last-poll-receipt.yaml" <<'EOF'
 run_id: "x"
