@@ -1248,6 +1248,9 @@ it rechecks the PR identity and starts on the verified commit.
 2. Waits for CI on the PR head (`ci.timeout`, default 30m). On failure it hands the failed steps'
    logs to up to `ci.fix_attempts` (default 1, max 3) confined fix runs: the same build allowlist and
    `confined-push.sh` as the implementation, no `gh`. A fix counts only if the remote branch moved.
+   When every failed check exposes no log to `gh` (a commit status with no description), the
+   pipeline stops for you instead, since fix runs there only guessed; `ci.logless: fix` restores
+   the fix run.
    If the head conflicts with `origin/<base>`, the pipeline starts that merge in the fix run's
    worktree first, and the run resolves the conflicts and commits the merge before fixing anything else.
    Security and CI must pass on the **same** head: a CI fix is reviewed again, a security fix goes

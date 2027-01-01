@@ -421,7 +421,9 @@ jobs_validate_after_pr() {
   case "$v" in ""|true|false) ;; *) echo "after_pr.rerun_checkout must be true or false"; return 1 ;; esac
   jobs_validate_contract_checks "$1" || return 1
   _ar_check_keys "$p" "budget_usd max_runtime mark_ready ci browser security qa transition announce rerun_checkout" "after_pr" || return 1
-  _ar_check_keys "$p.ci" "timeout fix_attempts" "after_pr.ci" || return 1
+  _ar_check_keys "$p.ci" "timeout fix_attempts logless" "after_pr.ci" || return 1
+  v="$(_arc "$p.ci.logless")"
+  case "$v" in ""|stop|fix) ;; *) echo "after_pr.ci.logless must be stop or fix"; return 1 ;; esac
   _ar_check_keys "$p.browser" "setup serve url ready_timeout setup_timeout instructions chrome_device lock lock_timeout fix_attempts fixtures smoke heal heal_timeout on_failed read_files" "after_pr.browser" || return 1
   _ar_check_keys "$p.browser.fixtures" "probe setup cleanup" "after_pr.browser.fixtures" || return 1
   if [ -n "$(_ar_children "$p.browser.fixtures")" ]; then

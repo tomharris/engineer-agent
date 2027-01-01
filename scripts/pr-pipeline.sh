@@ -333,15 +333,18 @@ ci_wait() {
 
 # ci_logs — failing checks (with a commit status's description, the only log a non-Actions CI
 # exposes to gh) and the tail of each failed Actions run's log, into $D/ci-failure.log. Sets
-# CI_LOGLESS to the comma-separated checks with neither, whose details page gh cannot read.
+# CI_LOGLESS to the comma-separated checks with neither, whose details page gh cannot read, and
+# CI_ALL_LOGLESS to 1 when every failed check is one.
 ci_logs() {
   local name link desc run
   : > "$D/ci-failure.log"
-  CI_LOGLESS=""
+  CI_LOGLESS="" CI_ALL_LOGLESS=1
   while IFS="	" read -r _ name link desc; do
     if [ -z "$desc" ] && ! printf '%s' "$link" | grep -q '/actions/runs/[0-9]'; then
       desc="no log available to gh"
       CI_LOGLESS="${CI_LOGLESS:+${CI_LOGLESS}, }${name}"
+    else
+      CI_ALL_LOGLESS=0
     fi
     printf '=== FAILED CHECK: %s (%s)%s\n' "$name" "$link" "${desc:+: $desc}" >> "$D/ci-failure.log"
   done < "$D/ci.fail"
@@ -1379,6 +1382,11 @@ while :; do
     fi
     if [ "$MERGE_BASE" = 0 ] && checkout_failure && checkout_retry; then
       continue
+    fi
+    # Fix runs with nothing to read pushed unverified guesses; by default a person looks first.
+    if [ -n "$CI_LOGLESS" ] && [ "$CI_ALL_LOGLESS" = 1 ] && [ "$MERGE_BASE" = 0 ] && [ ! -s "$D/contract.fail" ] \
+       && [ "$(_arc "$P.ci.logless")" != fix ]; then
+      stop "CI failed with no log gh can read: ${CI_LOGLESS}. Check it on the CI site, push a fix or rerun CI, then run jobs rerun-pipeline"
     fi
     [ "$n" -lt "$attempts" ] || break
     n=$((n+1))

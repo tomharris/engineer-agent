@@ -578,11 +578,11 @@ test_recovery() {
   eq "trusted push checks only the new SHA" "ready|$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")" "$(res)|$(cat "$ST/heads")"
   recovery_fixture
   write_config '["pr-ready"]' '{ mark_ready: true, ci: { timeout: 0s, fix_attempts: 1 } }'
-  printf 'fail\tlint\thttps://x\n' > "$ST/checks.$tip"
+  printf 'fail\tlint\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.$tip"
   printf 'pending\tlint\thttps://x\n' > "$ST/checks.default"
   run >/dev/null
   jq --arg sha "$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")" '.head.sha=$sha' "$ST/pull" > "$ST/tmp"; mv "$ST/tmp" "$ST/pull"
-  printf 'fail\tlint\thttps://x\n' > "$ST/checks.default"
+  printf 'fail\tlint\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.default"
   EA_NOW=1060 recover_twice
   eq "retry after a pushed fix preserves its cap" "stopped|1" "$(res)|$(fix_runs)"
   recovery_fixture
@@ -715,7 +715,7 @@ eq "the browser test leaves the local branch alone" "$(git -C "$TMP/repo" rev-pa
 
 reset; write_config '["pr-ready"]'
 ( cd "$w" && echo again >> elsewhere.txt && git commit -qam again && git push -q origin "HEAD:refs/heads/$BR" )
-printf 'fail\ttest\thttps://x\n' > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
 run >/dev/null
 eq "a fix run on a stale local branch builds on the remote head" "ready|1" "$(res)|$(fix_runs)"
 ( cd "$TMP/repo" && git branch -q -f "$BR" "${remote}~1" )   # put local back for later sections
@@ -1562,6 +1562,12 @@ git --git-dir="$ORIGIN" update-ref refs/heads/main "$main0"
 reset; write_config '["pr-ready"]'
 printf 'status-fail\tcihub static_analysis_1/4\thttps://ci.example/p/9/failures/3\t\n' \
   > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
+eq "only logless failures stop for a person by default" "1|0" "$(run)|$(fix_runs)"
+eq "the stop names the check and the way back" "stopped	CI failed with no log gh can read: cihub static_analysis_1/4. Check it on the CI site, push a fix or rerun CI, then run jobs rerun-pipeline" "$(cat "$PD/result")"
+
+reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { logless: fix } }'
+printf 'status-fail\tcihub static_analysis_1/4\thttps://ci.example/p/9/failures/3\t\n' \
+  > "$ST/checks.$(git --git-dir="$ORIGIN" rev-parse "refs/heads/$BR")"
 run >/dev/null
 grep -qxF '=== FAILED CHECK: cihub static_analysis_1/4 (https://ci.example/p/9/failures/3): no log available to gh' "$PD/ci-failure.log" \
   && ok "a commit status with no description is marked logless" || bad "log: $(cat "$PD/ci-failure.log")"
@@ -1606,7 +1612,7 @@ eq "a fix run that pushes nothing stops" 1 "$(FIX=none run)"
 grep -q 'fix attempt 1 pushed nothing' "$PD/result" && ok "reason recorded" || bad "result: $(cat "$PD/result")"
 
 reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 } }'
-printf 'fail\ttest\thttps://x\n' > "$ST/checks.default"
+printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.default"
 eq "fix_attempts 0 stops on the first failure" 1 "$(run)"
 eq "no fix run" 0 "$(fix_runs)"
 
@@ -1965,7 +1971,7 @@ resume)
 echo "== resume on new commits"
 stopped_on_ci() {
   reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 0 } }'
-  printf 'fail\ttest\thttps://x\n' > "$ST/checks.default"
+  printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.default"
   run >/dev/null
 }
 
@@ -2007,7 +2013,7 @@ eq "and is resumed once it shows up" ready "$(res)"
 # The fix run pushes as FIX_PUSHER; CI keeps failing, so the run stops after its fix.
 stopped_after_fix() {
   reset; write_config '["pr-ready"]' '{ mark_ready: true, ci: { fix_attempts: 1 } }'
-  printf 'fail\ttest\thttps://x\n' > "$ST/checks.default"
+  printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.default"
   run >/dev/null
 }
 stopped_after_fix; n="$(pipeline_runs)"; push_commit; sweep
@@ -2121,7 +2127,7 @@ echo "== the PR branch is checked out in another worktree"
 hold() { mkdir -p "$(dirname "$1")"; git -C "$TMP/repo" worktree add -q "$1" "$BR" 2>/dev/null; }
 unhold() { git -C "$TMP/repo" worktree remove --force "$1" 2>/dev/null; git -C "$TMP/repo" worktree prune; }
 # ci_fails_once — the current head fails CI; whatever the fix run pushes passes.
-ci_fails_once() { printf 'fail\ttest\thttps://x\n' > "$ST/checks.$(head_sha)"; }
+ci_fails_once() { printf 'fail\ttest\thttps://github.com/acme/web/actions/runs/77/job/5\n' > "$ST/checks.$(head_sha)"; }
 
 reset; write_config '["pr-ready"]'; hold "$TMP/mine"
 run >/dev/null
