@@ -203,6 +203,8 @@ zero. Preserve the issue key across handoffs and charge the destination project.
 
 Run `bash tests/run-all.sh` locally. CI (`.github/workflows/ci.yml`) runs it on Ubuntu only, for
 every pull request and push to `main`; run it on macOS yourself. Check for skipped prerequisites, including PyYAML for profile tests.
+Only one `run-all.sh` runs per machine (a second waits). A subagent or parallel worktree runs only
+the suites its change touches, in the foreground, and waits for them before it reports or opens a PR.
 Keep suites isolated. Shell suites typically use `set -uo pipefail`,
 `PASS`/`FAIL` counters, an `mktemp -d` sandbox, `export EA_AGENT_DIR=…`, PATH shims for external
 binaries (`gh`, `claude`, `curl`, `security`). Follow that shape.

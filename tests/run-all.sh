@@ -7,6 +7,10 @@
 #
 # Run: bash tests/run-all.sh [-j N] [name-fragment]  (default N = half the cores; EA_TEST_JOBS=N works
 # too; -j 1 is serial)
+#
+# One run at a time per machine: concurrent runs (parallel agents, worktrees) each sized to half the
+# cores overloaded the box into timing failures and port clashes. A later run waits for the lock in
+# EA_TEST_LOCK (default /tmp/engineer-agent-run-all.lock); EA_TEST_LOCK=none skips it.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 2
 
@@ -15,7 +19,27 @@ JOBS="${EA_TEST_JOBS:-$(( $(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null |
 [ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=1
 if [ "${1:-}" = "-j" ]; then JOBS="$2"; shift 2; fi
 FILTER="${1:-}"
-OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
+OUT="$(mktemp -d)"; LOCK="${EA_TEST_LOCK:-/tmp/engineer-agent-run-all.lock}"; HELD=""
+trap 'rm -rf "$OUT"; [ -z "$HELD" ] || rm -rf "$LOCK"' EXIT
+
+# take_lock — mkdir is atomic. A dead holder's lock, or one a minute old with no PID, is reclaimed.
+# Two waiters reclaiming at once can both run: tolerable for a test throttle.
+take_lock() {
+  local pid said=""
+  [ "$LOCK" != none ] || return 0
+  while :; do
+    if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; HELD=1; return 0; fi
+    [ -d "$LOCK" ] || { echo "run-all: cannot create ${LOCK}; running unlocked" >&2; return 0; }
+    pid="$(cat "$LOCK/pid" 2>/dev/null)"
+    if { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } \
+       || { [ -z "$pid" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+      rm -rf "$LOCK"; continue
+    fi
+    [ -n "$said" ] || { echo "run-all: waiting for another run (PID ${pid:-?}) to finish" >&2; said=1; }
+    sleep 2
+  done
+}
+take_lock
 TOTAL=0; FAILED=0; FAILED_NAMES=""
 
 suite_order() {
