@@ -950,6 +950,18 @@ EA_NOW="$((T0 + 1800))" tick
 eq "a changed duplicate set pushes again" 2 "$(dup_pushes)"
 
 reset_state; base_config
+hitem drafts 20260801-090000-ticket-ENG-8.md ENG-8 draft
+hitem completed 20260801-090000-ticket-ENG-8.md ENG-8 draft
+mkdir -p "$EA_AGENT_DIR/state/implement-inflight"
+sleep 30.0422 & LIVE=$!
+printf '%s\talpha\n' "$LIVE" > "$EA_AGENT_DIR/state/implement-inflight/20260801-090000-ticket-ENG-8.md"
+EA_NOW="$T0" tick
+eq "a duplicate whose implementation is in flight does not push" 0 "$(dup_pushes)"
+kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null
+EA_NOW="$((T0 + 900))" tick
+eq "the same duplicate pushes once the implementation is gone" 1 "$(dup_pushes)"
+
+reset_state; base_config
 hitem incoming 20260801-090000-ticket-ENG-7.md ENG-7 draft
 sleep 30.0421 & LIVE=$!
 echo "$LIVE" > "$EA_AGENT_DIR/state/drafting.lock"

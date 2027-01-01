@@ -32,6 +32,9 @@ is exempt: `qa` is interactive-only, so a second completed plan is a deliberate 
 >   `state/queue-dedup-notified.tsv` and diffed against `queue-dedup-check.sh --keys` (the
 >   post-heal, post-baseline list). The ledger is rewritten to whatever is unresolved *now*, so a
 >   recurrence after a fix is announced again instead of being swallowed by a stale entry.
+>   A key whose item has a live `state/implement-inflight/<item>` marker is left out of both: a
+>   finishing run writes `completed/` before it clears its draft, and every alert in December 2026
+>   was that window. If the pair outlives the run, the next hygiene pass pushes it.
 >   It refuses exactly two shapes, and both refusals are required rather than cautious: a group
 >   containing a `completed/` copy is **indistinguishable by design** from a human's deliberate
 >   `add-ticket` override of terminal state (healing it would delete their re-add), and a group with
