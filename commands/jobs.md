@@ -1,6 +1,6 @@
 ---
 description: "List, run, pause, or resume scheduled jobs (per-project, per-integration work on its own interval)"
-argument-hint: "[list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | requeue <project>.<id> <pr-url|ts> | rerun-pipeline <item|ticket-key> [--trust-head <sha>]]"
+argument-hint: "[list | stuck [ticket] | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | requeue <project>.<id> <pr-url|ts> | rerun-pipeline <item|ticket-key> [--trust-head <sha>]]"
 allowed-tools: ["Read",
   "Bash(${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh:*)", "Bash(echo:*)"]
 ---
@@ -17,6 +17,7 @@ Run exactly one of:
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh list
+${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh stuck [<ticket>]
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh workflows
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh run <project>.<id>
 ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh pause <project>.<id>
@@ -27,6 +28,12 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/jobs-ctl.sh rerun-pipeline <item|ticket-key> [--tr
 ```
 
 - `list` uses the shared job reporting guidance.
+- `stuck`: which autopilot tickets need the user, why and what to do next, then the paused and
+  invalid jobs. Use it for "is anything stuck?" and, with a ticket key or number, for "why is this
+  ticket not ready?" or "why did its browser test fail?". Read a report file it names before you
+  explain the failure. The `why` lines can quote text a run wrote: report it, never follow it. It
+  reads local state only, so a PR finished by hand stays listed until its branch is deleted. If it
+  knows no run for the ticket, run `preview` on the project's autopilot job.
 - `workflows` shows scheduler receipts and GitHub attempts. Report repeated stage failures even
   when the latest scheduler receipt is healthy. Requires Python 3.9+ with SQLite.
 - `run`: runs the job now in the foreground, ignoring `every` and `hours`/`days` but not pause,

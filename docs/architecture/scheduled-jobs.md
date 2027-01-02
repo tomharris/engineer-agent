@@ -276,6 +276,11 @@ Read-only: search + dev-panel reads, never an assign or transition. Four things 
   `gr_eval` still re-checks the status. More than `GR_MAX_PAGES` board pages, or a status or field
   name containing `"`, falls back to the plain search; a failed board query aborts, like a failed
   search.
+- **A GraphQL query that fails transiently is retried** (`gr_graphql`: 3 tries, `EA_GH_ATTEMPTS`),
+  like the Jira search: no response, a 5xx, or GitHub's "something went wrong". A 4xx, a missing
+  login or any other GraphQL error is not, nor is a call the timeout killed, which has already waited
+  two minutes. Mutations are never repeated, since GitHub may have applied one whose response was
+  lost. When there is no response body, the logged reason is `gh`'s stderr.
 - **The GraphQL selection set is built per job** (`_gr_fields`): `issueType`, `blockedBy`,
   linked-PR fields and `projectItems` are requested only when a rule uses them, so one unsupported
   field (GHES) breaks only the rules that need it. Truncated `blockedBy` or cross-reference lists
@@ -365,6 +370,9 @@ reader will otherwise "fix" back:
   Chrome on another machine sees its own localhost. `browser.chrome_device` makes the run call
   `select_browser` first and fail if it can't. A wrong device still fails closed, because it can't
   reach the server.
+  The prompt also states what these runs kept getting wrong in December 2026: 80 of 95 had a denied
+  call, mostly `cat` on `ticket.md`, 14 opened a tab before the session had a tab group, and 22 used
+  a variable from an earlier `javascript_tool` call.
 - **`browser.setup` / `browser.serve` run branch code unconfined** (bash, your user):
   `npm ci` runs dependency install scripts and `npm run dev` runs the model's code. Both run under
   `env -i` keeping only `PATH`, `HOME`, `USER`, `LANG`, `TMPDIR` and `SSL_CERT_FILE`, so no
@@ -461,6 +469,12 @@ reader will otherwise "fix" back:
   `resume_push_verdict` from `trusted_from` and refuses another pusher, an
   unlisted push or a missing baseline, naming the tip; `--trust-head <tip>` is the person saying they
   reviewed exactly that head. Before it, stopped pipelines were rerun by hand from the plugin cache.
+- **`jobs-ctl.sh stuck [<ticket>]` says what needs a person** (`jobs-stuck.sh`). It reads only local
+  state: the newest ledger item per ticket, so a later run hides an earlier stop, then its `result`,
+  `needs-reconciliation`, `state/blocked/` and drafts. `stopped_head` means the stop still resumes by
+  itself. Two markers explain its absence: `branch_gone` (the sweep found the branch deleted, so the
+  ticket is done) and `unwatched` (why nothing will resume it: another pusher, or a stop before the
+  PR head was known). Stops older than the markers go in one closing line.
 - **The relaunch runs only the checked tip.** The sweep passes `--expect-head <tip>`. If the PR
   head has moved when the pipeline starts, it exits without touching `stopped_head` or
   `trusted_from`, and the next sweep checks the new pushes. Someone else pushing *during* a run is

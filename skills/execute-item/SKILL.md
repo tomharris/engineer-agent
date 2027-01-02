@@ -34,6 +34,9 @@ delegates its coding session to `implement-ticket`). Posting happens via the eff
 Read `~/.local/share/engineer-agent/engineer.yaml`. If missing, stop and report that
 `/engineer-agent setup` must be run.
 
+If the run prompt has a `RUN FACTS` clause, it already holds these values and the item's path: use
+them and do not read the config.
+
 Extract:
 - `agent.branch_prefix` — **required, no default.** Read the literal string verbatim. If
   missing/empty, stop and report that `agent.branch_prefix` must be set. Use this exact
@@ -153,7 +156,8 @@ read `projects.<project>.tracker`, or infer from `source` frontmatter (`github` 
   **Then probe for that branch, in this order, and take the first case that matches.** Run each
   probe as its own Bash call and read the exit code the tool reports; don't append `echo $?`.
 
-  1. **On the remote** (`git ls-remote --exit-code --heads origin {branch}` succeeds) — the work
+  1. **On the remote** (`git ls-remote --exit-code --heads origin {branch}` succeeds; without
+     `--exit-code` it always exits 0, and no output means no branch) — the work
      is already implemented and pushed. Go straight to **Finish** below. This is the historical
      behavior of this case, unchanged.
   2. **Local only** (`git show-ref --verify --quiet refs/heads/{branch}` succeeds) — implemented

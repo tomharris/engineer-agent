@@ -38,6 +38,7 @@ declined to resolve. Hygiene pushes about each of those exactly once, so `status
 standing duplicate stays visible.
 
 Apply the shared job reporting guidance to the embedded "Scheduled jobs" table.
+For a ticket or pipeline that looks stuck, point to `/engineer-agent jobs stuck`.
 Call out every **UNCOVERED** source in "Discovery". No valid, unpaused watch job checks that
 source. Flag every job listed under "Job health" (paused, invalid, partial or error).
 

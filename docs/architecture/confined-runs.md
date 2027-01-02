@@ -71,6 +71,10 @@ text can influence code *inside* the sandbox but never the *shape* of it:
    with Bash rules) asks for one command per call: no `cd`, chaining, pipes, variables or
    redirects, and Read/Grep/Edit for file work. Without it about 15% of implementation-run calls
    were denied compound commands. The `after_pr` QA plan run has no Bash, and its prompt says so.
+   **Run facts:** `run_facts` puts the item path and the config values the ticket skills use (branch
+   prefix, tracker, PR repository, autonomy tiers, contract checks) in the implementation prompt.
+   Runs used to open with denied searches for them and read the whole config. A new config value
+   that `execute-item`'s ticket case or `implement-ticket` needs must be added there too.
 3. **Draft-PR review gate** (downstream, unchanged): the output is a draft PR the human reviews.
 
 **Which base, and what the worktree is missing.** The base is the *remote's* default branch

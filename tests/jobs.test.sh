@@ -998,6 +998,53 @@ out="$(rerun ENG-4 --trust-head abc)"; rc=$?
 eq "--trust-head needs a full SHA" "2|jobs-ctl: --trust-head needs a full commit SHA" "$rc|$out"
 reset_state
 
+echo "== 12c. stuck lists the tickets that need a person, with why and what next"
+reset_state; base_config
+stuck() { bash "$CTL" stuck "$@" 2>&1; }
+eq "no ledger: nothing is stuck" "Nothing is stuck." "$(stuck)"
+PPD="$EA_AGENT_DIR/state/pr-pipeline"
+# sitem <n> <timestamp> — a finished autopilot item for acme/web#<n>, its pipeline folder in $SD
+sitem() {
+  local i="$2-ticket-gh-$1.md"
+  printf '%s\talpha.auto\tmine\tacme/web#%s\tgithub\n' "$i" "$1" >> "$EA_AGENT_DIR/state/autopilot-items.tsv"
+  SD="$PPD/${i%.md}"; mkdir -p "$SD"; echo "tom/issue-$1" > "$SD/branch"
+  printf 'acme/web\t9%s\tmain\tabc\n' "$1" > "$SD/verified-pr"
+  SI="$i"
+}
+sitem 1 20261202-100000; printf 'stopped\tbrowser test failed\n' > "$SD/result"; echo abc > "$SD/stopped_head"
+printf 'ts\tphase\tdecision\n2026-12-02T11:00:00Z\tresult\tstopped\n' > "$SD/decisions.tsv"
+eq "a stopped pipeline: reason, PR and next step" "acme/web#1  [alpha.auto]  PR pipeline stopped 2026-12-02T11:00:00Z, PR #91 in acme/web
+    why:  browser test failed
+    next: push a fix to tom/issue-1 (the pipeline resumes by itself while the job is unpaused), or after fixing the cause elsewhere: /engineer-agent jobs rerun-pipeline acme/web#1" "$(stuck)"
+sitem 1 20261203-100000; printf 'ready\tPR #91 marked ready for review\n' > "$SD/result"
+eq "a later run that finished hides the earlier stop" "Nothing is stuck." "$(stuck)"
+for k in 1 '#1' ACME/web#1; do
+  eq "asked for by '$k', a finished ticket says so" "acme/web#1  [alpha.auto]  ready, PR #91 in acme/web
+    why:  PR #91 marked ready for review" "$(stuck "$k")"
+done
+eq "an unknown ticket points at preview" "No autopilot run for '11'. To see why a job passes it over: /engineer-agent jobs preview <project>.<id>" "$(stuck 11)"
+sitem 2 20261204-100000; printf 'stopped\tCI failed\n' > "$SD/result"; : > "$SD/branch_gone"
+eq "a stop whose branch was deleted is not stuck" "Nothing is stuck." "$(stuck)"
+sitem 3 20261204-110000; printf 'stopped\tCI failed\n' > "$SD/result"; echo "pushed by mallory" > "$SD/unwatched"
+has "a stop that no longer resumes says why" "not watched for new commits (pushed by mallory)" "$(stuck)"
+sitem 4 20261204-120000; echo "/wt/four" > "$SD/needs-reconciliation"
+has "an unverified PR names the kept worktree" "why:  work is kept in /wt/four" "$(stuck 4)"
+sitem 5 20261204-130000; mkdir -p "$EA_AGENT_DIR/state/blocked"
+printf '{"reason":"clarification","input":"Pick\\u001b[31m A\\nor B","item":"%s"}' "$SI" > "$EA_AGENT_DIR/state/blocked/alpha.auto-acme_web#5.json"
+eq "a blocked ticket shows what it needs, on one printable line" "acme/web#5  [alpha.auto]  blocked before any work: clarification
+    why:  the run asked for: Pick [31m A or B
+    next: answer on the ticket; the job picks it up again once the ticket changes" "$(stuck 5)"
+sitem 6 20261204-140000; : > "$EA_AGENT_DIR/queue/drafts/$SI"
+has "an unreviewed draft is listed" "acme/web#6  [alpha.auto]  draft waiting in the review queue" "$(stuck)"
+sitem 7 20261204-150000; printf 'stopped\tCI failed\n' > "$SD/result"; echo abc > "$SD/stopped_head"
+mkdir -p "$SD/lock"; echo $$ > "$SD/lock/pid"
+has "a pipeline running again is not listed" "0" "$(stuck | grep -c 'web#7 ')"
+has "but is reported when asked for" "PR pipeline running now" "$(stuck 7)"
+bash "$CTL" pause alpha.watch >/dev/null
+has "a paused job is listed with its resume command" "next: /engineer-agent jobs resume alpha.watch" "$(stuck)"
+rm -rf "$PPD" "$EA_AGENT_DIR/state/blocked" "$EA_AGENT_DIR/state/autopilot-items.tsv"
+reset_state
+
 echo "== 13. the tick sweeps delegated codex jobs, at most every EA_DELEGATE_SWEEP_EVERY"
 reset_state; base_config
 DLAST="$STATE/_delegate-sweep.last-run"
