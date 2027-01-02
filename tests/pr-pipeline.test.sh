@@ -712,6 +712,12 @@ grep -qF 'seeded accounts are test data' "$CLAUDE_ARGS" \
   && ok "browser run may change the seeded accounts' data" || bad "no seeded-data rule in the browser prompt"
 grep -qF "not exercised: no local data" "$CLAUDE_ARGS" \
   && ok "browser run does not fail a criterion only for missing local data" || bad "no missing-data rule in the browser prompt"
+grep -qF 'call tabs_context_mcp with createIfEmpty true before tabs_create_mcp' "$CLAUDE_ARGS" \
+  && ok "browser run told how to open its first tab" || bad "no tab rule in the browser prompt"
+grep -qF 'variables declared in an earlier call are gone' "$CLAUDE_ARGS" \
+  && ok "a run with javascript_tool told scripts share no variables" || bad "no script rule in the browser prompt"
+grep -qF 'Open files, the ticket included, with Read (not cat)' "$CLAUDE_ARGS" \
+  && ok "browser run with Bash told the shell shape" || bad "no shell rule in the browser prompt"
 PIN='{ browser: { serve: "true", url: "http://localhost:3999", chrome_device: "43c79157-2ce8-4235-8767-08f49362b5ec" } }'
 for c in "none:never selecting the device" "late:using Chrome before selecting" "other:selecting another device later"; do
   reset; write_config '["pr-ready"]' "$PIN"
@@ -723,6 +729,7 @@ run >/dev/null
 grep -q 'select_browser with deviceId' "$CLAUDE_ARGS" && bad "select instruction without chrome_device" || ok "no chrome_device: no select instruction"
 grep -q 'mcp__claude-in-chrome__select_browser' "$CLAUDE_ARGS" && bad "select_browser granted without chrome_device" || ok "no chrome_device: select_browser not granted"
 grep -q 'mcp__claude-in-chrome__javascript_tool' "$CLAUDE_ARGS" && bad "javascript_tool granted without chrome_device" || ok "no chrome_device: javascript_tool not granted"
+grep -qF 'variables declared in an earlier call are gone' "$CLAUDE_ARGS" && bad "script rule without javascript_tool" || ok "no javascript_tool: no script rule"
 for c in "https://evil.example/x|another site" "http://localhost:39990/|a port sharing the prefix" "http://localhost:3999.evil.example/|a host sharing the prefix"; do
   reset; write_config '["pr-ready"]'
   NAVS="http://localhost:3999/ ${c%%|*}" run >/dev/null
@@ -1806,7 +1813,8 @@ has "a publishable report's run may read the configured file" "Read(//srv/seeds.
 has "and loads no settings or MCP servers from the branch" "--setting-sources user --strict-mcp-config" "$(browser_args)"
 has "and is denied shell, write, web and delegation tools" "--disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Agent Skill --allowedTools" "$(browser_args)"
 has "and the diff bash wrote" "Read(/$PD/browser-change.diff)" "$(browser_args)"
-browser_args | grep -qE -- '--allowedTools (.* )?(Read|Glob|Grep) |Bash\(git' && bad "publishable run has unscoped reads: $(browser_args | cut -c1-400)" || ok "a publishable report's run has no unscoped read or git verb"
+has "and is told it has no shell" "This run has no shell and cannot search" "$(browser_args)"
+browser_args | sed 's/ --output-format .*//' | grep -qE -- '--allowedTools (.* )?(Read|Glob|Grep)( |$)|Bash\(git' && bad "publishable run has unscoped reads: $(browser_args | cut -c1-400)" || ok "a publishable report's run has no unscoped read or git verb"
 grep -q '^+++ b/a.txt' "$PD/browser-change.diff" && ok "the diff file holds the branch's change" || bad "no branch diff"
 
 reset
@@ -2017,6 +2025,7 @@ PUSHER=mallory push_commit; sweep
 eq "someone else's push is not resumed unattended" "stopped|$n" "$(res)|$(pipeline_runs)"
 grep -q "urgent.*${BR} was pushed by mallory, so its stopped PR pipeline was not resumed" "$NOTIFY_LOG" \
   && ok "an urgent push names who pushed" || bad "push: $(cat "$NOTIFY_LOG")"
+eq "and the item records why it is no longer watched" "pushed by mallory" "$(cat "$PD/unwatched")"
 sweep
 eq "and is sent once, not every tick" 1 "$(grep -c 'was pushed by mallory' "$NOTIFY_LOG")"
 push_commit; sweep
@@ -2147,6 +2156,7 @@ stopped_on_ci; n="$(pipeline_runs)"
 git --git-dir="$ORIGIN" update-ref -d "refs/heads/$BR"
 sweep
 eq "a deleted branch is not resumed" "stopped|$n" "$(res)|$(pipeline_runs)"
+[ -e "$PD/branch_gone" ] && ok "and the item is marked as done with" || bad "no branch_gone marker"
   ;;
 
 worktrees)

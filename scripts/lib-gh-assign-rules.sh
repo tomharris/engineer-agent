@@ -129,12 +129,43 @@ gr_validate() {
 }
 
 # gr_graphql <out> <query> [gh -f/-F args...] — rc 0 only for a response with data and no errors.
+# A query that fails transiently is retried (EA_GH_ATTEMPTS, default 3). A mutation never is: GitHub
+# may have applied one whose response was lost.
 gr_graphql() {
-  local out="$1" q="$2"; shift 2
-  with_timeout "$GR_GH_TIMEOUT" gh api graphql -f query="$q" "$@" > "$out" 2>"$TMPD/gh.err" || return 1
-  jq -e '(.errors // []) == [] and .data != null' "$out" >/dev/null 2>&1
+  local out="$1" q="$2" try=1 max="${EA_GH_ATTEMPTS:-3}" rc; shift 2
+  case "$q" in mutation*) max=1 ;; esac
+  while :; do
+    rc=0
+    with_timeout "$GR_GH_TIMEOUT" gh api graphql -f query="$q" "$@" > "$out" 2>"$TMPD/gh.err" || rc=$?
+    if [ "$rc" = 0 ]; then
+      jq -e '(.errors // []) == [] and .data != null' "$out" >/dev/null 2>&1 && return 0
+    fi
+    [ "$try" -lt "$max" ] && _gr_transient "$out" "$rc" || return 1
+    try=$((try + 1)); sleep "${EA_GH_RETRY_DELAY:-2}"
+  done
 }
-gr_graphql_error() { jq -r '[.errors[]?.message] | join("; ")' "$1" 2>/dev/null | head -c 300; }
+
+# _gr_transient <out> <rc> — rc 0 when a failed gr_graphql call is worth repeating. gh exits 4 when
+# it is not logged in. A call killed by the timeout (124) has already used up the wait.
+_gr_transient() {
+  local msg
+  case "$2" in 4|124|126|127) return 1 ;; esac
+  msg="$(jq -r '[.errors[]?.message] | join("; ")' "$1" 2>/dev/null)"
+  if [ -n "$msg" ]; then
+    printf '%s' "$msg" | grep -qiE 'something went wrong|timed? ?out'
+  else
+    ! grep -qE 'HTTP 4[0-9][0-9]' "$TMPD/gh.err" 2>/dev/null
+  fi
+}
+
+# gr_graphql_error <out> — why the last gr_graphql failed: GitHub's messages, else what gh printed.
+# One line, printable ASCII, at most 300 chars.
+gr_graphql_error() {
+  local msg
+  msg="$(jq -r '[.errors[]?.message] | join("; ")' "$1" 2>/dev/null)"
+  [ -n "$msg" ] || msg="$(cat "$TMPD/gh.err" 2>/dev/null)"
+  printf '%s' "${msg:-no response from gh}" | LC_ALL=C tr -c '[:print:]' ' ' | cut -c1-300
+}
 
 # _gr_fields <slug> <idx> — the Issue selection set this job's rules need. Optional parts are
 # included only when a rule uses them, so a GHES without (say) issue types still serves the rest.

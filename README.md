@@ -384,20 +384,25 @@ valid, unpaused `watch` job, so nothing discovers new work there); and sums job 
 `partial` / `error` / `paused` / `invalid` / `never run`), listing each job that is not ok with its
 first error. With no jobs configured it says that nothing discovers new work.
 
-### `/engineer-agent jobs [list | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | rerun-pipeline <item|ticket-key>]`
+### `/engineer-agent jobs [list | stuck [ticket] | workflows | run <project>.<id> | pause <project>.<id> | resume <project>.<id> | preview <project>.<id> | rerun-pipeline <item|ticket-key>]`
 
 Inspect and control scheduled jobs (see [Scheduled Jobs](#scheduled-jobs)). `list` (the default)
 shows each job's interval, state (`idle` / `running` / `paused` / `invalid`), last run and next due
 time, plus its effective run window and its source (`job` or `default`). `run` runs one now, ignoring its interval and hours. `resume` clears a pause, including the
 automatic one after repeated failures. `preview` dry-runs the rules for Jira or GitHub `implement-next` and GitHub `address-feedback`, and lists what `pr-rebase` would do
 (read-only): it fetches each rule's tickets and shows which one would be picked and why each other
-one was skipped. `workflows` shows GitHub attempts, checked commits and stage failures alongside
+one was skipped. `stuck` lists the autopilot tickets that need you (a stopped PR pipeline, a PR that
+could not be verified, a ticket blocked on an answer, an unreviewed draft) and the paused or invalid
+jobs, each with its reason and next step; `stuck <ticket>` reports one ticket, stuck or not. It reads
+local state only, so a PR you finished by hand stays listed until its branch is deleted.
+`workflows` shows GitHub attempts, checked commits and stage failures alongside
 scheduler receipts. See [workflow status](docs/architecture/workflow-store.md#workflow-status)
 for the Python requirement and how to interpret missing evidence. `rerun-pipeline` starts an
 autopilot item's `after_pr` pipeline again, detached, after you fix what stopped it.
 
 ```
 /engineer-agent jobs
+/engineer-agent jobs stuck
 /engineer-agent jobs workflows
 /engineer-agent jobs run billing-api.slack-watch
 /engineer-agent jobs preview billing-api.jira-autopilot

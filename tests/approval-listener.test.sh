@@ -188,6 +188,7 @@ args=("$@")
 for ((i=0;i<${#args[@]};i++)); do
   case "${args[i]}" in
     symbolic-ref) echo "origin/main"; exit 0;;
+    config) [ -n "${FAKE_ORIGIN:-}" ] && printf '%s\n' "$FAKE_ORIGIN"; exit 0;;
     # FAKE_REMOTE_HEAD: the remote's default branch, as `ls-remote --symref origin HEAD` reports it.
     ls-remote) [ -n "${FAKE_REMOTE_HEAD:-}" ] && printf 'ref: refs/heads/%s\tHEAD\n' "$FAKE_REMOTE_HEAD"; exit 0;;
     # FAKE_GIT_FETCH_FAIL simulates github being unreachable (observed: SSH banner timeout).
@@ -281,6 +282,35 @@ test_ticket_dispatches_via_execute_item() {
   grep -qF -- "Skill" "$CLAUDE_ARGS_LOG" \
     && bad "Skill tool leaked into the confined allowlist" \
     || ok "confined allowlist still omits the Skill tool"
+  teardown
+}
+
+# --- Case 4b': the run gets its config values in the prompt instead of reading the whole file ---
+test_ticket_run_facts() {
+  echo "test_ticket_run_facts:"
+  setup
+  write_ticket_config with-allowlist
+  cat > "$TMP/facts.awk" <<'EOF'
+{ print }
+/^agent:/ { print "  autonomy:\n    auto_execute: [\"draft-pr\", \"implement\"]" }
+/^  wayfinder-api:/ { print "    contract_checks:\n      - paths: [\"schema/**\", \"api.json\"]\n        command: \"make contract\"" }
+EOF
+  awk -f "$TMP/facts.awk" "$EA_CONFIG_FILE" > "$TMP/c" && mv "$TMP/c" "$EA_CONFIG_FILE"
+  install_fake_git
+  export FAKE_SUCCEED=1 FAKE_ORIGIN="git@github.com:acme/Web.git"
+  local item="20260716-000000-ticket-gh-3.md" args
+  printf -- '---\ntype: ticket\nsource: github\nproject: wayfinder-api\n---\n' > "$EA_AGENT_DIR/queue/drafts/$item"
+  handle_line "$(msg_event id-ticket-facts "approve|$item")"
+  args="$(cat "$CLAUDE_ARGS_LOG")"
+  local want
+  for want in "Item file: $EA_AGENT_DIR/queue/drafts/$item." "agent.branch_prefix: x." "Project: wayfinder-api." \
+              "Tracker: github-issues." "Repository for the PR: acme/Web." "agent.autonomy.auto_execute: draft-pr, implement." \
+              "contract_checks: paths schema/**, api.json run \`make contract\`."; do
+    printf '%s' "$args" | grep -qF -- "$want" && ok "run facts: $want" || bad "run facts lack [$want]"
+  done
+  printf '%s' "$args" | grep -qF "Read config from" && bad "the run is still told to read the config" || ok "the run is not sent to the config"
+  printf '%s' "$args" | grep -qF "Bash(git ls-remote --heads origin:*)" && ok "the branch probe is allowed without --exit-code" || bad "plain branch probe denied"
+  unset FAKE_ORIGIN
   teardown
 }
 
@@ -1107,6 +1137,7 @@ test_tcc_preflight_silent_on_first_sight
 test_tcc_preflight_warns_once
 test_ticket_confined_run
 test_ticket_dispatches_via_execute_item
+test_ticket_run_facts
 test_ticket_reconciles_stub
 test_ticket_generates_qa
 test_ticket_qa_skipped_without_config

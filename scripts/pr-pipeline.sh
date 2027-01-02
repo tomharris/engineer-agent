@@ -101,8 +101,10 @@ stop() {
                      [ -z "$HELD_BY" ] || printf '%s\n' "$HELD_BY" > "$D/held_by"; }
   fi
   if [ -s "$D/stopped_head" ] && [ -n "$START_HEAD" ]; then checkpoint stopped 0; else checkpoint done 0; fi
+  rm -f "$D/branch_gone" "$D/unwatched"
+  [ -s "$D/stopped_head" ] || echo "its PR head was not known when it stopped" > "$D/unwatched"
   result stopped "$1"; push_ack "${2:-urgent}" "⚠️ PR pipeline stopped on ${KEY:-$ITEM}${PR_URL:+ (${PR_URL})}: $1"; exit 1; }
-refuse() { log "not runnable: $1"; rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by"; result refused "$1"; exit 2; }
+refuse() { log "not runnable: $1"; rm -f "$D/stopped_head" "$D/trusted_from" "$D/held_by"; result refused "$1"; echo "the pipeline refused to start" > "$D/unwatched"; exit 2; }
 
 # --- resolve: ledger -> job -> project, branch, repo, PR (all bash-derived) ------------------------
 jobs_cfg_load   # here, not inside the first $(...), or every later lookup reloads and fails
@@ -635,6 +637,7 @@ browser_test() {
   nonce="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
   local tools=( Read Glob Grep "${CONFINED_GIT_READ_RULES[@]}" "${CHROME_TOOLS[@]}" ) strict=() f
   local change="\`git diff origin/${BASE}...HEAD\` in the current directory"
+  local shell="SHELL: Bash here runs only single read-only git commands (diff, log, show, status, ls-files); anything else is denied, including pipes, ;, &&, cd and redirects. Open files, the ticket included, with Read (not cat), and search with Grep and Glob."
   # A report that can be published must not hold what a page talked the run into reading: scope its
   # reads as qa_stage does (no git verb, `git diff --no-index` reads any file), plus read_files. The strict
   # flags keep the branch's .claude/ settings and .mcp.json, and other MCP servers, from widening that.
@@ -646,12 +649,17 @@ browser_test() {
     strict=( --setting-sources user --strict-mcp-config
              --disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Agent Skill )
     change="in ${D}/browser-change.diff (the current directory is the branch; you can read only it and the files named here)"
+    shell="This run has no shell and cannot search: open the files you need with Read."
   fi
   # Only with a pinned (dedicated) device: page text could otherwise steer the run onto another
   # connected browser, or run JS in a tab with your sign-ins. Checked against the transcript below.
-  [ -z "$dev" ] || tools+=( mcp__claude-in-chrome__select_browser mcp__claude-in-chrome__javascript_tool )
+  local chrome="CHROME: this session starts with no tab group, so call tabs_context_mcp with createIfEmpty true before tabs_create_mcp."
+  if [ -n "$dev" ]; then
+    tools+=( mcp__claude-in-chrome__select_browser mcp__claude-in-chrome__javascript_tool )
+    chrome="${chrome} Each javascript_tool call runs on its own: variables declared in an earlier call are gone, so define what a script needs inside it, or keep it on window and set it again after a navigation. A call is cut off after 45 seconds: wait at most 30 seconds inside one script and use more calls for longer waits."
+  fi
   local prompt="Browser-test the change on this branch before it goes to review. The ticket, with its acceptance criteria, is $(ticket_source); the change is ${change}. \
-The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} \
+The branch is being served at ${url}. Use the Claude in Chrome tools: open a NEW tab, visit only URLs under ${url}, and close your tab when done. Do not call mcp__claude-in-chrome__browser_batch: it is not allowed in this run, and its refusal reads 'Claude in Chrome requires permission' although the browser is fine. Call the individual tools instead. ${instr} ${chrome} ${shell} ${READ_RULE} \
 Exercise every acceptance criterion and the UI the diff touches, and check the console for errors. Do not modify any file. \
 Attempt each criterion end to end before you write the verdict: follow the ticket's reproduction steps and complete the flows a criterion needs (multi-step forms, wizards, retaking a quiz, comparing pages afterwards), however long they are. Do not stop early to save time or budget. The seeded accounts are test data: submitting, changing or overwriting their data is expected. A criterion you skipped is not one you could not test: go back and attempt it. \
 For every criterion, in ticket order, include one line starting CRITERION: followed by pass, fail (observed regression only), missing_fixture, untested or deferred, then its description. Complete independent checks even when data is missing. Reply with a short report (what you checked, pass/fail per criterion, problems found), then a final line that is exactly 'VERDICT: pass ${nonce}' or 'VERDICT: fail ${nonce}'. The report may be posted on the ticket: never put a password, one-time code, token or other secret in it. If you could not test something that matters (the page would not load, sign-in failed, a flow could not be reached), the verdict is fail. \

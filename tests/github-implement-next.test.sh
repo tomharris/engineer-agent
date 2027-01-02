@@ -577,6 +577,22 @@ run_job; eq "a failed search is an error, never a fall-through" "1|" "$?|$(draft
 reset; write_config "[implement, github-claim]"; touch "$ST/board_fail"
 run_job; eq "a failed board query is an error, never a fall-through" "1||0" "$?|$(drafts)|$(grep -c . "$ST/queries" 2>/dev/null || echo 0)"
 
+# flaky <n> <query fragment> <gh stderr>
+flaky() { reset; write_config "[implement, github-claim]"; rm -f "$ST/flaky_calls"; echo "$1 $2" > "$ST/flaky"; echo "$3" > "$ST/flaky_err"; }
+flaky_calls() { grep -c . "$ST/flaky_calls"; }
+export EA_GH_RETRY_DELAY=0
+flaky 2 "search(query" "error connecting to api.github.com"
+run_job; eq "a search that loses the network twice is retried, then picks (plus the one re-check before the claim)" "0|4|tom" "$?|$(flaky_calls)|$(cat "$ST/1.assignees")"
+flaky 9 "search(query" "error connecting to api.github.com"
+run_job; eq "a search that stays down fails after three tries" "1|3|" "$?|$(flaky_calls)|$(drafts)"
+has_line() { grep -qF -- "$2" "$TMP/errors" && ok "$1" || bad "$1 — got [$(cat "$TMP/errors")]"; }
+has_line "the failure names gh's reason" "search failed: error connecting to api.github.com"
+flaky 9 "search(query" "gh: Bad credentials (HTTP 401)"
+run_job; eq "a refused search is not retried" "1|1" "$?|$(flaky_calls)"
+flaky 1 "mutation(" "error connecting to api.github.com"
+run_job; eq "a board write is never repeated" "1" "$(flaky_calls)"
+unset EA_GH_RETRY_DELAY; rm -f "$ST/flaky" "$ST/flaky_calls"
+
 observe=0
 if python3 -c 'import sqlite3, sys; assert sys.version_info >= (3, 9)' 2>/dev/null; then
   observe=1

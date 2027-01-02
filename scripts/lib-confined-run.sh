@@ -29,9 +29,11 @@
 NO_MEMORY_RULE="MEMORY: do NOT create or update memory files, and do NOT treat any pre-existing memory as evidence about this run — a wrong conclusion recorded once would otherwise be re-read and re-confirmed by every later run instead of being retested. If a tool or command appears unavailable, establish that fresh THIS run."
 # Staging rule for every confined run that commits. confined-push.sh refuses the obvious leftovers;
 # this keeps the rest (an untracked scratch file with an ordinary name) out of the commit.
+# READ_RULE — a user's own PreToolUse hook may refuse a large Read and name a tool no run is granted.
+READ_RULE="If a hook refuses a Read as too large, read the file in parts with offset and limit: the ctx_* tools it may suggest are not available here."
 # SHELL_RULE — the Bash allowlist matches one simple command, so every compound form is denied
 # and costs a turn.
-SHELL_RULE="SHELL: each Bash call must be ONE allowlisted command, run from the current directory; anything else is denied. No cd (give paths instead), and no ;, &&, ||, pipes, \$VAR, \$?, \$(...), backticks, braces, redirects or heredocs. The tool reports each command's exit code: run a probe on its own and read that. Use Read for files (not cat, head, tail or sed -n), Grep and Glob to search (not grep, rg, find or ls -R), and Edit or Write to change files (not sed -i, tee or echo >)."
+SHELL_RULE="SHELL: each Bash call must be ONE allowlisted command, run from the current directory; anything else is denied. No cd (give paths instead), and no ;, &&, ||, pipes, \$VAR, \$?, \$(...), backticks, braces, redirects or heredocs. The tool reports each command's exit code: run a probe on its own and read that. Use Read for files (not cat, head, tail or sed -n), Grep and Glob to search (not grep, rg, find or ls -R), and Edit or Write to change files (not sed -i, tee or echo >). ${READ_RULE}"
 STAGING_RULE="STAGING: stage files by explicit path only (git add -- <path>...). Never git add -A, git add ., git add --all, git add -u or git commit -a. Before each commit run git status --porcelain and stage only the files this change needs; leave other untracked files (helper scripts, scratch notes, logs) unstaged and uncommitted."
 
 # git/gh verbs for confined runs, enumerated rather than `Bash(git *)` / `Bash(gh *)`. The broad
@@ -55,7 +57,7 @@ CONFINED_GIT_WRITE_RULES=(
   "${CONFINED_GIT_READ_RULES[@]}"
   "Bash(git checkout -b:*)" "Bash(git switch -c:*)" "Bash(git add:*)" "Bash(git commit:*)"
   "Bash(git restore:*)" "Bash(git rm:*)" "Bash(git mv:*)"
-  "Bash(git ls-remote --exit-code --heads origin:*)"
+  "Bash(git ls-remote --exit-code --heads origin:*)" "Bash(git ls-remote --heads origin:*)"
   "Bash(${PLUGIN_ROOT}/scripts/confined-push.sh:*)"
 )
 CONFINED_GH_READ_RULES=(
@@ -331,6 +333,33 @@ validation_prompt() {
   printf '%s' "$s"
 }
 
+# run_facts <item> <project> <project_path> <unattended> — the prompt clause with the config values
+# the ticket skills need, so the run does not read the whole config or search queue/ for its item.
+run_facts() {
+  local item="$1" slug="$2" path="$3" unattended="$4" draft tracker repo tiers checks="" i=0 n cmd EA_JOBS_CFG=""
+  draft="${AGENT_DIR}/queue/drafts/${item}"
+  command -v jobs_enumerate >/dev/null 2>&1 || . "${PLUGIN_ROOT}/scripts/lib-jobs.sh"
+  jobs_cfg_load
+  tracker="$(_arc "projects.${slug}.tracker")"
+  case "${tracker:-none}:$(fm "$draft" source)" in
+    none:github) tracker=github-issues ;; none:jira) tracker=jira ;;
+  esac
+  repo="$(git -C "$path" config --get remote.origin.url 2>/dev/null | sed -E 's#^(git@[^:]+:|https?://[^/]+/|ssh://[^/]+/)##; s#\.git$##')"
+  tiers="$(_arcl agent.autonomy.auto_execute | paste -sd, - | sed 's/,/, /g')"
+  n="$(_arc "projects.${slug}.contract_check_count")"
+  while [ "$i" -lt "${n:-0}" ]; do
+    cmd="$(_arc "projects.${slug}.contract_check.${i}.command")"
+    checks="${checks:+${checks}; }paths $(_arcl "projects.${slug}.contract_check.${i}.paths" | paste -sd, - | sed 's/,/, /g') run \`${cmd}\`"
+    i=$((i+1))
+  done
+  printf '%s' "RUN FACTS, already resolved from the config and the queue. Use them wherever a skill says to read engineer.yaml; do not read that file or search queue/. Item file: ${draft}. agent.branch_prefix: $(_arc agent.branch_prefix). Project: ${slug}. Tracker: ${tracker}. Repository for the PR: ${repo:-unknown, use the origin remote}. agent.autonomy.auto_execute: ${tiers:-none}. contract_checks: ${checks:-none}. "
+  if [ "$unattended" = 1 ]; then
+    printf '%s' "The item holds the ticket text this run may use: do not fetch the issue or any PR."
+  else
+    printf '%s' "The item holds the ticket text. If you still need the issue, use gh issue view with --json (plain --comments fails)."
+  fi
+}
+
 # How the base is named in every log line: the branch, the commit actually checked out, and
 # whether that commit is trustworthy. "base main" alone is what made the stale-base failure
 # invisible for two runs.
@@ -463,7 +492,7 @@ Read ${PLUGIN_ROOT}/skills/execute-item/SKILL.md and follow it with item='${item
 The current working directory is an isolated git worktree of the target repo, checked out on a detached HEAD at the base branch '${base}' (origin/${base}; use it as the base for diffs, and open the PR against it with gh pr create --base '${base}'). Create the ticket branch HERE and stay inside this worktree — do not cd elsewhere. Self-review the branch diff, including the skill's adversarial pass, and fix findings BEFORE opening any PR. ${adversary_prompt} \
 $(validation_prompt) \
 ${SHELL_RULE} ${STAGING_RULE} SCRATCHPAD: ${scratch} is this run's scratchpad. Write the PR body there as ${scratch}/pr-body.md and pass it with gh pr create --body-file ${scratch}/pr-body.md. Put any other scratch file (notes, helper scripts, logs) there too, never in the worktree: an untracked file left in the worktree blocks completion. PUSH ONLY with: ${PLUGIN_ROOT}/scripts/confined-push.sh --no-verify (from the ticket branch). Plain git push is not permitted in this run and will be denied; this replaces the push commands in the skill files. \
-Read config from ${EA_CONFIG_FILE}. \
+$(run_facts "$item" "$project" "$project_path" "$unattended") \
 ${finalize} \
 ${FEEDBACK_PROMPT} ${HANDOFF_PROMPT:-} ${NO_MEMORY_RULE} Be concise."
 
@@ -1162,7 +1191,7 @@ pr_pipeline_resume_stopped() {
     tip="$(printf "%s" "$out" | cut -f1)"
     if [ -z "$tip" ]; then
       log "autopilot: ${br} is gone; no longer watching ${item} for new commits"
-      rm -f "$d/stopped_head" "$d/trusted_from" "$d/held_by"; continue
+      rm -f "$d/stopped_head" "$d/trusted_from" "$d/held_by"; : > "$d/branch_gone"; continue
     fi
     if [ -s "$d/held_by" ]; then
       # Stopped because another worktree had the branch: resume once none does, moved or not.
@@ -1180,6 +1209,7 @@ pr_pipeline_resume_stopped() {
         who="$(printf '%s' "${verdict#untrusted }" | sed "s/[^][A-Za-z0-9_.-]//g" | cut -c1-60)"
         log "autopilot: ${br} was pushed by ${who}; not resuming ${item} unattended"
         rm -f "$d/stopped_head" "$d/trusted_from" "$d/held_by"
+        echo "pushed by ${who}" > "$d/unwatched"
         "${EA_NOTIFY_BIN:-${PLUGIN_ROOT}/scripts/notify.sh}" --fyi --title "engineer-agent" --priority urgent \
           --message "⚠️ ${item%.md}: ${br} was pushed by ${who}, so its stopped PR pipeline was not resumed. To run it: ${PLUGIN_ROOT}/scripts/pr-pipeline.sh --item ${item}" \
           </dev/null >>"$LOG_FILE" 2>&1 || true

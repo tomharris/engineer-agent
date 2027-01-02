@@ -85,7 +85,9 @@ If the ticket lacks enough detail to fill **Goal** or **Definition of done**, do
 intent — fall back to the "Ticket too vague" edge case below (draft "Needs clarification",
 priority `urgent`, do not start implementing).
 
-Read `~/.local/share/engineer-agent/engineer.yaml` and extract:
+If the run prompt has a `RUN FACTS` clause, take every config value this skill names from it
+(including `tracker`, the PR repository and `contract_checks`) and do not read the config.
+Otherwise read `~/.local/share/engineer-agent/engineer.yaml` and extract:
 - `agent.branch_prefix` — MUST be read from config. There is no fallback default. If the key is missing or empty, tell the user to set `agent.branch_prefix` in `~/.local/share/engineer-agent/engineer.yaml` and stop. Use the literal string from the yaml file verbatim — do not substitute any other value.
 - `agent.autonomy.auto_execute` — an optional list of action tiers that skip the approval gate. Absent ⇒ empty list. Whether `draft-pr` is present here decides Step 6 below.
 - `projects.<project>.path` — the absolute path to the project directory

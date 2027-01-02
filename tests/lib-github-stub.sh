@@ -9,6 +9,8 @@
 #   <N>.archived      present = its board item is archived (reported only if the query asks)
 #   board_queries     board filters asked for (logged)  board_fail   board query errors
 #   board_lies        board returns every issue, whatever the filter
+#   flaky             "<n> <query fragment>": the next n matching GraphQL calls fail with the stderr in
+#                     flaky_err and no body; every matching call adds a line to flaky_calls
 #   race_on_assign    an assign also adds "other"       me           own login (default tom)
 # Writes are logged to $REQ_LOG as "<VERB> <what>".
 
@@ -60,6 +62,13 @@ case "$path" in
     [ -f "$ST/activity" ] && { cat "$ST/activity"; exit 0; }; exit 1 ;;
 esac
 if [ "$path" = graphql ]; then
+  if [ -s "$ST/flaky" ]; then
+    read -r n frag < "$ST/flaky"
+    case "$query" in *"$frag"*)
+      echo call >> "$ST/flaky_calls"
+      if [ "$n" -gt 0 ]; then echo "$((n-1)) $frag" > "$ST/flaky"; cat "$ST/flaky_err" >&2; exit 1; fi ;;
+    esac
+  fi
   case "$query" in
     *"search(query"*)
       [ -f "$ST/search_fail" ] && { echo '{"errors":[{"message":"boom"}]}'; exit 1; }

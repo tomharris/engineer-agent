@@ -3,6 +3,9 @@
 #
 # Usage:
 #   jobs-ctl.sh list               one line per job: key, schedule, state, last receipt, next due
+#   jobs-ctl.sh stuck [<ticket>]   tickets that need a person (stopped pipeline, unverified PR,
+#                                  blocked, unreviewed draft) and paused jobs, each with its reason
+#                                  and next step; with a ticket key or number, that ticket's state
 #   jobs-ctl.sh workflows          GitHub attempts, stage failures and scheduler receipts
 #   jobs-ctl.sh run <key>          run a job now in the foreground (ignores every/hours/days;
 #                                  honors validation, pause and lock)
@@ -86,6 +89,7 @@ cmd_preview() {
 
 case "${1:-}" in
   list) cmd_list ;;
+  stuck) exec bash "${PLUGIN_ROOT}/scripts/jobs-stuck.sh" "${2:-}" ;;
   workflows)
     command -v python3 >/dev/null || die "workflows requires Python 3.9+ with sqlite3"
     if [ -n "${EA_WORKFLOW_BUDGET:-}" ]; then
@@ -188,6 +192,6 @@ case "${1:-}" in
     pr_pipeline_launch "$item" "$tip" || die "could not start the pipeline for ${item}"
     echo "started the PR pipeline for ${item} on ${tip:0:7}; progress in ${LOG_FILE}, outcome in ${d}/result"
     ;;
-  ""|-h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
+  ""|-h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command '$1'" ;;
 esac
