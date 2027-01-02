@@ -387,7 +387,9 @@ reader will otherwise "fix" back:
   `lock` there is no port check: that names a shared stack whose `setup` owns the port and leaves
   it listening between runs.
 - **`pr-ready` is its own tier**, since ready-for-review notifies reviewers. Without it the pipeline
-  pushes that the PR passed and leaves it draft. It never moves the board status.
+  pushes that the PR passed and leaves it draft. It never moves the board status. It also covers the
+  PR comment listing `deferred` criteria (those needing a deployed environment), posted after the PR is
+  ready. Bash writes it from criterion positions, never report text, which may quote page content.
 - **Decision log (`lib-decision-log.sh`).** The implementation run and the pipeline append rows
   (ts, phase, decision, why, evidence, result) to `state/pr-pipeline/<item>/decisions.tsv`: the base
   and validate command, each CI result, base merge, fix run and the sha it pushed, each security

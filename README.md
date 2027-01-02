@@ -1417,7 +1417,10 @@ repo's CLAUDE.md, so have `browser.setup` load that location too.
 
 Each attempt writes ordered criterion outcomes under `coverage/<full SHA>/`.
 Only observed failures enter repair. Missing fixtures or untested criteria
-block readiness without posting a defect. Legacy reports without structured
+block readiness without posting a defect. A `deferred` criterion, one whose own
+text needs a deployed environment ("QA on edge"), does not block as long as
+another criterion passed. Once the PR is marked ready, a PR comment lists the
+deferred criteria by position in the ticket, and the push names them too. Legacy reports without structured
 criteria retain their verdict unless they explicitly report missing data.
 
 ### Checkout failures
